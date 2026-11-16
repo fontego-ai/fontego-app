@@ -2,7 +2,7 @@
 // Adapters: "disk" (bare repos on the node's disk). Planned: "s3" (disk as cache + bucket as truth),
 // "forge" (an existing GitLab/Gitea/GitHub used as storage or mirror).
 
-import type { Commit, SearchHit, SyncChange, TreeEntry } from "@workspaces/core";
+import type { Commit, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 
 export interface Entry {
   path: string;

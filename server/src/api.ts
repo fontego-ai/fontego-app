@@ -1,6 +1,6 @@
 // The HTTP API. Everything any client does (CLI, MCP, web, scripts, agents) goes through here.
 
-import { looksLikeText, normalizePath, normalizePrefix, PathError, roleAtLeast, ROLES, type Role, type WorkspaceInfo } from "@workspaces/core";
+import { looksLikeText, normalizePath, normalizePrefix, PathError, roleAtLeast, ROLES, type Role, type WorkspaceInfo } from "@fontego/core";
 import { applyChangeSet, parseChangeSet, WriteQueue } from "./changes.ts";
 import { VERSION, type Config } from "./config.ts";
 import { SLUG, type Principal, type Store, type WorkspaceRow } from "./db.ts";
@@ -99,7 +99,7 @@ function prefixParam(url: URL, name = "path"): string {
 function access(c: Call, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
   const row = c.ctx.store.workspace(slug);
   const role: Role | null = row ? (c.me.user.isAdmin ? "admin" : c.ctx.store.roleOf(row.id, c.me.user.id)) : null;
-  if (!row || !role) throw notFound(`No workspace "${slug}" for you.`, "List yours with GET /v1/workspaces (or `ws workspaces`).");
+  if (!row || !role) throw notFound(`No workspace "${slug}" for you.`, "List yours with GET /v1/workspaces (or `fontego workspaces`).");
   if (!roleAtLeast(role, needed)) {
     throw forbidden(`You are ${role} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
   }
@@ -291,7 +291,7 @@ async function route(c: Call): Promise<Response> {
   if (parts[0] === "me" && m === "GET") return json({ user: c.me.user, token: c.me.token });
 
   if (parts[0] === "session" && parts[1] === "code" && m === "POST") {
-    // One-time code for opening the web app already signed in (ws open). Valid two minutes.
+    // One-time code for opening the web app already signed in (fontego open). Valid two minutes.
     const { code, expiresAt } = ctx.store.createLoginCode(c.me.user.id);
     return json({ code, expiresAt, url: `${ctx.config.publicUrl.replace(/\/+$/, "")}/#/login?code=${code}` }, 201);
   }
@@ -375,7 +375,7 @@ async function sessionRoute(req: Request, ctx: AppContext): Promise<Response> {
   else if (typeof b.token === "string") userId = ctx.store.principalForToken(b.token)?.user.id ?? null;
   if (!userId) {
     ctx.store.logAccess({ method: "POST", route: "session", status: 401 });
-    throw new ApiError(401, "unauthenticated", "That token or link is not valid (links work once, for two minutes).", "Run `ws open` again, or paste a token.");
+    throw new ApiError(401, "unauthenticated", "That token or link is not valid (links work once, for two minutes).", "Run `fontego open` again, or paste a token.");
   }
   const t = ctx.store.createToken(userId, "web session", "person");
   const me = ctx.store.principalForToken(t.token)!;
@@ -390,7 +390,7 @@ export function createApp(ctx: AppContext) {
     if (parts[0] !== "v1") return json(new ApiError(404, "not_found", "The API lives under /v1.").body(), 404);
     if (parts.length === 1) return json(INDEX);
     if (parts[1] === "health") {
-      return json({ ok: true, version: VERSION, name: ctx.config.displayName || "Workspaces", storage: ctx.repos.kind, identity: ctx.identity.kind });
+      return json({ ok: true, version: VERSION, name: ctx.config.displayName, storage: ctx.repos.kind, identity: ctx.identity.kind });
     }
     if (parts[1] === "session" && parts.length === 2 && (req.method === "POST" || req.method === "DELETE")) {
       try {
@@ -408,8 +408,8 @@ export function createApp(ctx: AppContext) {
       me = await ctx.identity.authenticate(req);
       if (!me) throw new ApiError(401, "unauthenticated", "Missing or invalid token.", "Send Authorization: Bearer <token>. An admin gives you one.");
       // A browser session rides on a cookie, so anything that changes data needs a header other sites can't send.
-      if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "ws-web") {
-        throw new ApiError(403, "csrf", "Missing X-Requested-With: ws-web on a request made with the browser session.");
+      if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "fontego-web") {
+        throw new ApiError(403, "csrf", "Missing X-Requested-With: fontego-web on a request made with the browser session.");
       }
       const res = await route({ req, url, me, ctx, server });
       status = res.status;

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { blobHash } from "@workspaces/core";
+import { blobHash } from "@fontego/core";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
@@ -25,7 +25,7 @@ describe("API", () => {
     expect(r.status).toBe(401);
     const body = (await r.json()) as any;
     expect(body.error.hint).toContain("Bearer");
-    expect((await s.call("wst_wrong", "GET", "/v1/me")).status).toBe(401);
+    expect((await s.call("fontego_wrong", "GET", "/v1/me")).status).toBe(401);
   });
 
   test("only a server admin creates workspaces; the creator becomes its admin", async () => {
@@ -128,12 +128,12 @@ describe("API", () => {
     await until("event: ready");
     await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
       baseCommit: null,
-      client: "ws",
+      client: "fontego",
       ops: [{ op: "put", path: "notes/live.md", content: "now", baseHash: null }],
     });
     await until("event: commit");
     const data = JSON.parse(buf.split("event: commit\ndata: ")[1]!.split("\n")[0]!);
-    expect(data).toMatchObject({ workspace: "team", client: "ws", changes: [{ status: "put", path: "notes/live.md" }] });
+    expect(data).toMatchObject({ workspace: "team", client: "fontego", changes: [{ status: "put", path: "notes/live.md" }] });
     expect(data.author.email).toBe("ana@example.org");
     await reader.cancel();
     expect((await fetch(`${s.url}/v1/workspaces/team/events`, { headers: { authorization: `Bearer ${carl.token}` } })).status).toBe(404);

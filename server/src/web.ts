@@ -41,7 +41,7 @@ export function createWeb(config: Config): (req: Request) => Promise<Response> {
   const load = async (): Promise<Assets> => {
     const build = await Bun.build({ entrypoints: [join(WEB_ROOT, "src/main.ts")], target: "browser", minify: true });
     if (!build.success) throw new Error(`web build failed: ${build.logs.map((l) => l.message).join("; ")}`);
-    const name = config.displayName || "Workspaces";
+    const name = config.displayName;
     const html = readFileSync(join(WEB_ROOT, "index.html"), "utf8").replaceAll("{{NAME}}", escapeHtml(name)).replaceAll("{{VERSION}}", VERSION);
     return { html, js: await build.outputs[0]!.text(), css: readFileSync(join(WEB_ROOT, "app.css"), "utf8"), icon: favicon() };
   };

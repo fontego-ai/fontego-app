@@ -87,7 +87,7 @@ export async function mergeText(
   ours: Uint8Array,
   theirs: Uint8Array,
 ): Promise<{ clean: boolean; bytes: Uint8Array }> {
-  const dir = await mkdtemp(join(tmpdir(), "ws-merge-"));
+  const dir = await mkdtemp(join(tmpdir(), "fontego-merge-"));
   try {
     const [b, o, t] = [join(dir, "base"), join(dir, "ours"), join(dir, "theirs")];
     await Promise.all([writeFile(b, base), writeFile(o, ours), writeFile(t, theirs)]);

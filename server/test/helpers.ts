@@ -16,13 +16,13 @@ export interface TestServer {
   call(token: string, method: string, path: string, body?: unknown): Promise<{ status: number; data: any; res: Response }>;
 }
 
-export function tempDir(prefix = "ws-test-"): string {
+export function tempDir(prefix = "fontego-test-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
 export function startTestServer(): TestServer {
   const dir = tempDir();
-  const config = loadConfig({ WS_DATA_DIR: dir, WS_PORT: "1", WS_HOST: "127.0.0.1" });
+  const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1" });
   config.port = 0;
   const ctx = buildContext(config);
   const server = startServer(ctx);

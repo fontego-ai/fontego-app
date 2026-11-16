@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
-// ws-server: run and administer the server. Every command works without questions, so an agent can drive it.
+// fontego-server: run and administer the server. Every command works without questions, so an agent can drive it.
 
-import { ROLES, type Role } from "@workspaces/core";
+import { ROLES, type Role } from "@fontego/core";
 import { git } from "./git.ts";
 import { loadConfig, VERSION } from "./config.ts";
 import { buildContext, startServer } from "./server.ts";
 
-const HELP = `ws-server ${VERSION}
+const HELP = `fontego-server ${VERSION}
 
-Usage: ws-server <command> [options]
+Usage: fontego-server <command> [options]
 
-  serve                                   Run the server (WS_HOST, WS_PORT, WS_DATA_DIR, WS_CONFIG)
+  serve                                   Run the server (FONTEGO_HOST, FONTEGO_PORT, FONTEGO_DATA_DIR, FONTEGO_CONFIG)
   init EMAIL [--name NAME]                First run: create the server admin and print their token
   user add EMAIL [--name NAME] [--admin]  Create a person
   user list
@@ -78,7 +78,7 @@ async function main() {
       const ctx = buildContext(config);
       checks.push({ check: "data folder", ok: true, detail: config.dataDir });
       const users = ctx.store.countUsers();
-      checks.push({ check: "admin", ok: users > 0, detail: users > 0 ? `${users} user(s)` : "no users yet: run ws-server init EMAIL" });
+      checks.push({ check: "admin", ok: users > 0, detail: users > 0 ? `${users} user(s)` : "no users yet: run fontego-server init EMAIL" });
       ctx.store.close();
     } catch (e) {
       checks.push({ check: "data folder", ok: false, detail: (e as Error).message });
@@ -94,8 +94,8 @@ async function main() {
 
   if (cmd === "serve") {
     const server = startServer(ctx);
-    console.log(`ws-server ${VERSION} listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
-    if (store.countUsers() === 0) console.log("No users yet. Create the admin with: ws-server init EMAIL");
+    console.log(`fontego-server ${VERSION} listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
+    if (store.countUsers() === 0) console.log("No users yet. Create the admin with: fontego-server init EMAIL");
     return;
   }
 
@@ -106,7 +106,7 @@ async function main() {
     const t = store.createToken(user.id, "first admin token", "person");
     return out(
       { user: { id: user.id, email: user.email, isAdmin: true }, token: t.token },
-      `Admin ${user.email} created.\nToken (shown once, store it now):\n  ${t.token}\n\nOn your machine: ws login ${config.publicUrl} --token <token>`,
+      `Admin ${user.email} created.\nToken (shown once, store it now):\n  ${t.token}\n\nOn your machine: fontego login ${config.publicUrl} --token <token>`,
     );
   }
 
@@ -167,7 +167,7 @@ async function main() {
     return out({ workspace: slug, email, role }, `${email} is ${role} in ${slug}.`);
   }
 
-  fail(`unknown command. Run: ws-server help`);
+  fail(`unknown command. Run: fontego-server help`);
 }
 
 main().catch((e) => fail((e as Error).message));

@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { blobHash, type ChangeSetRequest } from "@workspaces/core";
+import { blobHash, type ChangeSetRequest } from "@fontego/core";
 import { applyChangeSet, WriteQueue } from "../src/changes.ts";
 import { ApiError } from "../src/errors.ts";
 import { DEFAULT_POLICY } from "../src/policy.ts";
 import { GitDiskStore } from "../src/storage/git-disk.ts";
 import { tempDir } from "./helpers.ts";
 
-const dir = tempDir("ws-changes-");
+const dir = tempDir("fontego-changes-");
 const store = new GitDiskStore(dir);
 const queue = new WriteQueue();
 const author = { name: "Ana", email: "ana@example.org" };

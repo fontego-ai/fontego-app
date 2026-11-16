@@ -2,7 +2,7 @@
 
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import type { Role } from "@workspaces/core";
+import type { Role } from "@fontego/core";
 
 const MIGRATIONS: string[] = [
   `
@@ -64,7 +64,7 @@ const MIGRATIONS: string[] = [
   CREATE INDEX access_log_at ON access_log(at);
   `,
   `
-  CREATE TABLE login_codes (                     -- one-time codes that open a browser session (ws open)
+  CREATE TABLE login_codes (                     -- one-time codes that open a browser session (fontego open)
     hash        TEXT PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at  TEXT NOT NULL,
@@ -152,7 +152,7 @@ export class Store {
 
   /** Creates a token and returns it in clear text, once. */
   createToken(userId: number, label: string, kind: "person" | "agent" = "person"): { id: number; token: string } {
-    const token = `wst_${randomBytes(32).toString("base64url")}`;
+    const token = `fontego_${randomBytes(32).toString("base64url")}`;
     const r = this.db
       .query("INSERT INTO tokens (user_id, hash, label, kind, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(userId, sha256(token), label, kind, now());

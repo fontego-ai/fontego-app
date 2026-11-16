@@ -9,7 +9,7 @@ import { renderMarkdown } from "./markdown.ts";
 import { buildTree, treePane, type Node } from "./tree.ts";
 
 const appEl = document.getElementById("app")!;
-const APP_NAME = appEl.dataset.name || "Workspaces";
+const APP_NAME = appEl.dataset.name || "Fontego";
 const APP_VERSION = appEl.dataset.version || "";
 
 interface State {
@@ -217,7 +217,7 @@ function renderHome(category: string | null) {
           { class: "panel empty" },
           h("strong", {}, "No workspaces here yet"),
           state.me?.user.isAdmin
-            ? h("p", {}, "Create one on the server: ", h("code", {}, "ws-server workspace create SLUG --name NAME --owner EMAIL"))
+            ? h("p", {}, "Create one on the server: ", h("code", {}, "fontego-server workspace create SLUG --name NAME --owner EMAIL"))
             : h("p", {}, "Ask an admin to add you to a workspace."),
         ),
   ]);
@@ -524,12 +524,12 @@ function renderLogin(message?: string) {
     { class: "login-card" },
     h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "", class: "brand-mark" }), APP_NAME),
     h("h1", {}, "Sign in"),
-    h("p", { class: "muted" }, "From your terminal, ", h("code", {}, "ws open"), " opens this page already signed in. Or paste an access token:"),
+    h("p", { class: "muted" }, "From your terminal, ", h("code", {}, "fontego open"), " opens this page already signed in. Or paste an access token:"),
     h("label", { for: "token" }, "Access token"),
     token,
     error,
     submit,
-    h("p", { class: "muted small" }, "No token? Ask an admin, or run ", h("code", {}, "ws-server token create EMAIL"), " on the server."),
+    h("p", { class: "muted small" }, "No token? Ask an admin, or run ", h("code", {}, "fontego-server token create EMAIL"), " on the server."),
   );
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import type { ErrorBody } from "@workspaces/core";
+import type { ErrorBody } from "@fontego/core";
 
 /** An error that becomes a JSON response. Messages say what to do, not just what failed. */
 export class ApiError extends Error {

@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { blobHash } from "@workspaces/core";
+import { blobHash } from "@fontego/core";
 import { GitDiskStore } from "../src/storage/git-disk.ts";
 import { StaleHeadError } from "../src/storage/types.ts";
 import { tempDir } from "./helpers.ts";
 
-const dir = tempDir("ws-storage-");
+const dir = tempDir("fontego-storage-");
 const store = new GitDiskStore(dir);
 const enc = (s: string) => new TextEncoder().encode(s);
 const author = { name: "Ana", email: "ana@example.org" };
@@ -78,11 +78,11 @@ describe("GitDiskStore", () => {
       ],
       author,
       message: "Second\n\nwith body",
-      trailers: { Client: "ws", Token: "laptop (person)" },
+      trailers: { Client: "fontego", Token: "laptop (person)" },
     });
     const log = await store.log("demo", { rev: second!, limit: 10 });
     expect(log.length).toBe(2);
-    expect(log[0]!.trailers).toEqual({ Client: "ws", Token: "laptop (person)" });
+    expect(log[0]!.trailers).toEqual({ Client: "fontego", Token: "laptop (person)" });
     expect(log[0]!.author.email).toBe("ana@example.org");
     expect(log[0]!.message.startsWith("Second")).toBe(true);
 

@@ -1,6 +1,6 @@
 // Live events per workspace, delivered to clients as Server-Sent Events.
 
-import type { CommitEvent } from "@workspaces/core";
+import type { CommitEvent } from "@fontego/core";
 
 type Listener = (event: CommitEvent) => void;
 

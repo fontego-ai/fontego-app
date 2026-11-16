@@ -1,13 +1,15 @@
-# docker compose up -d   then   docker compose exec server bun packages/server/src/main.ts init you@example.org
+# docker compose up -d   then   docker compose exec server fontego-server init you@example.org
+name: fontego
 services:
   server:
     build: .
+    image: fontego-server
     restart: unless-stopped
     ports:
       - "127.0.0.1:8740:8740"
     volumes:
       - data:/data
     environment:
-      WS_PUBLIC_URL: ${WS_PUBLIC_URL:-http://localhost:8740}
+      FONTEGO_PUBLIC_URL: ${FONTEGO_PUBLIC_URL:-http://localhost:8740}
 volumes:
   data:

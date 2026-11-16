@@ -12,7 +12,7 @@ import {
   type ChangeSetResult,
   type Conflict,
   type FileMode,
-} from "@workspaces/core";
+} from "@fontego/core";
 import { posix } from "node:path";
 import { ApiError, badRequest } from "./errors.ts";
 import { mergeText } from "./git.ts";

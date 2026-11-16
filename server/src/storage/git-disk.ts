@@ -4,12 +4,12 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Commit, SearchHit, SyncChange, TreeEntry } from "@workspaces/core";
+import type { Commit, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 import { git, GitError, gitText, splitNul, ZERO_OID } from "../git.ts";
 import { StaleHeadError, type CommitInput, type Entry, type RepoStore } from "./types.ts";
 
 const MAIN = "refs/heads/main";
-const COMMITTER = { name: "workspaces-server", email: "server@workspaces.invalid" };
+const COMMITTER = { name: "fontego-server", email: "server@fontego.invalid" };
 
 function parseLsTree(text: string): Entry[] {
   // "<mode> <type> <hash> <size>\t<path>" per NUL-terminated record (-l gives the size, "-" for trees)
@@ -156,7 +156,7 @@ export class GitDiskStore implements RepoStore {
 
   async commit(ws: string, input: CommitInput): Promise<string | null> {
     const gitDir = this.dir(ws);
-    const index = join(tmpdir(), `ws-index-${randomBytes(8).toString("hex")}`);
+    const index = join(tmpdir(), `fontego-index-${randomBytes(8).toString("hex")}`);
     const env = { GIT_INDEX_FILE: index };
     try {
       if (input.parent) await git(["read-tree", input.parent], { gitDir, env });

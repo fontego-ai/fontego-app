@@ -22,7 +22,7 @@ describe("web app", () => {
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     const html = await page.text();
     expect(html).toContain('<script type="module" src="/app.js">');
-    expect(html).toContain('data-name="Workspaces"');
+    expect(html).toContain('data-name="Fontego"');
     const js = await fetch(`${s.url}/app.js`);
     expect(js.headers.get("content-type")).toContain("javascript");
     expect((await js.text()).length).toBeGreaterThan(1000);
@@ -34,7 +34,7 @@ describe("web app", () => {
 
 describe("browser sessions", () => {
   test("a token opens a session in an HttpOnly cookie, never the token itself", async () => {
-    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: "wst_nope" }) });
+    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: "fontego_nope" }) });
     expect(bad.status).toBe(401);
     const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
     expect(res.status).toBe(200);
@@ -55,7 +55,7 @@ describe("browser sessions", () => {
     expect(forged.status).toBe(403);
     const ok = await fetch(`${s.url}/v1/workspaces/team/changes`, {
       method: "POST",
-      headers: { cookie, "content-type": "application/json", "x-requested-with": "ws-web" },
+      headers: { cookie, "content-type": "application/json", "x-requested-with": "fontego-web" },
       body,
     });
     expect(ok.status).toBe(201);
@@ -65,7 +65,7 @@ describe("browser sessions", () => {
     expect(info.data.description).toBe("Our shared notes");
   });
 
-  test("ws open: a one-time code becomes a session once", async () => {
+  test("fontego open: a one-time code becomes a session once", async () => {
     const code = await s.call(ana.token, "POST", "/v1/session/code");
     expect(code.status).toBe(201);
     expect(code.data.url).toContain("#/login?code=");

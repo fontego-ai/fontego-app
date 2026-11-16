@@ -1,7 +1,7 @@
 // Content rules that hold for any kind of content. Nothing here knows about agents, AGENTS.md or skills:
 // conventions belong to each workspace, not to the server.
 
-import { looksLikeText } from "@workspaces/core";
+import { looksLikeText } from "@fontego/core";
 
 export interface Policy {
   /** Largest file accepted in a change set, in bytes */

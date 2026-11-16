@@ -16,7 +16,7 @@ export function bearerToken(request: Request): string | null {
   return m?.[1] ?? null;
 }
 
-export const SESSION_COOKIE = "wss";
+export const SESSION_COOKIE = "fontego_session";
 
 /** The browser session: a token of its own, kept in an HttpOnly cookie that scripts can't read. */
 export function cookieToken(request: Request): string | null {
