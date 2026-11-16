@@ -1,8 +1,12 @@
 # docker compose up -d   then   docker compose exec server fontego-server init you@example.org
+# Needs the fontego-cli repo next to this one (for @fontego/core).
 name: fontego
 services:
   server:
-    build: .
+    build:
+      context: .
+      additional_contexts:
+        fontego-cli: ../fontego-cli
     image: fontego-server
     restart: unless-stopped
     ports:
