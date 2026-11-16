@@ -63,6 +63,15 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX access_log_at ON access_log(at);
   `,
+  `
+  CREATE TABLE login_codes (                     -- one-time codes that open a browser session (ws open)
+    hash        TEXT PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT
+  );
+  `,
 ];
 
 export interface UserRow {
@@ -148,6 +157,24 @@ export class Store {
       .query("INSERT INTO tokens (user_id, hash, label, kind, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(userId, sha256(token), label, kind, now());
     return { id: Number(r.lastInsertRowid), token };
+  }
+
+  /** A one-time code, valid for a short while, that a browser trades for its own session. */
+  createLoginCode(userId: number, seconds = 120): { code: string; expiresAt: string } {
+    const code = randomBytes(24).toString("base64url");
+    const expiresAt = new Date(Date.now() + seconds * 1000).toISOString();
+    this.db.query("INSERT INTO login_codes (hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(sha256(code), userId, now(), expiresAt);
+    return { code, expiresAt };
+  }
+
+  /** Spends a login code; returns its user id, or null if unknown, used or expired. */
+  useLoginCode(code: string): number | null {
+    const row = this.db.query("SELECT user_id, expires_at, used_at FROM login_codes WHERE hash = ?").get(sha256(code)) as
+      | { user_id: number; expires_at: string; used_at: string | null }
+      | null;
+    if (!row || row.used_at || row.expires_at < now()) return null;
+    const r = this.db.query("UPDATE login_codes SET used_at = ? WHERE hash = ? AND used_at IS NULL").run(now(), sha256(code));
+    return r.changes === 1 ? row.user_id : null;
   }
 
   revokeToken(id: number) {

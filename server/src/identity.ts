@@ -16,13 +16,26 @@ export function bearerToken(request: Request): string | null {
   return m?.[1] ?? null;
 }
 
+export const SESSION_COOKIE = "wss";
+
+/** The browser session: a token of its own, kept in an HttpOnly cookie that scripts can't read. */
+export function cookieToken(request: Request): string | null {
+  const h = request.headers.get("cookie");
+  if (!h) return null;
+  for (const part of h.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === SESSION_COOKIE) return v.join("=") || null;
+  }
+  return null;
+}
+
 export class LocalIdentity implements IdentityProvider {
   readonly kind = "local";
 
   constructor(private readonly store: Store) {}
 
   async authenticate(request: Request): Promise<Principal | null> {
-    const token = bearerToken(request);
+    const token = bearerToken(request) ?? cookieToken(request);
     if (!token) return null;
     return this.store.principalForToken(token);
   }

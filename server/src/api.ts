@@ -6,7 +6,7 @@ import { VERSION, type Config } from "./config.ts";
 import { SLUG, type Principal, type Store, type WorkspaceRow } from "./db.ts";
 import { ApiError, badRequest, forbidden, notFound } from "./errors.ts";
 import { EventBus, sseStream } from "./events.ts";
-import type { IdentityProvider } from "./identity.ts";
+import { bearerToken, cookieToken, SESSION_COOKIE, type IdentityProvider } from "./identity.ts";
 import type { RepoStore } from "./storage/types.ts";
 
 export interface AppContext {
@@ -62,8 +62,20 @@ const INDEX = {
     "from (null for a new file). Text changed on both sides is merged; real conflicts return 409 and nothing is written.",
 };
 
-function info(row: WorkspaceRow, head: string | null, role: Role | null): WorkspaceInfo {
-  return { slug: row.slug, name: row.name, description: row.description, category: row.category, createdAt: row.created_at, head, role };
+async function info(repos: RepoStore, row: WorkspaceRow, role: Role | null): Promise<WorkspaceInfo> {
+  const head = await repos.head(row.slug);
+  const last = head ? (await repos.log(row.slug, { rev: head, limit: 1 }))[0] : undefined;
+  return {
+    slug: row.slug,
+    name: row.name,
+    description: row.description,
+    category: row.category,
+    createdAt: row.created_at,
+    head,
+    role,
+    updatedAt: last?.date ?? null,
+    updatedBy: last ? last.author.name || last.author.email : null,
+  };
 }
 
 async function readJson(req: Request): Promise<unknown> {
@@ -114,7 +126,7 @@ async function workspaceRoute(c: Call, slug: string, rest: string[]): Promise<Re
 
   if (sub === "" && m === "GET") {
     const { row, role } = access(c, slug, "reader");
-    return json(info(row, await repos.head(slug), role));
+    return json(await info(repos, row, role));
   }
   if (sub === "" && m === "PATCH") {
     access(c, slug, "admin");
@@ -122,7 +134,7 @@ async function workspaceRoute(c: Call, slug: string, rest: string[]): Promise<Re
     const pick = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : undefined);
     ctx.store.updateWorkspace(slug, { name: pick("name"), description: pick("description"), category: pick("category") });
     const { row, role } = access(c, slug, "reader");
-    return json(info(row, await repos.head(slug), role));
+    return json(await info(repos, row, role));
   }
 
   if (sub === "members") {
@@ -182,6 +194,9 @@ async function workspaceRoute(c: Call, slug: string, rest: string[]): Promise<Re
         "x-file-mode": entry.mode,
         "x-rev": r,
         "cache-control": "no-store",
+        ...(["1", "true"].includes(url.searchParams.get("download") ?? "")
+          ? { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.split("/").pop() ?? "file")}` }
+          : {}),
       },
     });
   }
@@ -275,6 +290,12 @@ async function route(c: Call): Promise<Response> {
 
   if (parts[0] === "me" && m === "GET") return json({ user: c.me.user, token: c.me.token });
 
+  if (parts[0] === "session" && parts[1] === "code" && m === "POST") {
+    // One-time code for opening the web app already signed in (ws open). Valid two minutes.
+    const { code, expiresAt } = ctx.store.createLoginCode(c.me.user.id);
+    return json({ code, expiresAt, url: `${ctx.config.publicUrl.replace(/\/+$/, "")}/#/login?code=${code}` }, 201);
+  }
+
   if (parts[0] === "workspaces" && parts.length === 1) {
     if (m === "GET") {
       const category = url.searchParams.get("category");
@@ -282,7 +303,7 @@ async function route(c: Call): Promise<Response> {
       const out: WorkspaceInfo[] = [];
       for (const w of rows) {
         const role = c.me.user.isAdmin ? "admin" : ctx.store.roleOf(w.id, c.me.user.id);
-        if (role) out.push(info(w, await ctx.repos.head(w.slug), role));
+        if (role) out.push(await info(ctx.repos, w, role));
       }
       return json({ workspaces: out });
     }
@@ -296,7 +317,7 @@ async function route(c: Call): Promise<Response> {
       await ctx.repos.create(slug);
       const row = ctx.store.createWorkspace(slug, { name: pick("name"), description: pick("description"), category: pick("category") });
       ctx.store.setMember(row.id, c.me.user.id, "admin");
-      return json(info(row, null, "admin"), 201);
+      return json(await info(ctx.repos, row, "admin"), 201);
     }
   }
   if (parts[0] === "workspaces" && parts[1]) return workspaceRoute(c, parts[1], parts.slice(2));
@@ -330,13 +351,55 @@ async function route(c: Call): Promise<Response> {
   throw notFound(`No route ${m} ${url.pathname}.`, "GET /v1 lists every endpoint.");
 }
 
+const SESSION_DAYS = 30;
+
+function sessionCookie(req: Request, ctx: AppContext, value: string, maxAge: number): string {
+  const https =
+    new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto") === "https" || ctx.config.publicUrl.startsWith("https:");
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${https ? "; Secure" : ""}`;
+}
+
+/** POST /v1/session {token} or {code}: opens a browser session. DELETE /v1/session: closes it. */
+async function sessionRoute(req: Request, ctx: AppContext): Promise<Response> {
+  if (req.method === "DELETE") {
+    const current = cookieToken(req);
+    if (current) {
+      const p = ctx.store.principalForToken(current);
+      if (p) ctx.store.revokeToken(p.token.id);
+    }
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(req, ctx, "", 0) });
+  }
+  const b = (await readJson(req)) as { token?: unknown; code?: unknown };
+  let userId: number | null = null;
+  if (typeof b.code === "string") userId = ctx.store.useLoginCode(b.code);
+  else if (typeof b.token === "string") userId = ctx.store.principalForToken(b.token)?.user.id ?? null;
+  if (!userId) {
+    ctx.store.logAccess({ method: "POST", route: "session", status: 401 });
+    throw new ApiError(401, "unauthenticated", "That token or link is not valid (links work once, for two minutes).", "Run `ws open` again, or paste a token.");
+  }
+  const t = ctx.store.createToken(userId, "web session", "person");
+  const me = ctx.store.principalForToken(t.token)!;
+  ctx.store.logAccess({ userId, tokenId: t.id, method: "POST", route: "session", status: 200 });
+  return json({ user: me.user }, 200, { "set-cookie": sessionCookie(req, ctx, t.token, SESSION_DAYS * 86400) });
+}
+
 export function createApp(ctx: AppContext) {
   return async function fetch(req: Request, server?: Call["server"]): Promise<Response> {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter(Boolean);
     if (parts[0] !== "v1") return json(new ApiError(404, "not_found", "The API lives under /v1.").body(), 404);
     if (parts.length === 1) return json(INDEX);
-    if (parts[1] === "health") return json({ ok: true, version: VERSION, storage: ctx.repos.kind, identity: ctx.identity.kind });
+    if (parts[1] === "health") {
+      return json({ ok: true, version: VERSION, name: ctx.config.displayName || "Workspaces", storage: ctx.repos.kind, identity: ctx.identity.kind });
+    }
+    if (parts[1] === "session" && parts.length === 2 && (req.method === "POST" || req.method === "DELETE")) {
+      try {
+        return await sessionRoute(req, ctx);
+      } catch (e) {
+        if (e instanceof ApiError) return json(e.body(), e.status);
+        throw e;
+      }
+    }
 
     let me: Principal | null = null;
     let status = 500;
@@ -344,6 +407,10 @@ export function createApp(ctx: AppContext) {
     try {
       me = await ctx.identity.authenticate(req);
       if (!me) throw new ApiError(401, "unauthenticated", "Missing or invalid token.", "Send Authorization: Bearer <token>. An admin gives you one.");
+      // A browser session rides on a cookie, so anything that changes data needs a header other sites can't send.
+      if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "ws-web") {
+        throw new ApiError(403, "csrf", "Missing X-Requested-With: ws-web on a request made with the browser session.");
+      }
       const res = await route({ req, url, me, ctx, server });
       status = res.status;
       return res;

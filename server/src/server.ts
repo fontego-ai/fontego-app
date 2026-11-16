@@ -9,6 +9,7 @@ import { Store } from "./db.ts";
 import { EventBus } from "./events.ts";
 import { LocalIdentity } from "./identity.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
+import { createWeb } from "./web.ts";
 
 export function buildContext(config: Config): AppContext {
   mkdirSync(config.dataDir, { recursive: true });
@@ -25,11 +26,15 @@ export function buildContext(config: Config): AppContext {
 
 export function startServer(ctx: AppContext) {
   const app = createApp(ctx);
+  const web = createWeb(ctx.config);
   return Bun.serve({
     hostname: ctx.config.host,
     port: ctx.config.port,
     maxRequestBodySize: Math.max(ctx.config.policy.maxFileBytes * 2, 64 * 1024 * 1024),
     idleTimeout: 120,
-    fetch: (req, server) => app(req, server),
+    fetch: (req, server) => {
+      const path = new URL(req.url).pathname;
+      return path === "/v1" || path.startsWith("/v1/") ? app(req, server) : web(req);
+    },
   });
 }
