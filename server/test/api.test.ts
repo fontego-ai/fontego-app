@@ -1,0 +1,158 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { blobHash } from "@workspaces/core";
+import { startTestServer, type TestServer } from "./helpers.ts";
+
+let s: TestServer;
+let ana: { token: string; id: number };
+let bea: { token: string; id: number };
+let carl: { token: string; id: number };
+
+beforeAll(() => {
+  s = startTestServer();
+  ana = s.person("ana@example.org", "Ana");
+  bea = s.person("bea@example.org", "Bea");
+  carl = s.person("carl@example.org", "Carl");
+});
+afterAll(() => s.stop());
+
+const h = (t: string) => blobHash(new TextEncoder().encode(t));
+
+describe("API", () => {
+  test("health and index need no token; everything else does", async () => {
+    expect((await fetch(`${s.url}/v1/health`)).status).toBe(200);
+    expect((await fetch(`${s.url}/v1`)).status).toBe(200);
+    const r = await fetch(`${s.url}/v1/me`);
+    expect(r.status).toBe(401);
+    const body = (await r.json()) as any;
+    expect(body.error.hint).toContain("Bearer");
+    expect((await s.call("wst_wrong", "GET", "/v1/me")).status).toBe(401);
+  });
+
+  test("only a server admin creates workspaces; the creator becomes its admin", async () => {
+    expect((await s.call(ana.token, "POST", "/v1/workspaces", { slug: "team" })).status).toBe(403);
+    const r = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "team", name: "Team", category: "clients" });
+    expect(r.status).toBe(201);
+    expect(r.data.role).toBe("admin");
+    expect((await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "Bad Slug" })).status).toBe(400);
+    expect((await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "team" })).status).toBe(409);
+  });
+
+  test("access is per workspace: non-members don't even see it", async () => {
+    expect((await s.call(ana.token, "GET", "/v1/workspaces/team")).status).toBe(404);
+    expect((await s.call(ana.token, "GET", "/v1/workspaces")).data.workspaces).toEqual([]);
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/ana@example.org", { role: "editor" })).status).toBe(200);
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/bea@example.org", { role: "reader" })).status).toBe(200);
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/bea@example.org", { role: "owner" })).status).toBe(400);
+    const list = await s.call(ana.token, "GET", "/v1/workspaces?category=clients");
+    expect(list.data.workspaces.map((w: any) => [w.slug, w.role])).toEqual([["team", "editor"]]);
+    expect((await s.call(ana.token, "PUT", "/v1/workspaces/team/members/carl@example.org", { role: "reader" })).status).toBe(403);
+  });
+
+  let first = "";
+  test("an editor writes; a reader can't", async () => {
+    const r = await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: null,
+      message: "Kickoff",
+      client: "test",
+      ops: [
+        { op: "put", path: "notes/kickoff.md", content: "# Kickoff\nBudget agreed.\n", baseHash: null },
+        { op: "put", path: "README.md", content: "Team space\n", baseHash: null },
+      ],
+    });
+    expect(r.status).toBe(201);
+    first = r.data.commit;
+    const denied = await s.call(bea.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: null,
+      ops: [{ op: "put", path: "x.md", content: "x", baseHash: null }],
+    });
+    expect(denied.status).toBe(403);
+    expect(denied.data.error.hint).toContain("editor");
+  });
+
+  test("readers explore: tree, files, history, search", async () => {
+    const tree = await s.call(bea.token, "GET", "/v1/workspaces/team/tree");
+    expect(tree.data.entries.map((e: any) => e.path).sort()).toEqual(["README.md", "notes"]);
+    const deep = await s.call(bea.token, "GET", "/v1/workspaces/team/tree?recursive=1");
+    expect(deep.data.entries.length).toBe(2);
+    const file = await s.call(bea.token, "GET", "/v1/workspaces/team/files/notes/kickoff.md");
+    expect(file.data).toBe("# Kickoff\nBudget agreed.\n");
+    expect(file.res.headers.get("x-blob-hash")).toBe(h("# Kickoff\nBudget agreed.\n"));
+    const meta = await s.call(bea.token, "GET", "/v1/workspaces/team/files/notes/kickoff.md?meta=1");
+    expect(meta.data).toMatchObject({ path: "notes/kickoff.md", text: true });
+    expect((await s.call(bea.token, "GET", "/v1/workspaces/team/files/../etc/passwd")).status).toBeGreaterThanOrEqual(400);
+    const hist = await s.call(bea.token, "GET", "/v1/workspaces/team/history");
+    expect(hist.data.commits[0].author.email).toBe("ana@example.org");
+    expect(hist.data.commits[0].trailers.Client).toBe("test");
+    const found = await s.call(bea.token, "GET", "/v1/workspaces/team/search?q=budget");
+    expect(found.data.hits).toEqual([{ path: "notes/kickoff.md", line: 2, text: "Budget agreed." }]);
+  });
+
+  test("sync returns what changed since a commit", async () => {
+    const full = await s.call(bea.token, "GET", "/v1/workspaces/team/sync");
+    expect(full.data.reset).toBe(true);
+    expect(full.data.changes.length).toBe(2);
+    await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: first,
+      ops: [{ op: "delete", path: "README.md", baseHash: h("Team space\n") }],
+    });
+    const since = await s.call(bea.token, "GET", `/v1/workspaces/team/sync?since=${first}`);
+    expect(since.data.reset).toBe(false);
+    expect(since.data.changes).toEqual([{ status: "delete", path: "README.md" }]);
+    const unknown = await s.call(bea.token, "GET", "/v1/workspaces/team/sync?since=deadbeef");
+    expect(unknown.data.reset).toBe(true);
+  });
+
+  test("conflicts come back as 409 with what to do", async () => {
+    const r = await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: first,
+      ops: [{ op: "put", path: "notes/kickoff.md", content: "different", baseHash: null }],
+    });
+    expect(r.status).toBe(409);
+    expect(r.data.error.code).toBe("conflict");
+    expect(r.data.error.details.conflicts[0].path).toBe("notes/kickoff.md");
+  });
+
+  test("live events tell readers about new commits", async () => {
+    const res = await fetch(`${s.url}/v1/workspaces/team/events`, { headers: { authorization: `Bearer ${bea.token}` } });
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const until = async (needle: string) => {
+      while (!buf.includes(needle)) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("stream closed");
+        buf += dec.decode(value);
+      }
+    };
+    await until("event: ready");
+    await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: null,
+      client: "ws",
+      ops: [{ op: "put", path: "notes/live.md", content: "now", baseHash: null }],
+    });
+    await until("event: commit");
+    const data = JSON.parse(buf.split("event: commit\ndata: ")[1]!.split("\n")[0]!);
+    expect(data).toMatchObject({ workspace: "team", client: "ws", changes: [{ status: "put", path: "notes/live.md" }] });
+    expect(data.author.email).toBe("ana@example.org");
+    await reader.cancel();
+    expect((await fetch(`${s.url}/v1/workspaces/team/events`, { headers: { authorization: `Bearer ${carl.token}` } })).status).toBe(404);
+  });
+
+  test("admins manage people and tokens through the API too", async () => {
+    expect((await s.call(ana.token, "GET", "/v1/users")).status).toBe(403);
+    const u = await s.call(s.adminToken, "POST", "/v1/users", { email: "dan@example.org", name: "Dan" });
+    expect(u.status).toBe(201);
+    const t = await s.call(s.adminToken, "POST", "/v1/users/dan@example.org/tokens", { label: "Dan's agent", kind: "agent" });
+    expect(t.status).toBe(201);
+    const me = await s.call(t.data.token, "GET", "/v1/me");
+    expect(me.data.token).toMatchObject({ kind: "agent", label: "Dan's agent" });
+  });
+
+  test("every call is in the access log", async () => {
+    const rows = s.ctx.store.db.query("SELECT COUNT(*) AS n FROM access_log WHERE workspace = 'team'").get() as { n: number };
+    expect(rows.n).toBeGreaterThan(5);
+    const changes = s.ctx.store.db.query("SELECT COUNT(*) AS n FROM changes WHERE workspace = 'team'").get() as { n: number };
+    expect(changes.n).toBe(3);
+  });
+});

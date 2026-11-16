@@ -1,0 +1,13 @@
+{
+  "name": "@workspaces/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@workspaces/core": "workspace:*"
+  },
+  "bin": {
+    "ws-server": "src/main.ts"
+  }
+}

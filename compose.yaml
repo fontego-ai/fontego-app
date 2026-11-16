@@ -1,0 +1,13 @@
+# docker compose up -d   then   docker compose exec server bun packages/server/src/main.ts init you@example.org
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8740:8740"
+    volumes:
+      - data:/data
+    environment:
+      WS_PUBLIC_URL: ${WS_PUBLIC_URL:-http://localhost:8740}
+volumes:
+  data:

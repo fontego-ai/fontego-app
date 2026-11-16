@@ -1,0 +1,206 @@
+// Storage adapter "disk": one bare Git repository per workspace under <dataDir>/repos/<slug>.git.
+
+import { mkdir, rm, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Commit, SearchHit, SyncChange, TreeEntry } from "@workspaces/core";
+import { git, GitError, gitText, splitNul, ZERO_OID } from "../git.ts";
+import { StaleHeadError, type CommitInput, type Entry, type RepoStore } from "./types.ts";
+
+const MAIN = "refs/heads/main";
+const COMMITTER = { name: "workspaces-server", email: "server@workspaces.invalid" };
+
+function parseLsTree(text: string): Entry[] {
+  // "<mode> <type> <hash> <size>\t<path>" per NUL-terminated record (-l gives the size, "-" for trees)
+  return splitNul(text).map((rec) => {
+    const tab = rec.indexOf("\t");
+    const [mode = "", type = "", hash = "", size = "-"] = rec.slice(0, tab).split(/ +/);
+    return {
+      path: rec.slice(tab + 1),
+      type: type === "tree" ? "tree" : "blob",
+      mode,
+      hash,
+      size: size === "-" ? null : Number(size),
+    } satisfies Entry;
+  });
+}
+
+function parseTrailers(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split("\x1f")) {
+    const i = line.indexOf(":");
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+
+export class GitDiskStore implements RepoStore {
+  readonly kind = "disk";
+
+  constructor(private readonly root: string) {}
+
+  private dir(ws: string): string {
+    return join(this.root, `${ws}.git`);
+  }
+
+  async create(ws: string): Promise<void> {
+    await mkdir(this.root, { recursive: true });
+    await git(["init", "--bare", "--quiet", "--initial-branch=main", this.dir(ws)]);
+    // Never run hooks or let gc race with writers in odd ways; keep reflogs for recovery.
+    await git(["config", "core.logAllRefUpdates", "always"], { gitDir: this.dir(ws) });
+  }
+
+  async exists(ws: string): Promise<boolean> {
+    try {
+      return (await stat(join(this.dir(ws), "HEAD"))).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  async head(ws: string): Promise<string | null> {
+    return this.resolve(ws, MAIN);
+  }
+
+  async resolve(ws: string, rev: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9/_.-]+$/.test(rev) || rev.startsWith("-")) return null;
+    const r = await git(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { gitDir: this.dir(ws), ok: [0, 1, 128] });
+    if (r.code !== 0) return null;
+    return new TextDecoder().decode(r.stdout).trim() || null;
+  }
+
+  async isAncestor(ws: string, ancestor: string, descendant: string): Promise<boolean> {
+    const r = await git(["merge-base", "--is-ancestor", ancestor, descendant], { gitDir: this.dir(ws), ok: [0, 1, 128] });
+    return r.code === 0;
+  }
+
+  async entry(ws: string, rev: string, path: string): Promise<Entry | null> {
+    const out = await gitText(["ls-tree", "-z", "-l", rev, "--", path], { gitDir: this.dir(ws) });
+    return parseLsTree(out).find((e) => e.path === path) ?? null;
+  }
+
+  async tree(ws: string, rev: string, prefix: string, recursive: boolean): Promise<TreeEntry[]> {
+    const args = ["ls-tree", "-z", "-l"];
+    if (recursive) args.push("-r");
+    args.push(rev);
+    if (prefix) args.push("--", recursive ? prefix : `${prefix}/`);
+    const out = await gitText(args, { gitDir: this.dir(ws) });
+    return parseLsTree(out);
+  }
+
+  async hasBlob(ws: string, hash: string): Promise<boolean> {
+    if (!/^[0-9a-f]{40}$/.test(hash)) return false;
+    const r = await git(["cat-file", "-t", hash], { gitDir: this.dir(ws), ok: [0, 1, 128] });
+    return r.code === 0 && new TextDecoder().decode(r.stdout).trim() === "blob";
+  }
+
+  async readBlob(ws: string, hash: string): Promise<Uint8Array> {
+    return (await git(["cat-file", "blob", hash], { gitDir: this.dir(ws) })).stdout;
+  }
+
+  async log(ws: string, opts: { rev: string; path?: string; limit: number }): Promise<Commit[]> {
+    const format = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%B%x00%(trailers:only,unfold,separator=%x1f)%x1e";
+    const args = ["log", `--format=${format}`, `-n${opts.limit}`, opts.rev];
+    if (opts.path) args.push("--", opts.path);
+    const out = await gitText(args, { gitDir: this.dir(ws) });
+    return out
+      .split("\x1e")
+      .map((r) => r.replace(/^\n/, ""))
+      .filter((r) => r.length > 0)
+      .map((rec) => {
+        const [commit = "", parents = "", name = "", email = "", date = "", message = "", trailers = ""] = rec.split("\0");
+        return {
+          commit,
+          parents: parents ? parents.split(" ") : [],
+          author: { name, email },
+          date,
+          message: message.trim(),
+          trailers: parseTrailers(trailers.trim()),
+        };
+      });
+  }
+
+  async diff(ws: string, from: string | null, to: string): Promise<SyncChange[]> {
+    if (!from) {
+      return (await this.tree(ws, to, "", true)).map((e) => ({ status: "put", path: e.path, hash: e.hash, mode: e.mode }));
+    }
+    const out = await gitText(["diff-tree", "-r", "-z", "--raw", "--no-renames", from, to], { gitDir: this.dir(ws) });
+    const parts = splitNul(out);
+    const changes: SyncChange[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      // ":<oldmode> <newmode> <oldsha> <newsha> <status>" then the path
+      const [, newMode = "", , newSha = "", status = ""] = (parts[i] ?? "").slice(1).split(" ");
+      const path = parts[i + 1] ?? "";
+      if (status.startsWith("D")) changes.push({ status: "delete", path });
+      else changes.push({ status: "put", path, hash: newSha, mode: newMode });
+    }
+    return changes;
+  }
+
+  async grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]> {
+    const args = ["grep", "-z", "-n", "-I", "-F", "-i", `--max-count=${limit}`, "-e", query, rev];
+    if (prefix) args.push("--", prefix);
+    const r = await git(args, { gitDir: this.dir(ws), ok: [0, 1] });
+    const hits: SearchHit[] = [];
+    const lead = `${rev}:`;
+    for (const line of new TextDecoder().decode(r.stdout).split("\n")) {
+      if (!line) continue;
+      // "<rev>:<path>\0<line>\0<text>"
+      const [where = "", num = "0", ...rest] = line.split("\0");
+      hits.push({ path: where.startsWith(lead) ? where.slice(lead.length) : where, line: Number(num), text: rest.join("\0") });
+      if (hits.length >= limit) break;
+    }
+    return hits;
+  }
+
+  async commit(ws: string, input: CommitInput): Promise<string | null> {
+    const gitDir = this.dir(ws);
+    const index = join(tmpdir(), `ws-index-${randomBytes(8).toString("hex")}`);
+    const env = { GIT_INDEX_FILE: index };
+    try {
+      if (input.parent) await git(["read-tree", input.parent], { gitDir, env });
+      else await git(["read-tree", "--empty"], { gitDir, env });
+
+      let records = "";
+      for (const c of input.changes) {
+        if (c.kind === "delete") {
+          records += `0 ${ZERO_OID}\t${c.path}\0`;
+        } else {
+          const hash = (await gitText(["hash-object", "-w", "--stdin"], { gitDir, input: c.bytes })).trim();
+          records += `${c.mode} ${hash}\t${c.path}\0`;
+        }
+      }
+      if (records) await git(["update-index", "-z", "--index-info"], { gitDir, env, input: records });
+      const tree = (await gitText(["write-tree"], { gitDir, env })).trim();
+
+      if (input.parent) {
+        const parentTree = (await gitText(["rev-parse", `${input.parent}^{tree}`], { gitDir })).trim();
+        if (parentTree === tree) return null;
+      }
+
+      let message = input.message.trim() || "Update";
+      const trailers = Object.entries(input.trailers ?? {}).filter(([, v]) => v);
+      if (trailers.length) message += `\n\n${trailers.map(([k, v]) => `${k}: ${v.replace(/\n/g, " ")}`).join("\n")}`;
+      const args = ["commit-tree", tree];
+      if (input.parent) args.push("-p", input.parent);
+      const commitEnv = {
+        GIT_AUTHOR_NAME: input.author.name || input.author.email,
+        GIT_AUTHOR_EMAIL: input.author.email,
+        GIT_COMMITTER_NAME: COMMITTER.name,
+        GIT_COMMITTER_EMAIL: COMMITTER.email,
+      };
+      const commit = (await gitText(args, { gitDir, env: commitEnv, input: `${message}\n` })).trim();
+
+      try {
+        await git(["update-ref", "-m", "workspaces: change set", MAIN, commit, input.parent ?? ZERO_OID], { gitDir });
+      } catch (e) {
+        if (e instanceof GitError) throw new StaleHeadError(ws);
+        throw e;
+      }
+      return commit;
+    } finally {
+      await rm(index, { force: true });
+    }
+  }
+}
