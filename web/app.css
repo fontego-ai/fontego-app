@@ -207,7 +207,8 @@ h1, h2, h3 { line-height: 1.25; }
 .ws-panel .commits:not(.compact) > li { padding: 10px 12px; }
 .ws-panel .notice { margin: 0; }
 .ws-panel > p { margin: 0; }
-.history > .panel { margin-top: 14px; }
+.history > .panel, .history > div > .panel { margin-top: 14px; }
+.more-changes { margin: 18px 0 0; }
 
 /* The explorer: its bar (grid or tree, the path, find by name) and what it shows */
 .explorer-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -431,6 +432,8 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .admin-link { margin-top: 14px; }
 .admin-body { display: flex; flex-direction: column; gap: 22px; margin-top: 18px; }
 .admin-body > div { display: flex; flex-direction: column; gap: 22px; }
+/* Right under the page's head, without tabs between them */
+.admin-body.flush { margin-top: 0; }
 .admin-section { display: flex; flex-direction: column; gap: 10px; }
 .admin-section h2 { margin: 0; font-size: 17px; }
 .admin-section p { margin: 0; }
@@ -563,3 +566,12 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+.setting-status { margin: 0; grid-column: 2 / 4; font-weight: 600; }
+.setting-status:empty { display: none; }
+.setting-status.saved { color: var(--text-soft); }
+.setting-status.failed { color: var(--danger); }
+.setting-save { flex-wrap: wrap; gap: 10px; }
+.setting-save .notice { flex: 1 1 100%; margin: 0; }
+@media (max-width: 640px) { .setting-status { grid-column: 1 / 3; } }
+.sign-out-error { margin: 6px 0 0; }
+.sign-out-error:empty { display: none; }

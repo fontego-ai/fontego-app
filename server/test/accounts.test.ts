@@ -2,6 +2,8 @@
 // disabled and enabled. Mail goes to a fake SMTP (or nowhere, and waits in the outbox).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 const GOOD = "correct horse battery staple";
@@ -59,9 +61,9 @@ describe("without SMTP", () => {
     const info = await fetch(`${s.url}/v1/links/${token}`).then((r) => r.json());
     expect(info).toMatchObject({ purpose: "invite", email: "bea@example.org", instance: "Fontego" });
 
-    const short = await post(s, `/v1/links/${token}`, { password: "too short" });
+    const short = await post(s, `/v1/links/${token}`, { password: "short" });
     expect(short.status).toBe(400);
-    expect(short.data.error.message).toContain("15 characters");
+    expect(short.data.error.message).toContain("8 characters");
 
     const used = await post(s, `/v1/links/${token}`, { password: GOOD, name: "Bea" });
     expect(used.status).toBe(200);
@@ -178,4 +180,11 @@ describe("when SMTP fails", () => {
     expect(linkToken(r.data.delivery.link)).toBeTruthy();
     expect((await s.call(s.adminToken, "GET", "/v1/admin/mail/outbox")).data.messages[0]).toMatchObject({ to: "fay@example.org", link: r.data.delivery.link });
   });
+});
+
+// The web keeps its own copy of the minimum, so as not to bundle zod: it has to say what the server checks.
+test("the web asks for the same password length as the server", () => {
+  const min = (file: string) => /const MIN_PASSWORD = (\d+);/.exec(readFileSync(join(import.meta.dir, "../..", file), "utf8"))?.[1];
+  expect(min("web/src/main.ts")).toBe(min("core/src/schemas.ts"));
+  expect(min("web/src/main.ts")).toBeDefined();
 });

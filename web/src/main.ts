@@ -1,15 +1,19 @@
-// The web app: a sidebar (jump to, the workspaces, the pinned ones, admin), and a main area with every workspace as a
-// card or the open one. Routes live in the URL hash, so Back, reload and shared links work.
+// The web app: a sidebar (jump to, the workspaces, activity, people, the pinned ones, admin, your account), and a main
+// area with every workspace as a card, the open one, or one of those pages. Routes live in the URL hash, so Back,
+// reload and shared links work.
 
 import type { InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import { renderAccount } from "./account.ts";
+import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
 import { WORDMARK } from "./brand.ts";
 import { api, ApiError } from "./api.ts";
 import { append, clear, h, icon, relativeTime } from "./dom.ts";
 import { fileItems, openJump, type JumpItem } from "./jump.ts";
+import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } from "./people.ts";
 import { pinned, setPrefsUser } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
-import { button, cliLine, closePopover, dateTimeText, messageOf as withHint, plural, popoverOpen, roleSpan, setNotice, takeNotice } from "./ui.ts";
+import { button, cliLine, closePopover, dateTimeText, messageOf as withHint, notFound, plural, popoverOpen, roleSpan, setNotice, takeNotice, type Page } from "./ui.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 
@@ -53,11 +57,12 @@ function sessionChanged(signal: AbortSignal, destination: string, replace = fals
   state.archived = [];
   state.trees.clear();
   setPrefsUser(null);
+  forgetPeople();
   closeWorkspace();
   if (signal.aborted) {
     // Re-read the session on the page now in use, without replaying a one-time login code.
     const route = parseRoute(location.hash);
-    if (route.name === "home" || route.name === "workspace" || route.name === "admin" || route.name === "authorize" || route.name === "device") void render();
+    if (route.name !== "login" && route.name !== "link" && route.name !== "forgot") void render();
   } else if (replace) {
     history.replaceState(null, "", destination);
     void render();
@@ -97,7 +102,14 @@ searchButton.addEventListener("click", () => jump());
 
 function shell() {
   clear(appEl);
-  append(appEl, [h("a", { class: "skip", href: "#main" }, "Skip to content"), topbar, h("div", { class: "layout" }, sidebar, scrim, main)]);
+  // The routes live in the hash, so the link can't go to #main: it moves the focus there instead, URL and page as they are.
+  const skip = h("a", { class: "skip", href: "#main" }, "Skip to content");
+  skip.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    main.focus();
+    main.scrollIntoView({ block: "start" });
+  });
+  append(appEl, [skip, topbar, h("div", { class: "layout" }, sidebar, scrim, main)]);
 }
 
 const listed = () => [...state.workspaces, ...state.archived];
@@ -118,18 +130,33 @@ function jumpItems(): JumpItem[] {
   const admin = !!state.me?.user.isAdmin;
   const pages: Array<[string, string] | null> = [
     ["Workspaces", hrefs.home()],
-    admin ? ["Admin", "#/admin"] : null,
+    ["Activity", hrefs.activity()],
+    ["People", hrefs.people()],
+    admin ? ["Admin", hrefs.admin()] : null,
+    ["Your account", hrefs.account()],
     admin ? ["New workspace", hrefs.newWorkspace()] : null,
-    admin ? ["Invite someone", "#/admin/people"] : null,
+    admin ? ["Invite someone", hrefs.invite()] : null,
   ];
   for (const p of pages) if (p) items.push({ group: "Go to", label: p[0], href: p[1], icon: "chevron", key: p[0] });
+  for (const p of knownPeople() ?? []) {
+    if (p.account?.disabled) continue;
+    items.push({ group: "People", label: p.name || p.email, sub: p.name ? p.email : undefined, href: hrefs.person(p.id), icon: "user", key: `${p.name} ${p.email}` });
+  }
   return items;
 }
 
 function jump() {
   if (!state.me || !shellReady) return;
   setDrawer(false);
-  openJump(jumpItems, go);
+  const open = openJump(jumpItems, go);
+  // The people come in a moment later the first time
+  if (open && !knownPeople()) {
+    const me = state.me;
+    void allWorkspaces()
+      .then((list) => loadPeople(me, list))
+      .then(() => open.refresh())
+      .catch(() => {});
+  }
 }
 
 // --- sidebar ---
@@ -152,6 +179,8 @@ function renderSidebar(route: Route) {
       "Workspaces",
       h("span", { class: "count" }, String(state.workspaces.length)),
     ),
+    h("a", { class: "nav-item pressable", href: hrefs.activity(), "aria-current": active(route.name === "activity") }, "Activity"),
+    h("a", { class: "nav-item pressable", href: hrefs.people(), "aria-current": active(route.name === "people" || route.name === "person") }, "People"),
     h(
       "section",
       { class: "nav-group" },
@@ -167,28 +196,42 @@ function renderSidebar(route: Route) {
         : h("p", { class: "muted small side-empty" }, "Pin a workspace to keep it here."),
     ),
     state.me?.user.isAdmin
-      ? h("a", { class: "nav-item admin-link pressable", href: "#/admin", "aria-current": active(route.name === "admin") }, "Admin")
+      ? h("a", { class: "nav-item admin-link pressable", href: hrefs.admin(), "aria-current": active(route.name === "admin") }, "Admin")
       : null,
     h(
       "footer",
       { class: "sidebar-footer" },
       h("div", { class: "who" }, h("strong", {}, state.me?.user.name || state.me?.user.email || ""), state.me?.user.name ? h("span", {}, state.me.user.email) : null),
-      h(
-        "button",
-        {
-          class: "link-button pressable",
-          type: "button",
-          onclick: async () => {
-            const signal = navigation?.signal ?? new AbortController().signal;
-            await api.signOut().catch(() => {});
-            sessionChanged(signal, "#/login");
-          },
-        },
-        "Sign out",
-      ),
+      h("a", { class: "link-button pressable", href: hrefs.account(), "aria-current": active(route.name === "account") }, "Your account"),
+      signOutButton(),
       h("span", { class: "version" }, APP_VERSION ? `v${APP_VERSION}` : ""),
     ),
   ]);
+}
+
+/**
+ * Sign out, and only then go to the sign-in page: until the server has closed the session it is still open, so a
+ * failure (no connection) says so here and the button stays to try again. A 401 means it had ended already.
+ */
+function signOutButton(): HTMLElement {
+  const failed = h("p", { class: "form-error sign-out-error", role: "alert" });
+  const button = h("button", { class: "link-button pressable", type: "button" }, "Sign out");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    failed.textContent = "";
+    try {
+      await api.signOut();
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        failed.textContent = `Couldn't sign out (${e instanceof Error ? e.message : String(e)}): you are still signed in here. Try again.`;
+        button.disabled = false;
+        return;
+      }
+    }
+    // The sidebar outlives a navigation, so the signal is the one in force when the button is pressed.
+    sessionChanged(navigation?.signal ?? new AbortController().signal, "#/login");
+  });
+  return h("div", { class: "sign-out" }, button, failed);
 }
 
 function errorPanel(e: unknown): HTMLElement {
@@ -310,12 +353,9 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
   closeWorkspace();
   const admin = !!state.me?.user.isAdmin;
   if (admin) {
-    const all = await api.admin.workspaces().catch(() => null);
+    await allWorkspaces();
     if (signal.aborted) return;
-    if (all) {
-      state.archived = all.filter((w) => w.archivedAt);
-      renderSidebar(route);
-    }
+    renderSidebar(route);
   }
   if (route.newOpen && admin) newOpen = true;
   const live = state.workspaces;
@@ -465,7 +505,7 @@ document.addEventListener("keydown", (e) => {
   if (typing || dialog || e.ctrlKey || e.metaKey || e.altKey) return;
   const route = parseRoute(location.hash);
   if (e.key === "/") {
-    const home = document.getElementById("home-filter");
+    const home = document.getElementById("home-filter") ?? document.getElementById("people-filter");
     if (route.name === "workspace") {
       e.preventDefault();
       focusFiles();
@@ -486,7 +526,7 @@ document.addEventListener("keydown", (e) => {
 // --- sign in, forgotten passwords and one-time links ---
 
 /** Same minimum as the server (MIN_PASSWORD in core); the server checks it too. */
-const MIN_PASSWORD = 15;
+const MIN_PASSWORD = 8;
 
 const brandRow = () => h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "", class: "brand-mark" }), brandName());
 
@@ -727,6 +767,24 @@ function renderDevice(code: string, signal: AbortSignal) {
 let shellReady = false;
 let navigation: AbortController | undefined;
 
+/** Every workspace this person sees; a server admin's list also has the archived ones, which are in nobody's list */
+async function allWorkspaces(): Promise<WorkspaceInfo[]> {
+  if (state.me?.user.isAdmin) {
+    const all = await api.admin.workspaces().catch(() => null);
+    if (all) state.archived = all.filter((w) => w.archivedAt);
+  }
+  return listed();
+}
+
+/** The page again, after an action on it, where it was */
+async function redraw() {
+  const y = main.scrollTop;
+  await render();
+  main.scrollTop = y;
+}
+
+const pageFor = (signal: AbortSignal): Page => ({ main, appName: APP_NAME, me: state.me!, signal, workspaces: allWorkspaces, redraw });
+
 /** The workspaces this person sees, again: after a change, and in the background on every page */
 async function refreshWorkspaces(signal?: AbortSignal) {
   const list = await api.workspaces(signal);
@@ -805,39 +863,27 @@ async function render() {
   renderSidebar(route);
   try {
     if (route.name === "home") await renderHome(route, signal);
-    else if (route.name === "admin") {
-      if (!state.me?.user.isAdmin) {
-        clear(main);
-        main.appendChild(h("div", { class: "panel" }, h("strong", {}, "Only server admins see this page.")));
-      } else {
-        closeWorkspace();
-        await renderAdmin(
-          {
-            main,
-            appName: APP_NAME,
-            meEmail: state.me.user.email,
-            signal,
-            refreshWorkspaces: () => refreshWorkspaces(),
-          },
-          route.tab,
-        );
-      }
-    } else await renderWorkspace(page, route, signal);
+    else if (route.name === "workspace") await renderWorkspace(page, route, signal);
+    else {
+      closeWorkspace();
+      if (route.name === "admin") {
+        if (!state.me?.user.isAdmin) {
+          document.title = `Admin · ${APP_NAME}`;
+          clear(main);
+          main.appendChild(notFound("This page is for the server admins of this Fontego."));
+        } else await renderAdmin({ main, appName: APP_NAME, me: state.me, signal, redraw }, route.tab);
+      } else if (route.name === "activity") await renderActivity(pageFor(signal));
+      else if (route.name === "people") await renderPeople(pageFor(signal), route.invite);
+      else if (route.name === "person") await renderPerson(pageFor(signal), route.id);
+      else await renderAccount(pageFor(signal));
+    }
   } catch (e) {
     if (signal.aborted) return;
     clear(main);
     if (route.name === "workspace" && e instanceof ApiError && e.status === 404) {
       // Someone else's workspace looks the same as one that doesn't exist
       document.title = `Not found · ${APP_NAME}`;
-      main.appendChild(
-        h(
-          "div",
-          { class: "panel error", role: "alert" },
-          h("strong", {}, "Not found"),
-          h("p", {}, `There is no workspace “${route.slug}”, or you are not one of its members.`),
-          h("p", { class: "muted" }, "If someone sent you this link, ask an admin of that workspace to add you. ", h("a", { href: hrefs.home() }, "All workspaces")),
-        ),
-      );
+      main.appendChild(notFound(`There is no workspace “${route.slug}”, or you are not one of its members.`, "If someone sent you this link, ask an admin of that workspace to add you. "));
     } else main.appendChild(errorPanel(e));
   }
 }

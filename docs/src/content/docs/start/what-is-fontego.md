@@ -23,9 +23,10 @@ quietly change what instructs everyone else's agent.
   changed by a workspace's admins, and files that would make an agent or an editor run code on its own (hook
   settings, MCP server lists) can't be written at all. Each workspace can have its own lists.
 - **A web app** to browse and run workspaces: the files on the left, as a grid or a tree, and on the right each
-  workspace's activity, members, protected and rejected paths and settings. You can edit a file there, and server
-  admins have the admin pages and can archive or delete a workspace. Each form shows the `fontego` command that does the
-  same.
+  workspace's activity, members, protected and rejected paths and settings. You can edit a file there, follow every
+  change in your workspaces in Activity, and see in People who you share them with. Server admins invite and manage
+  people in People, archive or delete a workspace from its settings, and have Admin for sessions, mail and settings.
+  Each form shows the `fontego` command that does the same.
 - **One API for everything.** The CLI, the web app and your scripts all use the same HTTP API, and the CLI can do
   anything the web app can.
 

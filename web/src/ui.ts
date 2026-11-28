@@ -2,8 +2,22 @@
 // empty picture of a person, and the floating panel a button opens.
 
 import type { Role } from "../../core/src/schemas.ts";
+import type { Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { ApiError } from "./api.ts";
 import { h, icon } from "./dom.ts";
+
+/** What a page of the sidebar (Activity, People, a person, Your account) gets to draw itself */
+export interface Page {
+  main: HTMLElement;
+  appName: string;
+  me: Me;
+  /** Aborted when the person goes to another page */
+  signal: AbortSignal;
+  /** The workspaces this person sees; for a server admin, the archived ones too */
+  workspaces: () => Promise<WorkspaceInfo[]>;
+  /** The page again, where it was, after an action */
+  redraw: () => Promise<void>;
+}
 
 export const ROLE_TEXT: Record<Role, string> = { admin: "Admin", editor: "Editor", reader: "Reader" };
 export const ROLE_CAN: Record<Role, string> = {
@@ -44,6 +58,43 @@ export const cliLine = (text: string) => h("p", { class: "muted small cli-line" 
 
 export const section = (title: string | null, ...children: Array<Node | string | null | false | Array<Node | null>>) =>
   h("section", { class: "admin-section" }, title ? h("h2", {}, title) : null, ...children);
+
+export type Cell = Node | string | null | Array<Node | string | null>;
+
+/** A table with its header row, or a line saying it's empty */
+export function table(headers: string[], rows: Cell[][], empty: string): HTMLElement {
+  if (!rows.length) return h("p", { class: "muted" }, empty);
+  return h(
+    "div",
+    { class: "table-wrap" },
+    h(
+      "table",
+      { class: "admin-table" },
+      h("thead", {}, h("tr", {}, headers.map((x) => h("th", { scope: "col" }, x)))),
+      h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))),
+    ),
+  );
+}
+
+/** A page that isn't there, or isn't for this person: the same answer, so it doesn't tell which */
+export const notFound = (message: string, hint = "") =>
+  h("div", { class: "panel error", role: "alert" }, h("strong", {}, "Not found"), h("p", {}, message), h("p", { class: "muted" }, hint, h("a", { href: "#/" }, "All workspaces")));
+
+/**
+ * Runs an action from a page's button or form, and draws the page again with what it did, or why it didn't, at the
+ * top. Nothing is drawn when the person has gone to another page meanwhile.
+ */
+export async function act(signal: AbortSignal, redraw: () => Promise<void>, action: () => Promise<Node | string>) {
+  let n: Notice;
+  try {
+    n = { ok: true, content: await action() };
+  } catch (e) {
+    n = { ok: false, content: messageOf(e) };
+  }
+  if (signal.aborted) return;
+  setNotice(n);
+  await redraw();
+}
 
 // --- the notice at the top after an action: what it did, or why it didn't ---
 

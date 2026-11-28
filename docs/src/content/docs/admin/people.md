@@ -4,7 +4,8 @@ description: Invite people, manage server admins, sessions and tokens, and read 
 ---
 
 Each instance has its own accounts, and only a server admin brings people in: there is no sign-up page. Everything
-here needs a server admin, from the web app's admin pages or from the CLI.
+here needs a server admin, in the web app or from the CLI. In the web app, People has the accounts (invite, admin
+rights, disable, delete), and Admin the sessions, tokens and the calls to the API.
 
 ## Invite someone
 
@@ -12,7 +13,7 @@ here needs a server admin, from the web app's admin pages or from the CLI.
 fontego admin users invite ana@example.org --name "Ana"
 ```
 
-Ana gets a mail with a one-time link to choose her password (at least 15 characters). Without SMTP, the message waits
+Ana gets a mail with a one-time link to choose her password (at least 8 characters). Without SMTP, the message waits
 in `fontego admin mail outbox` for you to pass the link on. `fontego admin users resend` sends a new link and the
 earlier one stops working.
 

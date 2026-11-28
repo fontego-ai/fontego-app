@@ -25,7 +25,9 @@ A bad value stops the server at start, with a message that doesn't print the val
 ## Settings
 
 The visible name, mail, how long sessions last and the default protected and rejected paths are **settings**: a server
-admin can change them while the server runs, from the web app or with the CLI, and the change applies at once.
+admin can change them while the server runs, from the web app or with the CLI, and the change applies at once. In the
+web app each value is saved on its own: if one is refused (an SMTP sender that isn't an address, say), the others
+still go, each field says whether it was saved, and what you typed stays there to correct and save again.
 
 ```sh
 fontego admin settings                          # every setting, its value and where it comes from

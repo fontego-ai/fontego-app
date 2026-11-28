@@ -5,7 +5,6 @@ import type {
   AdminSession,
   AdminToken,
   AdminWorkspace,
-  ChangeEntry,
   ChangeSetResult,
   Commit,
   ErrorBody,
@@ -95,7 +94,7 @@ export const api = {
   search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {
-    users: () => call<{ users: UserSummary[] }>("GET", "/v1/admin/users").then((r) => r.users),
+    users: (signal?: AbortSignal) => get<{ users: UserSummary[] }>("/v1/admin/users", signal).then((r) => r.users),
     invite: (body: { email: string; name?: string; admin?: boolean }) => call<InvitationResult>("POST", "/v1/admin/users/invitations", body),
     resend: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/invitation`),
     sendReset: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/password-reset`),
@@ -103,7 +102,7 @@ export const api = {
     enable: (email: string) => call<UserSummary>("POST", `/v1/admin/users/${enc(email)}/enable`),
     setAdmin: (email: string, admin: boolean) => call<UserSummary>(admin ? "PUT" : "DELETE", `/v1/admin/users/${enc(email)}/admin`),
     remove: (email: string) => call<{ removed: string }>("DELETE", `/v1/admin/users/${enc(email)}`, { confirm: true }),
-    sessions: () => call<{ sessions: AdminSession[] }>("GET", "/v1/admin/sessions").then((r) => r.sessions),
+    sessions: (signal?: AbortSignal) => get<{ sessions: AdminSession[] }>("/v1/admin/sessions", signal).then((r) => r.sessions),
     closeSession: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/sessions/${id}`),
     tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
     revokeToken: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/tokens/${id}`),
@@ -122,11 +121,10 @@ export const api = {
     settings: () => call<{ settings: SettingEntry[] }>("GET", "/v1/admin/settings").then((r) => r.settings),
     setSetting: (key: string, value: SettingValue) => call<SettingEntry>("PUT", `/v1/admin/settings/${enc(key)}`, { value }),
     resetSetting: (key: string) => call<SettingEntry>("DELETE", `/v1/admin/settings/${enc(key)}`),
-    mail: () => call<MailStatus>("GET", "/v1/admin/mail"),
+    mail: (signal?: AbortSignal) => get<MailStatus>("/v1/admin/mail", signal),
     outbox: () => call<{ messages: OutboxMessage[] }>("GET", "/v1/admin/mail/outbox").then((r) => r.messages),
     mailTest: (to: string) => call<{ status: string; reason?: string }>("POST", "/v1/admin/mail/test", { to }),
     audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
-    changes: (q: Record<string, string>) => call<{ changes: ChangeEntry[] }>("GET", `/v1/admin/audit/changes?${new URLSearchParams(q)}`).then((r) => r.changes),
   },
   async file(ws: string, path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
     const res = await fetch(fileUrl(ws, path), { credentials: "same-origin", signal });

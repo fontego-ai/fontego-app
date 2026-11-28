@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "test": "bun test",
-    "test:browser": "bun test ./web/test/navigation.browser.ts",
+    "test:browser": "bun web/test/run.ts",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
     "server": "bun server/src/main.ts"
   },

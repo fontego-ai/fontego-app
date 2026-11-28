@@ -1,9 +1,8 @@
-export type AdminTab = "people" | "sessions" | "workspaces" | "mail" | "activity" | "settings";
+/** What is left in Admin: people and workspaces have their own pages */
+export type AdminTab = "sessions" | "mail" | "activity" | "settings";
 
 export const ADMIN_TABS: Array<[AdminTab, string]> = [
-  ["people", "People"],
   ["sessions", "Sessions and tokens"],
-  ["workspaces", "Workspaces"],
   ["mail", "Mail"],
   ["activity", "Activity"],
   ["settings", "Settings"],
@@ -36,6 +35,10 @@ export type Route =
   | { name: "admin"; tab: AdminTab }
   | { name: "device"; code: string }
   | { name: "home"; category: string | null; archived: boolean; newOpen: boolean }
+  | { name: "activity" }
+  | { name: "people"; invite: boolean }
+  | { name: "person"; id: number }
+  | { name: "account" }
   | ({ name: "workspace" } & WorkspaceLocation);
 
 export function parseRoute(hash: string): Route {
@@ -51,8 +54,19 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "forgot") return { name: "forgot" };
   if (parts[0] === "authorize") return { name: "authorize", query: params, raw };
   if (parts[0] === "device") return { name: "device", code: params.get("code") ?? "" };
-  if (parts[0] === "admin") return { name: "admin", tab: ADMIN_TABS.find(([t]) => t === parts[1])?.[0] ?? "people" };
   const newOpen = params.get("new") === "1";
+  if (parts[0] === "admin") {
+    // Links from when People and Workspaces were tabs of Admin
+    if (parts[1] === "people") return { name: "people", invite: false };
+    if (parts[1] === "workspaces") return { name: "home", category: null, archived: false, newOpen };
+    return { name: "admin", tab: ADMIN_TABS.find(([t]) => t === parts[1])?.[0] ?? "sessions" };
+  }
+  if (parts[0] === "activity") return { name: "activity" };
+  if (parts[0] === "people") {
+    if (parts[1] && /^\d+$/.test(parts[1])) return { name: "person", id: Number(parts[1]) };
+    return { name: "people", invite: params.get("invite") === "1" };
+  }
+  if (parts[0] === "account") return { name: "account" };
   if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1], archived: false, newOpen };
   if (parts[0] === "archived") return { name: "home", category: null, archived: true, newOpen };
   if (parts[0] === "w" && parts[1]) {
@@ -92,4 +106,10 @@ export const hrefs = {
   workspace: (slug: string) => `#/w/${enc(slug)}`,
   file: (slug: string, path: string) => `#/w/${enc(slug)}/f/${encPath(path)}`,
   search: (slug: string, q: string) => `#/w/${enc(slug)}/search?q=${enc(q)}`,
+  activity: () => "#/activity",
+  people: () => "#/people",
+  invite: () => "#/people?invite=1",
+  person: (id: number) => `#/people/${id}`,
+  account: () => "#/account",
+  admin: (tab: AdminTab = "sessions") => (tab === "sessions" ? "#/admin" : `#/admin/${tab}`),
 };

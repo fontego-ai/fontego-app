@@ -13,15 +13,19 @@ export interface JumpItem {
   key: string;
 }
 
-export function openJump(items: () => JumpItem[], navigate: (href: string) => void) {
+/** Opens Jump to; `refresh` reads the items again, for those that come in after it opened */
+export function openJump(items: () => JumpItem[], navigate: (href: string) => void): { refresh: () => void } | null {
   const already = document.querySelector<HTMLDialogElement>("dialog.palette");
-  if (already) return already.close();
+  if (already) {
+    already.close();
+    return null;
+  }
   const back = document.activeElement as HTMLElement | null;
-  const all = items();
+  let all = items();
   const input = h("input", {
     type: "text",
     id: "pal-q",
-    placeholder: "Jump to a workspace, file or page",
+    placeholder: "Jump to a workspace, file, page or person",
     "aria-label": "Jump to",
     autocomplete: "off",
     spellcheck: "false",
@@ -115,6 +119,13 @@ export function openJump(items: () => JumpItem[], navigate: (href: string) => vo
   draw();
   dialog.showModal();
   input.focus();
+  return {
+    refresh: () => {
+      if (!dialog.open) return;
+      all = items();
+      draw();
+    },
+  };
 }
 
 /** The files of a workspace, as things to jump to */

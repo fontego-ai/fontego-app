@@ -2,11 +2,12 @@
 // Every form here calls the same route as the command in the line under it.
 
 import type { Role } from "../../../core/src/schemas.ts";
-import type { Commit, Member, PathRule } from "../../../core/src/types.ts";
+import type { Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
-import { clear, h, relativeTime } from "../dom.ts";
+import { h, relativeTime } from "../dom.ts";
+import { feed, type FeedFilter } from "../feed.ts";
 import { hrefs } from "../routes.ts";
-import { avatar, button, cliLine, dateText, dayLabel, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
+import { avatar, button, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { fileCount } from "./explorer.ts";
 import { agentMark, manages, type WorkspaceContext } from "./views.ts";
 
@@ -16,7 +17,6 @@ export interface PanelData {
   categories: string[];
 }
 
-const VIA: Record<string, string> = { fontego: "CLI", web: "Web", api: "API", mcp: "MCP" };
 const firstLine = (m: string) => m.split("\n")[0] || "(no message)";
 const ROLES: Role[] = ["reader", "editor", "admin"];
 
@@ -80,83 +80,18 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
 
 // --- Activity: every change, newest first, by day; or only the open file's ---
 
-const filters = new Map<string, { kind: "all" | "people" | "agents"; who: string }>();
-
-function eventRow(x: Commit): HTMLElement {
-  const via = x.trailers.Client ? VIA[x.trailers.Client] ?? x.trailers.Client : null;
-  return h(
-    "li",
-    {},
-    h(
-      "div",
-      { class: "with-avatar" },
-      avatar(),
-      h(
-        "div",
-        {},
-        h("div", { class: "commit-msg" }, firstLine(x.message)),
-        h(
-          "div",
-          { class: "commit-meta muted" },
-          agentMark(x),
-          x.trailers.Agent ? ` (${x.trailers.Agent})` : "",
-          " · ",
-          h("time", { datetime: x.date, title: new Date(x.date).toLocaleString() }, relativeTime(x.date)),
-          via ? ` · ${via}` : "",
-          " · ",
-          h("code", {}, x.commit.slice(0, 7)),
-        ),
-      ),
-    ),
-  );
-}
+const filters = new Map<string, FeedFilter>();
 
 async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (href: string) => void): Promise<Node[]> {
   const only = c.loc.only && c.loc.path ? c.loc.path : null;
   const commits = await api.history(c.w.slug, only, signal, 100);
-  const f = filters.get(c.w.slug) ?? { kind: "all", who: "" };
+  const f = filters.get(c.w.slug) ?? { kind: "all", who: "", ws: "" };
   filters.set(c.w.slug, f);
-  const people = [...new Map(commits.map((x) => [x.author.email, x.author.name || x.author.email])).entries()];
-  if (f.who && !people.some(([e]) => e === f.who)) f.who = "";
-  const list = h("div", {});
-  const draw = () => {
-    const shown = commits.filter((x) => (f.kind === "all" || (f.kind === "agents") === !!x.trailers.Agent) && (!f.who || x.author.email === f.who));
-    clear(list);
-    if (!shown.length) {
-      list.appendChild(
-        h(
-          "div",
-          { class: "panel" },
-          h("strong", {}, commits.length ? "No changes match" : "No changes yet"),
-          h("p", { class: "muted" }, commits.length ? "Change the filters to see more." : only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them."),
-        ),
-      );
-      return;
-    }
-    const groups: Array<[string, Commit[]]> = [];
-    for (const x of shown) {
-      const d = dayLabel(x.date);
-      if (!groups.length || groups[groups.length - 1]![0] !== d) groups.push([d, []]);
-      groups[groups.length - 1]![1].push(x);
-    }
-    for (const [d, xs] of groups) list.append(h("h3", { class: "day" }, d), h("ul", { class: "commits" }, xs.map(eventRow)));
-  };
-  const select = (id: string, label: string, value: string, options: Array<[string, string]>, set: (v: string) => void) => {
-    const s = h("select", { id }, options.map(([v, t]) => h("option", { value: v, selected: v === value }, t)));
-    s.addEventListener("change", () => {
-      set(s.value);
-      draw();
-    });
-    return h("label", { for: id }, label, s);
-  };
-  const form = h(
-    "form",
-    { class: "inline-form activity-filters" },
-    select("f-kind", "Made by", f.kind, [["all", "People and agents"], ["people", "People"], ["agents", "Agents"]], (v) => (f.kind = v as typeof f.kind)),
-    select("f-who", "Person", f.who, [["", "Anyone"], ...people], (v) => (f.who = v)),
+  const { form, list } = feed(
+    commits.map((x) => ({ x })),
+    f,
+    { empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them." },
   );
-  form.addEventListener("submit", (e) => e.preventDefault());
-  draw();
   return [
     h(
       "div",
@@ -204,7 +139,7 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
         "div",
         { class: "person-cell" },
         avatar(),
-        h("div", {}, h("strong", {}, m.name || m.email), m.email === c.meEmail ? h("span", { class: "muted" }, " (you)") : null, m.name ? h("div", { class: "muted small" }, m.email) : null),
+        h("div", {}, h("a", { href: hrefs.person(m.userId) }, h("strong", {}, m.name || m.email)), m.email === c.meEmail ? h("span", { class: "muted" }, " (you)") : null, m.name ? h("div", { class: "muted small" }, m.email) : null),
       ),
       roleCell,
       manage
