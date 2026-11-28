@@ -139,7 +139,7 @@ function jumpItems(): JumpItem[] {
   ];
   for (const p of pages) if (p) items.push({ group: "Go to", label: p[0], href: p[1], icon: "chevron", key: p[0] });
   for (const p of knownPeople() ?? []) {
-    if (p.account?.disabled) continue;
+    if (p.status === "disabled") continue;
     items.push({ group: "People", label: p.name || p.email, sub: p.name ? p.email : undefined, href: hrefs.person(p.id), icon: "user", key: `${p.name} ${p.email}` });
   }
   return items;
@@ -151,9 +151,7 @@ function jump() {
   const open = openJump(jumpItems, go);
   // The people come in a moment later the first time
   if (open && !knownPeople()) {
-    const me = state.me;
-    void allWorkspaces()
-      .then((list) => loadPeople(me, list))
+    void loadPeople()
       .then(() => open.refresh())
       .catch(() => {});
   }
@@ -783,7 +781,18 @@ async function redraw() {
   main.scrollTop = y;
 }
 
-const pageFor = (signal: AbortSignal): Page => ({ main, appName: APP_NAME, me: state.me!, signal, workspaces: allWorkspaces, redraw });
+const pageFor = (signal: AbortSignal): Page => ({
+  main,
+  appName: APP_NAME,
+  me: state.me!,
+  signal,
+  workspaces: allWorkspaces,
+  redraw,
+  setMe: (me) => {
+    state.me = me;
+    renderSidebar(parseRoute(location.hash));
+  },
+});
 
 /** The workspaces this person sees, again: after a change, and in the background on every page */
 async function refreshWorkspaces(signal?: AbortSignal) {

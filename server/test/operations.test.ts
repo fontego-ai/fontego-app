@@ -91,7 +91,7 @@ describe("the API describes itself", () => {
     expect(res.headers.get(COMMANDS_HEADER)).toBe(m.version);
     expect(m.builtins).toEqual(expect.arrayContaining(["sync", "watch", "open", "help"]));
     const members = m.commands.find((c) => c.name === "members set")!;
-    expect(members.request).toEqual({ method: "PUT", path: "/v1/workspaces/{workspace}/members/{email}" });
+    expect(members.request).toEqual({ method: "PUT", path: "/v1/workspaces/{workspace}/members/{person}" });
     // Errors carry it too, so a CLI notices a newer server whatever it asked.
     expect((await s.call("fontego_nope", "GET", "/v1/me")).res.headers.get(COMMANDS_HEADER)).toBe(m.version);
   });

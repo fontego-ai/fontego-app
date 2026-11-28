@@ -184,4 +184,22 @@ export const MIGRATIONS: string[] = [
   `
   CREATE INDEX changes_commit ON changes(workspace, commit_id);  -- is a commit in the change log (files/write.ts)
   `,
+  `
+  -- When each person last used the API, to the minute. The access log moves it forward (audit.ts), so reading it
+  -- doesn't mean reading the whole log. It starts from what the log already says, in one pass.
+  ALTER TABLE users ADD COLUMN last_active_at TEXT;
+  UPDATE users SET last_active_at = a.at
+    FROM (SELECT user_id, MAX(at) AS at FROM access_log WHERE user_id IS NOT NULL GROUP BY user_id) AS a
+    WHERE a.user_id = users.id;
+  CREATE INDEX members_user ON members(user_id);  -- the workspaces someone is in (accounts/people.ts)
+  -- An account's id is never given twice: commits carry it (User-Id), the logs keep it and the web app links to people
+  -- by it, so a removed account's id must not come back for someone new (SQLite would reuse the highest one). The
+  -- highest id ever given, also those the logs still name, kept up by a trigger; Users.create counts from it.
+  CREATE TABLE user_ids (last INTEGER NOT NULL);
+  INSERT INTO user_ids (last) SELECT MAX(
+    COALESCE((SELECT MAX(id) FROM users), 0),
+    COALESCE((SELECT MAX(user_id) FROM changes), 0),
+    COALESCE((SELECT MAX(user_id) FROM access_log), 0));
+  CREATE TRIGGER user_ids_last AFTER INSERT ON users BEGIN UPDATE user_ids SET last = MAX(last, NEW.id); END;
+  `,
 ];

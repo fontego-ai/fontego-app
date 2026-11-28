@@ -1,11 +1,25 @@
 // Who you are; the people, invitations and tokens a server admin manages; and the one-time links that set a password.
 
-import { CreateTokenBody, CreateUserBody, InviteBody, PasswordResetBody, UseLinkBody, type CommandOutput, type Me } from "@fontego/core";
+import {
+  CreateTokenBody,
+  CreateUserBody,
+  InviteBody,
+  PasswordResetBody,
+  UpdateMeBody,
+  UpdateUserBody,
+  UseLinkBody,
+  type AccountEdit,
+  type CommandOutput,
+  type Me,
+  type PeopleResponse,
+  type PersonDetail,
+} from "@fontego/core";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 
-const EMAIL_ARG = { name: "EMAIL", to: "path.email" } as const;
+/** Someone in a path: their email or, as the web app sends, their id (Users.find) */
+export const PERSON_ARG = { name: "EMAIL", to: "path.person", description: "Their email (or their id)" } as const;
 
 /** What an admin sees after sending someone a link: sent by mail, or the link to pass on. */
 export const invitationOutput: CommandOutput = {
@@ -22,21 +36,109 @@ export const accountOperations = [
   operation({
     method: "GET",
     path: "/me",
-    summary: "Who you are, and with which token",
+    summary: "Who you are, and with which session or token",
     access: "user",
     cli: {
       command: {
         name: "whoami",
-        summary: "Who you are on this Fontego, and with which token",
+        aliases: ["account"],
+        summary: "Who you are on this Fontego: your account, and the session or token in use",
         group: "Account",
         output: {
-          kind: "message",
-          text: '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind} {credential.type} "{credential.label}"{credential.expiresAt|if: · ends }{credential.expiresAt|datetime}',
+          kind: "record",
+          lines: [
+            '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind} {credential.type} "{credential.label}"{credential.expiresAt|if: · ends }{credential.expiresAt|datetime}',
+            "name: {user.name|dash}",
+          ],
         },
       },
     },
     answers: answer<Me>(),
     handler: ({ me }) => ({ user: me.user, credential: me.credential }),
+  }),
+
+  operation({
+    method: "PATCH",
+    path: "/me",
+    summary: "Change your own name, as others see it; your email is changed by a server admin",
+    access: "user",
+    body: UpdateMeBody,
+    cli: {
+      command: {
+        name: "account set",
+        summary: "Change your name, as others see it",
+        group: "Account",
+        flags: [{ name: "name", type: "string", to: "body.name", value: "NAME", description: "Your name: not empty, at most 200 characters" }],
+        output: { kind: "message", text: "Your name on {$url} is {user.name} now." },
+      },
+    },
+    answers: answer<Me>(),
+    handler: ({ ctx, me, body }) => {
+      if (body.name !== undefined) ctx.users.setName(me.user.id, body.name);
+      const u = ctx.users.byId(me.user.id)!;
+      return { user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 }, credential: me.credential };
+    },
+  }),
+
+  // --- people ---
+
+  operation({
+    method: "GET",
+    path: "/people",
+    summary:
+      "Everyone with an account here and the workspaces you share with each; a server admin sees every account, with its status, its last activity and all its workspaces",
+    access: "user",
+    cli: {
+      command: {
+        name: "people",
+        summary: "Everyone with an account here, and the workspaces you share",
+        group: "People",
+        output: {
+          kind: "table",
+          rows: "people",
+          columns: [
+            { header: "EMAIL", value: "{email}" },
+            { header: "NAME", value: "{name|dash}" },
+            { header: "ADMIN", value: "{isAdmin|map:true=yes}" },
+            { header: "WORKSPACES", value: "{workspaces|join:slug|dash}" },
+          ],
+          empty: "(nobody yet)",
+        },
+      },
+    },
+    answers: answer<PeopleResponse>(),
+    handler: ({ ctx, me }) => ({ people: ctx.people.list(me) }),
+  }),
+
+  operation({
+    method: "GET",
+    path: "/people/{person}",
+    summary:
+      "One person, by email or id, and the workspaces you share; a server admin also sees their status, last activity, all their workspaces and where they are signed in",
+    access: "user",
+    cli: {
+      command: {
+        name: "people show",
+        summary: "One person, and the workspaces you share",
+        group: "People",
+        args: [PERSON_ARG],
+        output: {
+          kind: "record",
+          lines: [
+            "{email}{name|if: · }{name}{isAdmin|if: · server admin}",
+            "{status|if:account }{status}{lastActiveAt|if: · last active }{lastActiveAt|datetime}",
+            "workspaces: {workspaces|join:slug|dash}",
+            "{sessions.0.id|if:signed in on: }{sessions|join:label}",
+          ],
+        },
+      },
+    },
+    answers: answer<PersonDetail>(),
+    handler: ({ ctx, me, params }) => {
+      const p = ctx.people.get(me, params.person);
+      if (!p) throw notFound(`No one with the email or id "${params.person}" here.`, "`fontego people` lists everyone with an account here.");
+      return p;
+    },
   }),
 
   operation({
@@ -109,7 +211,42 @@ export const accountOperations = [
         },
       },
     },
-    handler: ({ ctx }) => ({ users: ctx.accounts.list(ctx.audit.lastActive()) }),
+    handler: ({ ctx, me }) => ({ users: ctx.people.summaries(me) }),
+  }),
+
+  operation({
+    method: "PATCH",
+    path: "/admin/users/{person}",
+    summary:
+      "Change someone's name or email. A new email is what they sign in with: links sent to the old one stop working, both addresses get a notice (or the new one a new invitation), and their sessions stay open",
+    access: "serverAdmin",
+    body: UpdateUserBody,
+    cli: {
+      command: {
+        name: "admin users edit",
+        summary: "Change someone's name or email (what they sign in with)",
+        group: "Server admin",
+        admin: true,
+        args: [PERSON_ARG],
+        flags: [
+          { name: "name", type: "string", to: "body.name", value: "NAME", description: "Their name, as others see it" },
+          { name: "email", type: "string", to: "body.email", value: "EMAIL", description: "The address they sign in with from now on" },
+        ],
+        output: {
+          kind: "record",
+          lines: [
+            "Saved: {user.email}{user.name|if: · }{user.name}",
+            "{emailChange.previous|if:It was }{emailChange.previous}{emailChange.previous|if:. Links sent there stopped working; their sessions and tokens stay open.}",
+            "{emailChange.previousNotice.status|if:Mail to the old address: }{emailChange.previousNotice.status}{emailChange.previousNotice.reason|if: (}{emailChange.previousNotice.reason}{emailChange.previousNotice.reason|if:)}",
+            "{emailChange.newAddress.kind|map:notice=Mail to the new address: ,invitation=New invitation to the new address: }{emailChange.newAddress.delivery.status}{emailChange.newAddress.delivery.reason|if: (}{emailChange.newAddress.delivery.reason}{emailChange.newAddress.delivery.reason|if:)}{emailChange.newAddress.expiresAt|if:, valid until }{emailChange.newAddress.expiresAt|datetime}{emailChange.newAddress.expiresAt|if: UTC}",
+            "{emailChange.newAddress.delivery.link|if:Pass them this link yourself:}",
+            "  {emailChange.newAddress.delivery.link}",
+          ],
+        },
+      },
+    },
+    answers: answer<AccountEdit>(),
+    handler: ({ ctx, me, params, body }) => ctx.accounts.edit(params.person, body, me),
   }),
 
   operation({
@@ -138,7 +275,7 @@ export const accountOperations = [
 
   operation({
     method: "POST",
-    path: "/admin/users/{email}/invitation",
+    path: "/admin/users/{person}/invitation",
     summary: "Send a new invitation link to someone who hasn't set a password yet; the earlier one stops working",
     access: "serverAdmin",
     status: 201,
@@ -148,16 +285,16 @@ export const accountOperations = [
         summary: "Send a new invitation link; the earlier one stops working",
         group: "Server admin",
         admin: true,
-        args: [EMAIL_ARG],
+        args: [PERSON_ARG],
         output: invitationOutput,
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.resend(params.email, me),
+    handler: ({ ctx, me, params }) => ctx.accounts.resend(params.person, me),
   }),
 
   operation({
     method: "POST",
-    path: "/admin/users/{email}/disable",
+    path: "/admin/users/{person}/disable",
     summary: "Stop someone from signing in, and close their sessions, CLI logins and agent tokens at once",
     access: "serverAdmin",
     cli: {
@@ -166,16 +303,16 @@ export const accountOperations = [
         summary: "Stop someone from signing in; closes their sessions and tokens",
         group: "Server admin",
         admin: true,
-        args: [EMAIL_ARG],
+        args: [PERSON_ARG],
         output: { kind: "message", text: "{email} can't sign in any more; their sessions and tokens are closed." },
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.disable(params.email, me),
+    handler: ({ ctx, me, params }) => ctx.accounts.disable(params.person, me),
   }),
 
   operation({
     method: "POST",
-    path: "/admin/users/{email}/enable",
+    path: "/admin/users/{person}/enable",
     summary: "Let someone who was disabled sign in again",
     access: "serverAdmin",
     cli: {
@@ -184,11 +321,11 @@ export const accountOperations = [
         summary: "Let someone who was disabled sign in again",
         group: "Server admin",
         admin: true,
-        args: [EMAIL_ARG],
+        args: [PERSON_ARG],
         output: { kind: "message", text: "{email} can sign in again{status|map:invited=; they still have to set a password,no-password=; they still have to set a password}." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.enable(params.email),
+    handler: ({ ctx, params }) => ctx.accounts.enable(params.person),
   }),
 
   operation({
@@ -224,7 +361,7 @@ export const accountOperations = [
 
   operation({
     method: "POST",
-    path: "/admin/users/{email}/tokens",
+    path: "/admin/users/{person}/tokens",
     summary: "Create a token for someone, or for their agent",
     access: "serverAdmin",
     body: CreateTokenBody,
@@ -235,7 +372,7 @@ export const accountOperations = [
         summary: "Create a token for someone, or for their agent (shown once)",
         group: "Server admin",
         admin: true,
-        args: [EMAIL_ARG],
+        args: [PERSON_ARG],
         flags: [
           { name: "label", type: "string", to: "body.label", value: "LABEL", description: "What it's for: a machine, an agent" },
           { name: "agent", type: "boolean", to: "body.kind", set: "agent", description: "A token for their agent, so the log tells them apart" },
@@ -244,8 +381,8 @@ export const accountOperations = [
       },
     },
     handler: ({ ctx, params, body }) => {
-      const user = ctx.users.byEmail(params.email);
-      if (!user) throw notFound(`No user ${params.email}.`, "Invite them first: `fontego admin users invite EMAIL`.");
+      const user = ctx.users.find(params.person);
+      if (!user) throw notFound(`No user ${params.person}.`, "Invite them first: `fontego admin users invite EMAIL`.");
       const kind = body.kind ?? "person";
       const t = ctx.tokens.create(user.id, body.label ?? "", kind);
       return { id: t.id, token: t.token, kind, note: "Shown once. Store it now." };

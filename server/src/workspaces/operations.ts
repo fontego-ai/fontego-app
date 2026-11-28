@@ -1,6 +1,16 @@
 // Workspaces: listing, creating and describing them, and who is a member with which role.
 
-import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo, type WorkspacesResponse } from "@fontego/core";
+import {
+  CreateWorkspaceBody,
+  SetMemberBody,
+  UpdateWorkspaceBody,
+  WorkspacesQuery,
+  type CommandOutput,
+  type MembersResponse,
+  type WorkspaceInfo,
+  type WorkspacesResponse,
+} from "@fontego/core";
+import { PERSON_ARG } from "../accounts/operations.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
@@ -15,6 +25,8 @@ const membersTable: CommandOutput = {
   columns: [
     { header: "EMAIL", value: "{email}" },
     { header: "ROLE", value: "{role}" },
+    { header: "ACCOUNT", value: "{status}" },
+    { header: "LAST ACTIVE", value: "{lastActiveAt|datetime|dash}" },
     { header: "NAME", value: "{name}" },
   ],
 };
@@ -187,23 +199,24 @@ export const workspaceOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/members",
-    summary: "Who is in a workspace, with which role",
+    summary: "Who is in a workspace, with which role, whether they can sign in yet, and when they last used Fontego",
     access: { workspace: "reader" },
     cli: {
       command: {
         name: "members",
-        summary: "Who is in a workspace, with which role",
+        summary: "Who is in a workspace, with which role, and when they last came",
         group: "Explore",
         args: [WORKSPACE],
         output: membersTable,
       },
     },
-    handler: ({ ctx, workspace }) => ({ members: ctx.workspaces.members(workspace.row.id) }),
+    answers: answer<MembersResponse>(),
+    handler: ({ ctx, workspace }) => ({ members: ctx.people.members(workspace.row.id) }),
   }),
 
   operation({
     method: "PUT",
-    path: "/workspaces/{workspace}/members/{email}",
+    path: "/workspaces/{workspace}/members/{person}",
     summary: "Give someone with an account a role in a workspace",
     access: { workspace: "admin" },
     body: SetMemberBody,
@@ -212,21 +225,22 @@ export const workspaceOperations = [
         name: "members set",
         summary: "Give someone with an account a role in a workspace",
         group: "Workspaces",
-        args: [WORKSPACE, { name: "EMAIL", to: "path.email" }, { name: "ROLE", to: "body.role", description: "reader, editor or admin" }],
+        args: [WORKSPACE, PERSON_ARG, { name: "ROLE", to: "body.role", description: "reader, editor or admin" }],
         output: membersTable,
       },
     },
+    answers: answer<MembersResponse>(),
     handler: ({ ctx, workspace, params, body }) => {
-      const user = ctx.users.byEmail(params.email);
-      if (!user) throw notFound(`No user ${params.email}.`, "Only people with an account can join; a server admin creates accounts.");
+      const user = ctx.users.find(params.person);
+      if (!user) throw notFound(`No user ${params.person}.`, "Only people with an account can join; a server admin creates accounts.");
       ctx.workspaces.setMember(workspace.row.id, user.id, body.role);
-      return { members: ctx.workspaces.members(workspace.row.id) };
+      return { members: ctx.people.members(workspace.row.id) };
     },
   }),
 
   operation({
     method: "DELETE",
-    path: "/workspaces/{workspace}/members/{email}",
+    path: "/workspaces/{workspace}/members/{person}",
     summary: "Take someone out of a workspace",
     access: { workspace: "admin" },
     cli: {
@@ -234,13 +248,13 @@ export const workspaceOperations = [
         name: "members remove",
         summary: "Take someone out of a workspace",
         group: "Workspaces",
-        args: [WORKSPACE, { name: "EMAIL", to: "path.email" }],
+        args: [WORKSPACE, PERSON_ARG],
         output: { kind: "message", text: "{$EMAIL} is no longer in {$WORKSPACE}." },
       },
     },
     handler: ({ ctx, workspace, params }) => {
-      const user = ctx.users.byEmail(params.email);
-      if (!user) throw notFound(`No user ${params.email}.`);
+      const user = ctx.users.find(params.person);
+      if (!user) throw notFound(`No user ${params.person}.`, "`fontego members WORKSPACE` lists who is in it.");
       ctx.workspaces.removeMember(workspace.row.id, user.id);
       return { ok: true };
     },

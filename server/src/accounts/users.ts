@@ -14,7 +14,12 @@ export interface UserRow {
   /** Argon2id; null until the person sets a password */
   password_hash: string | null;
   password_set_at: string | null;
+  /** When they last used the API, to the minute (audit.ts moves it forward); null if never */
+  last_active_at: string | null;
 }
+
+/** Thrown when an address already belongs to another account. */
+export class EmailTaken extends Error {}
 
 export class Users {
   constructor(private readonly db: Database) {}
@@ -22,7 +27,13 @@ export class Users {
   create(email: string, name: string, isAdmin = false): UserRow {
     const clean = email.trim();
     if (!EMAIL.test(clean)) throw new Error(`"${email}" is not an email address.`);
-    this.db.query("INSERT INTO users (email, name, is_admin, created_at) VALUES (?, ?, ?, ?)").run(clean, name, isAdmin ? 1 : 0, now());
+    // Never an id someone had before, even one removed since (user_ids, kept by a trigger)
+    this.db
+      .query(
+        `INSERT INTO users (id, email, name, is_admin, created_at)
+         VALUES ((SELECT MAX(last, COALESCE((SELECT MAX(id) FROM users), 0)) + 1 FROM user_ids), ?, ?, ?, ?)`,
+      )
+      .run(clean, name, isAdmin ? 1 : 0, now());
     return this.byEmail(clean)!;
   }
 
@@ -34,12 +45,33 @@ export class Users {
     return (this.db.query("SELECT * FROM users WHERE id = ?").get(id) as UserRow | null) ?? null;
   }
 
+  /**
+   * Someone named in a route ({person}) or a filter (?user=): their id, which never changes, or their email. Only
+   * digits is an id; an email always has an @, so the two never mix.
+   */
+  find(ref: string): UserRow | null {
+    const v = ref.trim();
+    return /^\d+$/.test(v) ? this.byId(Number(v)) : this.byEmail(v);
+  }
+
   setPassword(id: number, hash: string) {
     this.db.query("UPDATE users SET password_hash = ?, password_set_at = ? WHERE id = ?").run(hash, now(), id);
   }
 
   setName(id: number, name: string) {
     this.db.query("UPDATE users SET name = ? WHERE id = ?").run(name, id);
+  }
+
+  /** The address they sign in with. Throws EmailTaken if another account has it (whatever its capitals). */
+  setEmail(id: number, email: string) {
+    const clean = email.trim();
+    if (!EMAIL.test(clean)) throw new Error(`"${email}" is not an email address.`);
+    try {
+      this.db.query("UPDATE users SET email = ? WHERE id = ?").run(clean, id);
+    } catch (e) {
+      if ((e as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE") throw new EmailTaken(clean);
+      throw e;
+    }
   }
 
   setAdmin(id: number, admin: boolean) {
@@ -62,6 +94,11 @@ export class Users {
 
   list(): UserRow[] {
     return this.db.query("SELECT * FROM users ORDER BY email").all() as UserRow[];
+  }
+
+  /** Runs several changes as one: all of them, or none. */
+  atomically<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
   }
 
   count(): number {

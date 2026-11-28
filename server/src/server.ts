@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts } from "./accounts/accounts.ts";
 import { Links } from "./accounts/links.ts";
+import { People } from "./accounts/people.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
@@ -50,6 +51,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     policies,
     oauth: new OAuth(db, sessions),
     accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer),
+    people: new People(db, sessions),
     loginCodes: new LoginCodes(db),
     workspaces: new Workspaces(db),
     pathRules: new PathRules(db, settings),

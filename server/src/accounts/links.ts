@@ -18,6 +18,14 @@ export interface LinkRow {
 
 export const linkUrl = (publicUrl: string, token: string) => `${publicUrl.replace(/\/+$/, "")}/#/link/${token}`;
 
+/**
+ * SQL: whether someone has an invitation (or the first admin's setup link) still waiting, so their account is
+ * "invited". `userId` and `at` are SQL expressions (a column, a parameter): a list puts this in its own query, so one
+ * query answers it for everyone, with the same rule as for one person.
+ */
+export const invitationWaiting = (userId: string, at: string) =>
+  `EXISTS (SELECT 1 FROM links l WHERE l.user_id = ${userId} AND l.purpose IN ('setup', 'invite') AND l.used_at IS NULL AND l.expires_at > ${at})`;
+
 export class Links {
   constructor(private readonly db: Database) {}
 
@@ -50,9 +58,7 @@ export class Links {
 
   /** Whether that person has an invitation or setup link still waiting. */
   pending(userId: number): boolean {
-    return !!this.db
-      .query("SELECT 1 FROM links WHERE user_id = ? AND purpose IN ('setup', 'invite') AND used_at IS NULL AND expires_at > ?")
-      .get(userId, now());
+    return (this.db.query(`SELECT ${invitationWaiting("?1", "?2")} AS waiting`).get(userId, now()) as { waiting: number }).waiting === 1;
   }
 
   revokeAll(userId: number) {

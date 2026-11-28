@@ -2,22 +2,22 @@
 // tokens, every workspace, the activity, and the weightier changes to someone's account. The web app's admin pages
 // call these same operations, and each has its fontego admin command.
 
-import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput } from "@fontego/core";
-import { invitationOutput } from "../accounts/operations.ts";
+import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput, type PersonRef } from "@fontego/core";
+import { invitationOutput, PERSON_ARG } from "../accounts/operations.ts";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
+import { sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
-const EMAIL = { name: "EMAIL", to: "path.email" } as const;
-const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's" } as const;
+const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's (their email or id)" } as const;
 const GROUP = "Server admin";
 
-/** The person a ?user= filter names; 404 if nobody has that address. */
-function userFilter(ctx: Context, email: string | undefined): number | undefined {
-  if (!email) return undefined;
-  const u = ctx.users.byEmail(email);
-  if (!u) throw notFound(`No user ${email}.`, "List them with `fontego admin users`.");
+/** The person a ?user= filter names, by email or id; 404 if nobody here is. */
+function userFilter(ctx: Context, ref: string | undefined): number | undefined {
+  if (!ref) return undefined;
+  const u = ctx.users.find(ref);
+  if (!u) throw notFound(`No user ${ref}.`, "List them with `fontego admin users`.");
   return u.id;
 }
 
@@ -32,22 +32,16 @@ const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 
 const limitOf = (raw: string | undefined, fallback: number) => Math.min(Math.max(Number(raw ?? fallback) || fallback, 1), 1000);
 
-const person = (ctx: Context, id: number) => {
-  const u = ctx.users.byId(id);
-  return { email: u?.email ?? "(removed)", name: u?.name ?? "" };
-};
+/** Who each id is, read once for a whole list instead of once per row */
+function peopleById(ctx: Context): (id: number) => PersonRef {
+  const byId = new Map(ctx.users.list().map((u) => [u.id, { email: u.email, name: u.name }]));
+  return (id) => byId.get(id) ?? { email: "(removed)", name: "" };
+}
 
 const sessionsTable: CommandOutput = {
   kind: "table",
   rows: "sessions",
-  columns: [
-    { header: "ID", value: "{id}" },
-    { header: "PERSON", value: "{user.email}" },
-    { header: "KIND", value: "{kind}" },
-    { header: "BROWSER OR MACHINE", value: "{label}" },
-    { header: "LAST USED", value: "{lastUsedAt|datetime}" },
-    { header: "ENDS", value: "{expiresAt|date}" },
-  ],
+  columns: [sessionColumns[0]!, { header: "PERSON", value: "{user.email}" }, ...sessionColumns.slice(1)],
   empty: "(no open sessions)",
 };
 
@@ -56,7 +50,7 @@ export const adminOperations = [
 
   operation({
     method: "DELETE",
-    path: "/admin/users/{email}",
+    path: "/admin/users/{person}",
     summary: "Delete an account at once, with its sessions, tokens and memberships; what it wrote stays in the history",
     access: "serverAdmin",
     body: ConfirmBody,
@@ -66,17 +60,17 @@ export const adminOperations = [
         summary: "Delete an account at once (its history stays); needs --yes",
         group: GROUP,
         admin: true,
-        args: [EMAIL],
+        args: [PERSON_ARG],
         flags: [{ name: "yes", type: "boolean", to: "body.confirm", description: "Yes, delete it: this can't be undone" }],
         output: { kind: "message", text: "{removed} no longer has an account here." },
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.remove(params.email, me),
+    handler: ({ ctx, me, params }) => ctx.accounts.remove(params.person, me),
   }),
 
   operation({
     method: "PUT",
-    path: "/admin/users/{email}/admin",
+    path: "/admin/users/{person}/admin",
     summary: "Make someone a server admin",
     access: "serverAdmin",
     cli: {
@@ -85,16 +79,16 @@ export const adminOperations = [
         summary: "Make someone a server admin",
         group: GROUP,
         admin: true,
-        args: [EMAIL],
+        args: [PERSON_ARG],
         output: { kind: "message", text: "{email} is a server admin." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.email, true),
+    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.person, true),
   }),
 
   operation({
     method: "DELETE",
-    path: "/admin/users/{email}/admin",
+    path: "/admin/users/{person}/admin",
     summary: "Stop someone being a server admin; the server always keeps one",
     access: "serverAdmin",
     cli: {
@@ -103,16 +97,16 @@ export const adminOperations = [
         summary: "Stop someone being a server admin",
         group: GROUP,
         admin: true,
-        args: [EMAIL],
+        args: [PERSON_ARG],
         output: { kind: "message", text: "{email} is no longer a server admin." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.email, false),
+    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.person, false),
   }),
 
   operation({
     method: "POST",
-    path: "/admin/users/{email}/password-reset",
+    path: "/admin/users/{person}/password-reset",
     summary: "Send someone a link to set a new password (or get it to pass on, without mail)",
     access: "serverAdmin",
     status: 201,
@@ -122,11 +116,11 @@ export const adminOperations = [
         summary: "Send someone a link to set a new password",
         group: GROUP,
         admin: true,
-        args: [EMAIL],
+        args: [PERSON_ARG],
         output: invitationOutput,
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.sendReset(params.email, me),
+    handler: ({ ctx, me, params }) => ctx.accounts.sendReset(params.person, me),
   }),
 
   // --- sessions and tokens ---
@@ -147,17 +141,11 @@ export const adminOperations = [
         output: sessionsTable,
       },
     },
-    handler: ({ ctx, query }): { sessions: AdminSession[] } => ({
-      sessions: ctx.sessions.list({ userId: userFilter(ctx, query.user) }).map((s) => ({
-        id: s.id,
-        user: person(ctx, s.user_id),
-        kind: s.kind,
-        label: s.label,
-        createdAt: s.created_at,
-        lastUsedAt: s.last_used_at,
-        expiresAt: ctx.sessions.endsAt(s).toISOString(),
-      })),
-    }),
+    handler: ({ ctx, me, query }): { sessions: AdminSession[] } => {
+      const sessions = ctx.sessions.list({ userId: userFilter(ctx, query.user) });
+      const person = peopleById(ctx);
+      return { sessions: sessions.map((s) => ({ ...ctx.sessions.info(s, me.credential), user: person(s.user_id) })) };
+    },
   }),
 
   operation({
@@ -211,16 +199,13 @@ export const adminOperations = [
         },
       },
     },
-    handler: ({ ctx, query }): { tokens: AdminToken[] } => ({
-      tokens: ctx.tokens.listActive(userFilter(ctx, query.user)).map((t) => ({
-        id: t.id,
-        user: person(ctx, t.user_id),
-        kind: t.kind,
-        label: t.label,
-        createdAt: t.created_at,
-        lastUsedAt: t.last_used_at,
-      })),
-    }),
+    handler: ({ ctx, query }): { tokens: AdminToken[] } => {
+      const tokens = ctx.tokens.listActive(userFilter(ctx, query.user));
+      const person = peopleById(ctx);
+      return {
+        tokens: tokens.map((t) => ({ id: t.id, user: person(t.user_id), kind: t.kind, label: t.label, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
+      };
+    },
   }),
 
   operation({

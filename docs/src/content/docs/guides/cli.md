@@ -50,6 +50,21 @@ without saving anything.
 The list of instances (`$XDG_CONFIG_HOME/fontego/config.json`) holds no secrets. Credentials go to the system's
 keychain, or to `credentials.json` (mode 0600) where there is none.
 
+## Your account and the people here
+
+```sh
+fontego account                         # who you are here, and the session or token in use; the same as whoami
+fontego account set --name "Ana Ruiz"   # your name, as others see it
+fontego account sessions                # where you are signed in: each browser and CLI, this one marked
+fontego account sessions close ID       # sign one of them out, at once
+fontego people                          # everyone with an account here, and the workspaces you share
+fontego people show ana@example.org     # one person
+```
+
+Closing the session this CLI uses signs it out: the next command asks you to sign in again. Your email is what you
+sign in with, so only a server admin changes it ([People and accounts](/admin/people/)). Wherever a command names a
+person, it takes their email or their id, which never changes.
+
 ## Commands
 
 ```sh

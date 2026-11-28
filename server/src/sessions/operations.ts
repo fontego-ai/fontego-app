@@ -8,15 +8,18 @@ import {
   RevokeBody,
   SessionBody,
   TokenBody,
+  type ClosedSession,
+  type CommandOutput,
   type DeviceAuthorization,
   type InstanceInfo,
+  type MySessionsResponse,
   type TokenResponse,
 } from "@fontego/core";
 import { VERSION } from "../config.ts";
 import type { Context } from "../context.ts";
-import { ApiError, forbidden } from "../errors.ts";
-import { json, readBody } from "../http/respond.ts";
-import { operation, type Call, type ServerHandle } from "../http/operation.ts";
+import { ApiError, forbidden, notFound } from "../errors.ts";
+import { json, readBody, reply } from "../http/respond.ts";
+import { answer, operation, type Call, type ServerHandle } from "../http/operation.ts";
 import { cookieToken, SESSION_COOKIE, type Principal } from "../identity.ts";
 import { clientIp } from "../http/client-ip.ts";
 import { CLI_CLIENT_ID, OAuthError } from "./oauth.ts";
@@ -66,6 +69,15 @@ function tokenResponse(ctx: Context, sessionId: number, tokens: TokenPair): Toke
 /** Errors of the token endpoint as OAuth says (RFC 6749 §5.2): {error, error_description}. */
 const oauthError = (code: string, description: string, status = 400) =>
   json({ error: code, error_description: description }, status, { "cache-control": "no-store" });
+
+/** Open sessions as a table: yours, or, for a server admin, everyone's (with a PERSON column in front) */
+export const sessionColumns: Extract<CommandOutput, { kind: "table" }>["columns"] = [
+  { header: "ID", value: "{id}" },
+  { header: "KIND", value: "{kind}" },
+  { header: "BROWSER OR MACHINE", value: "{label}{current|if: (this one)}" },
+  { header: "LAST USED", value: "{lastUsedAt|datetime}" },
+  { header: "ENDS", value: "{expiresAt|date}" },
+];
 
 export const sessionOperations = [
   operation({
@@ -141,6 +153,54 @@ export const sessionOperations = [
     handler: ({ ctx, me }) => {
       const { code, expiresAt } = ctx.loginCodes.create(me.user.id);
       return { code, expiresAt, url: `${ctx.config.publicUrl.replace(/\/+$/, "")}/#/login?code=${code}` };
+    },
+  }),
+
+  // --- your own sessions: where you are signed in ---
+
+  operation({
+    method: "GET",
+    path: "/me/sessions",
+    summary: "Where you are signed in: your open sessions (browsers and CLIs), newest first; `current` marks the one of this call",
+    access: "user",
+    cli: {
+      command: {
+        name: "account sessions",
+        summary: "Where you are signed in: your open sessions, in browsers and CLIs",
+        group: "Account",
+        output: { kind: "table", rows: "sessions", columns: sessionColumns, empty: "(no open sessions)" },
+      },
+    },
+    answers: answer<MySessionsResponse>(),
+    handler: ({ ctx, me }) => ({ sessions: ctx.sessions.list({ userId: me.user.id }).map((s) => ctx.sessions.info(s, me.credential)) }),
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/me/sessions/{id}",
+    summary: "Close one of your sessions at once; closing the one this call uses is signing out (a browser's cookie goes too)",
+    access: "user",
+    cli: {
+      command: {
+        name: "account sessions close",
+        summary: "Close one of your sessions at once (sign that browser or CLI out)",
+        group: "Account",
+        args: [{ name: "ID", to: "path.id", description: "From fontego account sessions" }],
+        output: { kind: "message", text: "Session {closed} closed.{current|if: It was the one in use here: sign in again with fontego login.}" },
+      },
+    },
+    answers: answer<ClosedSession>(),
+    handler: ({ ctx, me, req, params }) => {
+      const s = /^\d+$/.test(params.id) ? ctx.sessions.get(Number(params.id)) : null;
+      // Someone else's session looks the same as one that doesn't exist.
+      if (!s || s.user_id !== me.user.id || !ctx.sessions.isActive(s)) {
+        throw notFound(`No open session ${params.id} of yours.`, "`fontego account sessions` lists them.");
+      }
+      const current = me.credential.type === "session" && me.credential.id === s.id;
+      ctx.sessions.revoke(s.id, current ? "signed out" : "closed from another session of the same person");
+      const out: ClosedSession = { closed: s.id, current };
+      // A browser that closes its own session is signed out, as with DELETE /session: its cookie goes too.
+      return current && me.credential.kind === "web" ? reply(out, 200, { "set-cookie": sessionCookie(req, ctx, "", 0) }) : out;
     },
   }),
 

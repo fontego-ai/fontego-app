@@ -5,7 +5,16 @@ description: Invite people, manage server admins, sessions and tokens, and read 
 
 Each instance has its own accounts, and only a server admin brings people in: there is no sign-up page. Everything
 here needs a server admin, in the web app or from the CLI. In the web app, People has the accounts (invite, admin
-rights, disable, delete), and Admin the sessions, tokens and the calls to the API.
+rights, name and email, disable, delete), and Admin the sessions, tokens and the calls to the API.
+
+## Who sees whom
+
+Everyone signed in sees every account that isn't disabled, in People (`fontego people`): its name, its email,
+whether it is a server admin, and the workspaces it shares with them, with its role in each. Never a workspace they
+aren't in. A server admin also sees disabled accounts, each account's status (active, invited, no password,
+disabled), when it last used Fontego, all its workspaces and where it is signed in (`fontego people show EMAIL`).
+Whoever reads a workspace sees its members' status and last activity too (`fontego members WORKSPACE`). Last activity
+is kept to the minute.
 
 ## Invite someone
 
@@ -29,6 +38,28 @@ To give her access to a workspace: `fontego members set notes ana@example.org ed
 - `fontego admin users reset-password EMAIL` sends someone a link.
 - When nobody can sign in, or there is no mail, `fontego-server admin-link EMAIL` on the server's machine prints a link.
 
+## Change someone's name or email
+
+```sh
+fontego admin users edit ana@example.org --name "Ana Ruiz" --email ana@new.example.org
+```
+
+The email is what they sign in with. A new one:
+
+- can't be another account's, whatever its capitals;
+- gets a notice by mail, and so does the old one (without SMTP, both wait in the outbox). The old address isn't told
+  the new one: it may be a typo, someone else's;
+- stops every link sent to the old address. If they hadn't set a password yet, a new invitation goes to the new
+  address instead of its notice;
+- keeps their sessions and tokens open: they are the same person, and prove it with their password. Their CLI shows
+  the new address after its next renewal.
+
+Changing only its capitals changes how it is written, nothing else. The history keeps the address each commit was
+written with; what ties a commit to a person is their id, which every commit the server writes carries (`User-Id`).
+People change their own name in Your account, or with `fontego account set --name`.
+
+Every command here takes someone's email or their id.
+
 ## Server admins
 
 `fontego admin users grant-admin EMAIL` and `revoke-admin EMAIL`. The last server admin can't be removed.
@@ -49,6 +80,8 @@ Every browser and CLI that signs in opens a session, which ends when it goes unu
 fontego admin sessions --user ana@example.org
 fontego admin sessions close ID
 ```
+
+Everyone sees and closes their own with `fontego account sessions`, and in Your account in the web app.
 
 ## Tokens
 

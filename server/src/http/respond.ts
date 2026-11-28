@@ -22,10 +22,12 @@ export class Reply<T> {
   constructor(
     readonly data: T,
     readonly status: number,
+    /** Headers of its own, such as a cookie it clears */
+    readonly headers: Record<string, string> = {},
   ) {}
 }
 
-export const reply = <T>(data: T, status: number) => new Reply(data, status);
+export const reply = <T>(data: T, status: number, headers?: Record<string, string>) => new Reply(data, status, headers);
 
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data, null, 2) + "\n", {

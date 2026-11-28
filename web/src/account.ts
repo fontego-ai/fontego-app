@@ -1,18 +1,56 @@
-// Your account, from the foot of the sidebar: who you are here, a link to set a new password, where you are signed in
-// (server admins, for now: the API lists sessions only for them) and how to connect another computer.
+// Your account, from the foot of the sidebar: your name (yours to change) and your email (a server admin changes it),
+// a link to set a new password, where you are signed in, and how to connect another computer.
 
 import { sessionsTable } from "./admin.ts";
 import { api } from "./api.ts";
 import { append, clear, h } from "./dom.ts";
 import { firstTimeSteps } from "./connect.ts";
+import { forgetPeople } from "./people.ts";
 import { act, button, cliLine, section, takeNotice, type Page } from "./ui.ts";
+
+function profile(page: Page): HTMLElement {
+  const { me } = page;
+  const name = h("input", { id: "acc-name", name: "name", value: me.user.name, autocomplete: "name", maxlength: 200, required: true });
+  const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+  const f = h(
+    "form",
+    { class: "settings-form" },
+    h("div", { class: "setting" }, h("label", { for: "acc-name" }, "Name"), name, h("div", { class: "setting-actions" })),
+    h(
+      "div",
+      { class: "setting" },
+      h("label", { for: "acc-email" }, "Email"),
+      h("input", { id: "acc-email", value: me.user.email, disabled: true }),
+      h("div", { class: "setting-actions" }),
+      h("p", { class: "muted small setting-hint" }, "A server admin can change it."),
+    ),
+    h("div", { class: "setting-save" }, submit),
+  );
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const value = name.value.trim();
+    if (!value) {
+      name.setCustomValidity("Your name can’t be empty.");
+      name.reportValidity();
+      return;
+    }
+    submit.disabled = true;
+    await act(page.signal, page.redraw, async () => {
+      if (value === me.user.name) return "Nothing changed.";
+      page.setMe(await api.updateMe({ name: value }));
+      // Jump to lists people with their names: read them again
+      forgetPeople();
+      return "Saved.";
+    });
+  });
+  name.addEventListener("input", () => name.setCustomValidity(""));
+  return section("Profile", f, cliLine("fontego account set --name NAME"));
+}
 
 export async function renderAccount(page: Page) {
   const { main, me, signal } = page;
   const admin = me.user.isAdmin;
-  const [sessions, mail] = admin
-    ? await Promise.all([api.admin.sessions(signal).then((l) => l.filter((s) => s.user.email === me.user.email)), api.admin.mail(signal).catch(() => null)])
-    : [null, null];
+  const [sessions, mail] = await Promise.all([api.mySessions(signal), admin ? api.admin.mail(signal).catch(() => null) : Promise.resolve(null)]);
   if (signal.aborted) return;
   document.title = `Your account · ${page.appName}`;
   const email = me.user.email;
@@ -24,15 +62,7 @@ export async function renderAccount(page: Page) {
       return `A link to set a new password is on its way to ${email}. It works once, for one hour.${admin ? "" : ` No mail? A server admin of ${page.appName} can pass it on to you.`}`;
     });
   });
-  const setting = (id: string, label: string, value: string, hint: string) =>
-    h(
-      "div",
-      { class: "setting" },
-      h("label", { for: id }, label),
-      h("input", { id, value, disabled: true }),
-      h("div", { class: "setting-actions" }),
-      h("p", { class: "muted small setting-hint" }, hint),
-    );
+  const mine = sessions.map((s) => ({ ...s, user: { email, name: me.user.name } }));
   clear(main);
   append(main, [
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Your account"), h("p", { class: "muted" }, `In ${page.appName}, ${location.host}`))),
@@ -40,23 +70,14 @@ export async function renderAccount(page: Page) {
     h(
       "div",
       { class: "admin-body flush" },
-      section(
-        "Profile",
-        h(
-          "div",
-          { class: "settings-form" },
-          setting("acc-name", "Name", me.user.name, "The name you gave when you joined: others see it beside what you change."),
-          setting("acc-email", "Email", email, "The address you sign in with."),
-        ),
-      ),
+      profile(page),
       section("Password", h("p", { class: "muted small" }, "We send you a link to set a new one."), h("div", { class: "actions" }, sendLink), cliLine(`fontego password-reset ${email}`)),
-      sessions
-        ? section(
-            "Where you are signed in",
-            h("p", { class: "muted small" }, "Signing one out closes it at once. Your agents work through the fontego on each computer."),
-            sessionsTable(sessions, me, (action) => act(signal, page.redraw, action)),
-          )
-        : null,
+      section(
+        "Where you are signed in",
+        h("p", { class: "muted small" }, "Signing one out closes it at once. Your agents work through the fontego on each computer."),
+        sessionsTable(mine, me, (action) => act(signal, page.redraw, action), (s) => api.closeMySession(s.id)),
+        cliLine("fontego account sessions close ID"),
+      ),
       section(
         "Connect another computer",
         h("p", { class: "muted small" }, "On a machine without a browser, add ", h("code", {}, "--device"), " to the sign-in and type the code ", h("a", { href: "#/device" }, "here"), "."),

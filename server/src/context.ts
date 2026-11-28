@@ -2,6 +2,7 @@
 
 import type { Database } from "bun:sqlite";
 import type { Accounts } from "./accounts/accounts.ts";
+import type { People } from "./accounts/people.ts";
 import type { Tokens } from "./accounts/tokens.ts";
 import type { Users } from "./accounts/users.ts";
 import type { Audit } from "./audit/audit.ts";
@@ -29,6 +30,8 @@ export interface Context {
   tokens: Tokens;
   /** Invitations, passwords, one-time links, signing in */
   accounts: Accounts;
+  /** Who sees whom: the directory, one person, a workspace's members */
+  people: People;
   loginCodes: LoginCodes;
   /** Signed-in browsers and CLIs, and how long they last */
   sessions: Sessions;

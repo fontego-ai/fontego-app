@@ -4,22 +4,38 @@
 // Nothing here says whether an email address has an account: signing in fails the same way, and asking for a new
 // password gets the same answer, whether it exists or not.
 
-import type { AccountStatus, InvitationResult, LinkInfo, UserSummary } from "@fontego/core";
+import type { AccountEdit, AccountStatus, EmailChange, InvitationResult, LinkInfo, UserSummary } from "@fontego/core";
 import type { Config } from "../config.ts";
 import type { Settings } from "../settings/settings.ts";
 import { ApiError, notFound } from "../errors.ts";
 import type { Principal } from "../identity.ts";
 import type { Mailer } from "../mail/mailer.ts";
-import { invitationMail, passwordChangedMail, resetMail } from "../mail/messages.ts";
+import { addressMovedMail, addressNowMail, invitationMail, passwordChangedMail, resetMail } from "../mail/messages.ts";
 import { addressKey } from "../http/client-ip.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { linkUrl, type Links } from "./links.ts";
 import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import type { Tokens } from "./tokens.ts";
-import type { UserRow, Users } from "./users.ts";
+import { EmailTaken, type UserRow, type Users } from "./users.ts";
 
 const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
+
+/**
+ * What an account is now: the one rule, for one account and for whole lists. `invited` says whether an invitation
+ * (or the first admin's setup link) is still waiting: for one account it is asked only when it matters; a list gets
+ * it from the same SQL condition (invitationWaiting in links.ts) for everyone at once.
+ */
+export function accountStatus(a: { disabled: boolean; hasPassword: boolean; invited: boolean | (() => boolean) }): AccountStatus {
+  if (a.disabled) return "disabled";
+  if (a.hasPassword) return "active";
+  return (typeof a.invited === "function" ? a.invited() : a.invited) ? "invited" : "no-password";
+}
+
+/** An account as server admins see it, from its row and its status. */
+export function userSummary(u: Pick<UserRow, "id" | "email" | "name" | "is_admin" | "disabled" | "last_active_at">, status: AccountStatus): UserSummary {
+  return { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1, disabled: u.disabled === 1, status, lastActiveAt: u.last_active_at };
+}
 
 export class Accounts {
   /** Failed sign-ins: 10 per address and 50 per IP every 15 minutes */
@@ -39,31 +55,17 @@ export class Accounts {
   ) {}
 
   status(u: UserRow): AccountStatus {
-    if (u.disabled) return "disabled";
-    if (u.password_hash) return "active";
-    return this.links.pending(u.id) ? "invited" : "no-password";
+    return accountStatus({ disabled: u.disabled === 1, hasPassword: !!u.password_hash, invited: () => this.links.pending(u.id) });
   }
 
-  summary(u: UserRow, lastActiveAt?: string | null): UserSummary {
-    return {
-      id: u.id,
-      email: u.email,
-      name: u.name,
-      isAdmin: u.is_admin === 1,
-      disabled: u.disabled === 1,
-      status: this.status(u),
-      ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
-    };
+  summary(u: UserRow): UserSummary {
+    return userSummary(u, this.status(u));
   }
 
-  /** Everyone, with when each last used the API. */
-  list(lastActive: Map<number, string> = new Map()): UserSummary[] {
-    return this.users.list().map((u) => this.summary(u, lastActive.get(u.id) ?? null));
-  }
-
-  private user(email: string): UserRow {
-    const u = this.users.byEmail(email);
-    if (!u) throw notFound(`No user ${email}.`, "List them with `fontego admin users`.");
+  /** Someone named by their id or email; 404 if nobody here is. */
+  private user(ref: string): UserRow {
+    const u = this.users.find(ref);
+    if (!u) throw notFound(`No user ${ref}.`, "List them with `fontego admin users`.");
     return u;
   }
 
@@ -214,6 +216,43 @@ export class Accounts {
     const u = this.user(email);
     this.users.setDisabled(u.id, false);
     return this.summary(this.users.byId(u.id)!);
+  }
+
+  // --- a server admin changes someone's name or email ---
+
+  /**
+   * Changes someone's name, their email, or both. The email is what they sign in with, so when it really changes
+   * (not just its capitals): another account with it is a 409; every one-time link sent to the old address stops
+   * working; both addresses get a notice; and an invitation that was waiting goes again, to the new address, in place
+   * of its notice. Sessions and tokens stay open: the person is the same, and proves it with their password.
+   */
+  async edit(ref: string, change: { name?: string; email?: string }, by: Principal): Promise<AccountEdit> {
+    const u = this.user(ref);
+    const email = change.email?.trim();
+    const moves = email !== undefined && email.toLowerCase() !== u.email.toLowerCase();
+    const invited = moves && this.status(u) === "invited";
+    try {
+      this.users.atomically(() => {
+        if (change.name !== undefined && change.name !== u.name) this.users.setName(u.id, change.name);
+        if (email !== undefined && email !== u.email) this.users.setEmail(u.id, email);
+        if (moves) this.links.revokeAll(u.id);
+      });
+    } catch (e) {
+      if (e instanceof EmailTaken) {
+        throw new ApiError(409, "email_taken", `${email} already has an account here.`, "An address belongs to one account: change or remove that one first (`fontego admin users`).");
+      }
+      throw e;
+    }
+    const after = this.users.byId(u.id)!;
+    if (!moves) return { user: this.summary(after) };
+    const instance = this.settings.displayName();
+    const [previousNotice, newAddress] = await Promise.all([
+      this.mailer.send(addressMovedMail({ instance, to: u.email })),
+      invited
+        ? this.sendInvitation(after, by).then((r): EmailChange["newAddress"] => ({ kind: "invitation", delivery: r.delivery, expiresAt: r.expiresAt }))
+        : this.mailer.send(addressNowMail({ instance, to: after.email, hasPassword: !!after.password_hash })).then((delivery): EmailChange["newAddress"] => ({ kind: "notice", delivery })),
+    ]);
+    return { user: this.summary(this.users.byId(u.id)!), emailChange: { previous: u.email, previousNotice, newAddress } };
   }
 }
 

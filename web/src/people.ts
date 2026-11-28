@@ -1,25 +1,15 @@
-// People, in the sidebar: everyone with an account, for a server admin, who invites, manages and removes them here;
-// for anyone else, the people they share a workspace with. And one person's page: their workspaces, where they are
-// signed in and their recent changes.
+// People, in the sidebar: everyone with an account in this Fontego, with the workspaces each shares with you; a server
+// admin sees every account with its status and last activity, and invites, manages and removes people here. And one
+// person's page: their workspaces, their recent changes and, for a server admin, where they are signed in and their
+// name and email to change. People are named by id, which stays when their email changes.
 
-import type { Role } from "../../core/src/schemas.ts";
-import type { InvitationResult, Me, UserSummary, WorkspaceInfo } from "../../core/src/types.ts";
+import type { AccountEdit, AccountStatus, InvitationResult, Person, PersonDetail } from "../../core/src/types.ts";
 import { sessionsTable } from "./admin.ts";
-import { api } from "./api.ts";
+import { api, ApiError } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
-import { changesIn, eachOf, eventList } from "./feed.ts";
+import { changesIn, eventList } from "./feed.ts";
 import { hrefs, workspaceHref } from "./routes.ts";
 import { act, avatar, cliLine, copyable, messageOf, notFound, plural, ROLE_TEXT, section, setNotice, table, takeNotice, type Cell, type Page } from "./ui.ts";
-
-export interface Person {
-  id: number;
-  email: string;
-  name: string;
-  /** Server admins only: the account as `fontego admin users` lists it */
-  account?: UserSummary;
-  /** The workspaces they are in (not archived), with their role; for anyone but a server admin, the shared ones */
-  workspaces: Array<{ w: WorkspaceInfo; role: Role }>;
-}
 
 const byName = (a: Person, b: Person) => (a.name || a.email).localeCompare(b.name || b.email, undefined, { sensitivity: "base" });
 
@@ -28,36 +18,18 @@ let cache: Person[] | null = null;
 export const knownPeople = () => cache;
 export const forgetPeople = () => (cache = null);
 
-/**
- * Everyone this person can see, with the workspaces each is in. A server admin sees every account; anyone else, the
- * members of their own workspaces. Who is in which workspace comes from each one's members.
- */
-export async function loadPeople(me: Me, all: WorkspaceInfo[], signal?: AbortSignal): Promise<Person[]> {
-  const live = all.filter((w) => !w.archivedAt);
-  const [users, lists] = await Promise.all([
-    me.user.isAdmin ? api.admin.users(signal) : Promise.resolve(null),
-    eachOf(live, (w) => api.members(w.slug, signal), signal),
-  ]);
-  const byId = new Map<number, Person>();
-  for (const u of users ?? []) byId.set(u.id, { id: u.id, email: u.email, name: u.name, account: u, workspaces: [] });
-  for (const { w, out: members } of lists) {
-    for (const m of members) {
-      let p = byId.get(m.userId);
-      if (!p) {
-        // Removed since the list of accounts was read
-        if (users) continue;
-        p = { id: m.userId, email: m.email, name: m.name, workspaces: [] };
-        byId.set(m.userId, p);
-      }
-      p.workspaces.push({ w, role: m.role });
-    }
-  }
-  cache = [...byId.values()].sort(byName);
+/** Everyone this person can see, in one call: every account for a server admin, every one that isn't disabled for anyone else */
+export async function loadPeople(signal?: AbortSignal): Promise<Person[]> {
+  const list = await api.people(signal);
+  cache = [...list].sort(byName);
   return cache;
 }
 
-const STATUS_TEXT: Record<UserSummary["status"], string> = { active: "Active", invited: "Invited", "no-password": "No password", disabled: "Disabled" };
-const statusBadge = (u: UserSummary) => h("span", { class: `badge ${u.status}` }, STATUS_TEXT[u.status]);
+/** Their workspaces as this page shows them: archived ones stay in Archived, as on the home page */
+const liveWorkspaces = (p: Person) => p.workspaces.filter((w) => !w.archivedAt);
+
+const STATUS_TEXT: Record<AccountStatus, string> = { active: "Active", invited: "Invited", "no-password": "No password", disabled: "Disabled" };
+const statusBadge = (status: AccountStatus) => h("span", { class: `badge ${status}` }, STATUS_TEXT[status]);
 
 /** Sent by mail, or the link to pass on by hand */
 function delivered(r: InvitationResult, what: string): HTMLElement {
@@ -81,21 +53,21 @@ function actionButton(page: Page, label: string, action: () => Promise<Node | st
 }
 
 /** What a server admin can do with an account */
-function personActions(page: Page, u: UserSummary): HTMLButtonElement[] {
-  const self = u.id === page.me.user.id;
+function personActions(page: Page, p: Person): HTMLButtonElement[] {
+  const self = p.id === page.me.user.id;
   return [
-    u.status === "invited" || u.status === "no-password" ? actionButton(page, "Resend invitation", async () => delivered(await api.admin.resend(u.email), "Invitation")) : null,
-    u.status === "active" ? actionButton(page, "Send reset link", async () => delivered(await api.admin.sendReset(u.email), "Reset link")) : null,
+    p.status === "invited" || p.status === "no-password" ? actionButton(page, "Resend invitation", async () => delivered(await api.admin.resend(p.id), "Invitation")) : null,
+    p.status === "active" ? actionButton(page, "Send reset link", async () => delivered(await api.admin.sendReset(p.id), "Reset link")) : null,
     self
       ? null
-      : u.isAdmin
-        ? actionButton(page, "Remove admin", async () => (await api.admin.setAdmin(u.email, false), `${u.email} is no longer a server admin.`))
-        : actionButton(page, "Make admin", async () => (await api.admin.setAdmin(u.email, true), `${u.email} is a server admin.`)),
+      : p.isAdmin
+        ? actionButton(page, "Remove admin", async () => (await api.admin.setAdmin(p.id, false), `${p.email} is no longer a server admin.`))
+        : actionButton(page, "Make admin", async () => (await api.admin.setAdmin(p.id, true), `${p.email} is a server admin.`)),
     self
       ? null
-      : u.disabled
-        ? actionButton(page, "Enable", async () => (await api.admin.enable(u.email), `${u.email} can sign in again.`))
-        : actionButton(page, "Disable", async () => (await api.admin.disable(u.email), `${u.email} can't sign in any more; their sessions and tokens are closed.`), "danger"),
+      : p.status === "disabled"
+        ? actionButton(page, "Enable", async () => (await api.admin.enable(p.id), `${p.email} can sign in again.`))
+        : actionButton(page, "Disable", async () => (await api.admin.disable(p.id), `${p.email} can't sign in any more; their sessions and tokens are closed.`), "danger"),
   ].filter((b): b is HTMLButtonElement => !!b);
 }
 
@@ -117,7 +89,7 @@ function personCell(page: Page, p: Person): HTMLElement {
 }
 
 function workspacesCell(p: Person): HTMLElement {
-  const names = p.workspaces.map((x) => x.w.name);
+  const names = liveWorkspaces(p).map((w) => w.name);
   if (!names.length) return h("span", { class: "muted" }, "—");
   return h("span", { class: "muted small" }, names.slice(0, 3).join(", "), names.length > 3 ? ` +${names.length - 3}` : "");
 }
@@ -156,13 +128,19 @@ let query = "";
 
 export async function renderPeople(page: Page, invite: boolean) {
   const admin = page.me.user.isAdmin;
-  const people = await loadPeople(page.me, await page.workspaces(), page.signal);
+  const people = await loadPeople(page.signal);
   if (page.signal.aborted) return;
   document.title = `People · ${page.appName}`;
   const rows = people.map((p): Cell[] => {
-    if (!admin || !p.account) return [personCell(page, p), workspacesCell(p)];
-    const u = p.account;
-    return [personCell(page, p), statusBadge(u), u.isAdmin ? "Admin" : "", u.lastActiveAt ? relativeTime(u.lastActiveAt) : "", workspacesCell(p), h("div", { class: "actions" }, personActions(page, u))];
+    if (!admin || !p.status) return [personCell(page, p), workspacesCell(p)];
+    return [
+      personCell(page, p),
+      statusBadge(p.status),
+      p.isAdmin ? "Admin" : "",
+      p.lastActiveAt ? relativeTime(p.lastActiveAt) : "",
+      workspacesCell(p),
+      h("div", { class: "actions" }, personActions(page, p)),
+    ];
   });
   const list = h(
     "div",
@@ -192,7 +170,7 @@ export async function renderPeople(page: Page, invite: boolean) {
         h(
           "p",
           { class: "muted" },
-          admin ? [`${plural(people.length, "account")} in this Fontego. Everything here is also in `, h("code", {}, "fontego admin users"), "."] : "Everyone you share a workspace with.",
+          admin ? [`${plural(people.length, "account")} in this Fontego. Everything here is also in `, h("code", {}, "fontego admin users"), "."] : "Everyone with an account in this Fontego.",
         ),
       ),
       filter,
@@ -211,7 +189,7 @@ export async function renderPeople(page: Page, invite: boolean) {
 /** Typed again to delete an account, so it isn't done by a slip */
 let deleting: number | null = null;
 
-function deleteZone(page: Page, u: UserSummary): HTMLElement {
+function deleteZone(page: Page, u: Person): HTMLElement {
   const open = deleting === u.id;
   const toggle = h("button", { class: "small-button pressable danger", type: "button" }, open ? "Close" : "Delete…");
   toggle.addEventListener("click", () => {
@@ -232,7 +210,7 @@ function deleteZone(page: Page, u: UserSummary): HTMLElement {
       }
       submit.disabled = true;
       try {
-        await api.admin.remove(u.email);
+        await api.admin.remove(u.id);
       } catch (err) {
         if (page.signal.aborted) return;
         setNotice({ ok: false, content: messageOf(err) });
@@ -264,31 +242,89 @@ function deleteZone(page: Page, u: UserSummary): HTMLElement {
   );
 }
 
+/** What changing someone's email sent where: the notices, or a new invitation and its link to pass on */
+function edited(r: AccountEdit): Node | string {
+  const c = r.emailChange;
+  if (!c) return `Saved: ${r.user.name || r.user.email}.`;
+  const notices = [c.previousNotice, ...(c.newAddress.kind === "notice" ? [c.newAddress.delivery] : [])];
+  const held = notices.find((d) => d.status === "held");
+  return h(
+    "div",
+    {},
+    h("p", {}, `Saved. They sign in with ${r.user.email} now, not ${c.previous}: links sent to the old address stopped working, and their sessions stay open.`),
+    c.newAddress.kind === "invitation" ? delivered({ user: r.user, expiresAt: c.newAddress.expiresAt ?? "", delivery: c.newAddress.delivery }, "A new invitation") : null,
+    h(
+      "p",
+      { class: "muted small" },
+      held
+        ? [`Not every notice went out (${held.reason}): they wait in `, h("a", { href: hrefs.admin("mail") }, "Admin › Mail"), "."]
+        : c.newAddress.kind === "notice"
+          ? "Both addresses were told by mail."
+          : "The old address was told by mail.",
+    ),
+  );
+}
+
+/** A server admin changes someone's name and email, in place */
+function editForm(page: Page, p: Person): HTMLElement {
+  // An account invited without a name may stay so; one that has a name can't lose it (the API refuses an empty one)
+  const name = h("input", { id: "edit-name", name: "name", autocomplete: "off", value: p.name, maxlength: 200, required: !!p.name });
+  const email = h("input", { id: "edit-email", name: "email", type: "email", autocomplete: "off", spellcheck: "false", value: p.email, required: true });
+  const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+  const f = h("form", { class: "inline-form" }, h("label", { for: "edit-name" }, "Name", name), h("label", { for: "edit-email" }, "Email", email), submit);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const change = {
+      ...(name.value.trim() && name.value.trim() !== p.name ? { name: name.value.trim() } : {}),
+      ...(email.value.trim() !== p.email ? { email: email.value.trim() } : {}),
+    };
+    submit.disabled = true;
+    await act(page.signal, page.redraw, async () => {
+      if (!Object.keys(change).length) return "Nothing changed.";
+      const r = await api.admin.editUser(p.id, change);
+      forgetPeople();
+      // Their own account: the sidebar shows the new name or email
+      if (p.id === page.me.user.id) page.setMe(await api.me());
+      return edited(r);
+    });
+  });
+  return section(
+    "Name and email",
+    h("p", { class: "muted small" }, "The email is what they sign in with. A new one gets a notice, and so does the old one; links sent to the old address stop working."),
+    f,
+    cliLine(`fontego admin users edit ${p.email} --name NAME --email EMAIL`),
+  );
+}
+
 export async function renderPerson(page: Page, id: number) {
   const admin = page.me.user.isAdmin;
-  const people = await loadPeople(page.me, await page.workspaces(), page.signal);
-  if (page.signal.aborted) return;
-  const p = people.find((x) => x.id === id);
-  const { main } = page;
-  if (!p) {
+  let p: PersonDetail;
+  try {
+    p = await api.person(id, page.signal);
+  } catch (e) {
+    if (page.signal.aborted) return;
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    // Removed, disabled (for anyone but a server admin) or never there: the same answer
     document.title = `People · ${page.appName}`;
-    clear(main);
-    main.appendChild(notFound("This person has no account here, or it was removed."));
+    clear(page.main);
+    page.main.appendChild(notFound("This person has no account here, or it was removed."));
     return;
   }
   if (deleting !== null && deleting !== p.id) deleting = null;
-  const u = admin ? p.account : undefined;
-  const [sessions, recent] = await Promise.all([
-    u ? api.admin.sessions(page.signal).then((l) => l.filter((s) => s.user.email === u.email)) : Promise.resolve([]),
-    changesIn(
-      p.workspaces.map((x) => x.w),
-      30,
-      page.signal,
-    ).then((r) => r.events.filter((e) => e.x.author.email.toLowerCase() === p.email.toLowerCase()).slice(0, 5)),
-  ]);
+  const shared = liveWorkspaces(p);
+  // Their changes in the workspaces shown, told apart by the id each commit carries (User-Id), or by its author's
+  // email when it has none (history from before, or imported): an email can change, an id can't.
+  const seen = new Set(shared.map((w) => w.slug));
+  const recent = await changesIn(
+    (await page.workspaces()).filter((w) => seen.has(w.slug)),
+    30,
+    page.signal,
+  ).then((r) => r.events.filter((e) => (e.x.trailers["User-Id"] ? e.x.trailers["User-Id"] === String(p.id) : e.x.author.email.toLowerCase() === p.email.toLowerCase())).slice(0, 5));
   if (page.signal.aborted) return;
   document.title = `${nameOf(p)} · ${page.appName}`;
   const self = p.id === page.me.user.id;
+  const sessions = (p.sessions ?? []).map((x) => ({ ...x, user: { email: p.email, name: p.name } }));
+  const { main } = page;
   clear(main);
   append(main, [
     h(
@@ -299,11 +335,11 @@ export async function renderPerson(page: Page, id: number) {
       h(
         "div",
         { class: "badges" },
-        u ? statusBadge(u) : null,
-        u?.isAdmin ? h("span", { class: "badge" }, "Server admin") : null,
-        u?.lastActiveAt ? h("span", { class: "muted small" }, `Last active ${relativeTime(u.lastActiveAt)}`) : null,
+        p.status ? statusBadge(p.status) : null,
+        p.isAdmin ? h("span", { class: "badge" }, "Server admin") : null,
+        p.lastActiveAt ? h("span", { class: "muted small" }, `Last active ${relativeTime(p.lastActiveAt)}`) : null,
       ),
-      u ? h("div", { class: "actions" }, personActions(page, u)) : null,
+      admin ? h("div", { class: "actions" }, personActions(page, p)) : null,
     ),
     takeNotice(),
     h(
@@ -313,13 +349,14 @@ export async function renderPerson(page: Page, id: number) {
         admin ? "Workspaces" : "Workspaces you share",
         table(
           ["Workspace", "Role"],
-          p.workspaces.map(({ w, role }) => [h("a", { href: workspaceHref({ slug: w.slug, path: null, search: null, tab: "access", only: false }) }, w.name), ROLE_TEXT[role]]),
+          shared.map((w) => [h("a", { href: workspaceHref({ slug: w.slug, path: null, search: null, tab: "access", only: false }) }, w.name), ROLE_TEXT[w.role]]),
           "None yet.",
         ),
       ),
-      u && sessions.length ? section("Signed in on", sessionsTable(sessions, page.me, (action) => act(page.signal, page.redraw, action))) : null,
+      admin && sessions.length ? section("Signed in on", sessionsTable(sessions, page.me, (action) => act(page.signal, page.redraw, action))) : null,
       recent.length ? section("Recent changes", eventList(recent)) : null,
-      u && !self ? deleteZone(page, u) : null,
+      admin ? editForm(page, p) : null,
+      admin && !self ? deleteZone(page, p) : null,
     ),
   ]);
 }

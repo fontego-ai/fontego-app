@@ -53,25 +53,29 @@ const input = (name: string, attrs: Record<string, string | boolean> = {}) => h(
 
 /**
  * Signed-in browsers and CLIs, each with a button to close it: "Sign out" for one's own, none for this browser. Also
- * on a person's page and on Your account.
+ * on a person's page and on Your account, which closes yours through your own route (`close`) rather than an admin's.
  */
-export function sessionsTable(list: AdminSession[], me: Me, run: (action: () => Promise<Node | string>) => Promise<void>): HTMLElement {
+export function sessionsTable(
+  list: AdminSession[],
+  me: Me,
+  run: (action: () => Promise<Node | string>) => Promise<void>,
+  close: (s: AdminSession) => Promise<unknown> = (s) => api.admin.closeSession(s.id),
+): HTMLElement {
   return table(
     ["Person", "Kind", "Browser or machine", "Last used", "Ends", ""],
     list.map((x) => {
-      const current = me.credential.type === "session" && me.credential.id === x.id;
-      const close = h("button", { class: "small-button pressable danger", type: "button" }, x.user.email === me.user.email ? "Sign out" : "Close");
-      close.addEventListener("click", async () => {
-        close.disabled = true;
-        await run(async () => (await api.admin.closeSession(x.id), `Closed the session of ${x.user.email} on ${x.label}.`));
+      const button = h("button", { class: "small-button pressable danger", type: "button" }, x.user.email === me.user.email ? "Sign out" : "Close");
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        await run(async () => (await close(x), `Closed the session of ${x.user.email} on ${x.label}.`));
       });
       return [
         x.user.email,
         x.kind === "web" ? "Browser" : "CLI",
-        [x.label, current ? h("span", { class: "muted" }, " (this browser)") : null],
+        [x.label, x.current ? h("span", { class: "muted" }, " (this browser)") : null],
         relativeTime(x.lastUsedAt),
         dateText(x.expiresAt),
-        current ? "" : close,
+        x.current ? "" : button,
       ];
     }),
     "No open sessions.",

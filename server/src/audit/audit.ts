@@ -11,6 +11,9 @@ export interface AuditCredential {
   id: number;
 }
 
+/** How often someone's last activity is written, at most: People says "Active 12 min ago", not to the second */
+export const ACTIVITY_EVERY_MS = 60_000;
+
 /** token_id and session_id, for the log's two columns */
 const ids = (c: AuditCredential | undefined): [number | null, number | null] =>
   !c ? [null, null] : c.type === "token" ? [c.id, null] : [null, c.id];
@@ -51,16 +54,23 @@ export class Audit {
     this.db.query("DELETE FROM changes WHERE workspace = ? AND created_at >= ?").run(workspace, since);
   }
 
+  /**
+   * Logs one API call. A call by someone also moves their last activity forward (users.last_active_at, what People
+   * and a workspace's members show), at most once a minute: the row only changes when it is a minute old, so reading
+   * it never means reading the whole log, and several processes agree without keeping anything in memory. Both go in
+   * one transaction: one write per call, as before.
+   */
   logAccess(a: { userId?: number; by?: Credential | AuditCredential; agent?: string | null; method: string; route: string; workspace?: string; status: number }) {
-    this.db
-      .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(now(), a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.status);
-  }
-
-  /** When each person last used the API. */
-  lastActive(): Map<number, string> {
-    const rows = this.db.query("SELECT user_id, MAX(at) AS at FROM access_log WHERE user_id IS NOT NULL GROUP BY user_id").all() as Array<{ user_id: number; at: string }>;
-    return new Map(rows.map((r) => [r.user_id, r.at]));
+    const at = now();
+    const due = new Date(Date.parse(at) - ACTIVITY_EVERY_MS).toISOString();
+    this.db.transaction(() => {
+      this.db
+        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.status);
+      if (a.userId !== undefined) {
+        this.db.query("UPDATE users SET last_active_at = ?1 WHERE id = ?2 AND (last_active_at IS NULL OR last_active_at <= ?3)").run(at, a.userId, due);
+      }
+    })();
   }
 
   /** API calls, newest first, maybe of one person or workspace, or since a moment. */

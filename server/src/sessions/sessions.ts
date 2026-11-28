@@ -6,6 +6,7 @@
 // Only SHA-256 hashes of the secrets are stored.
 
 import type { Database } from "bun:sqlite";
+import type { Credential, SessionInfo } from "@fontego/core";
 import { randomBytes } from "node:crypto";
 import { now, sha256 } from "../db/database.ts";
 import type { PolicySource } from "./policies.ts";
@@ -28,20 +29,6 @@ export interface SessionRow {
   expires_at: string;
   revoked_at: string | null;
   revoke_reason: string | null;
-}
-
-export interface SessionView {
-  id: number;
-  userId: number;
-  kind: SessionKind;
-  label: string;
-  createdAt: string;
-  lastUsedAt: string;
-  /** When it ends if nothing else happens: unused for idleDays, or maxDays reached, whichever comes first */
-  expiresAt: string;
-  active: boolean;
-  closedAt: string | null;
-  closedBecause: string | null;
 }
 
 export interface TokenPair {
@@ -77,18 +64,16 @@ export class Sessions {
     return !s.revoked_at && this.endsAt(s) > at;
   }
 
-  view(s: SessionRow): SessionView {
+  /** A session as its owner or a server admin sees it; `current` when it is the one the asking request came with. */
+  info(s: SessionRow, asking: Credential | null): SessionInfo {
     return {
       id: s.id,
-      userId: s.user_id,
       kind: s.kind,
       label: s.label,
       createdAt: s.created_at,
       lastUsedAt: s.last_used_at,
       expiresAt: this.endsAt(s).toISOString(),
-      active: this.isActive(s),
-      closedAt: s.revoked_at,
-      closedBecause: s.revoke_reason,
+      current: asking?.type === "session" && asking.id === s.id,
     };
   }
 
@@ -188,14 +173,17 @@ export class Sessions {
       .run(now(), reason, userId, except ?? -1);
   }
 
-  /** Sessions, newest first: of one person, or of everyone. Closed ones only if asked. */
-  list(opts: { userId?: number; includeClosed?: boolean } = {}): SessionRow[] {
+  /**
+   * Open sessions, newest first: of one person, or of everyone. Closed ones stay in the table for the log, so they are
+   * left out by the query; the ones that ran out of time, by their policy.
+   */
+  list(opts: { userId?: number } = {}): SessionRow[] {
     const rows = (
       opts.userId === undefined
-        ? this.db.query("SELECT * FROM sessions ORDER BY id DESC").all()
-        : this.db.query("SELECT * FROM sessions WHERE user_id = ? ORDER BY id DESC").all(opts.userId)
+        ? this.db.query("SELECT * FROM sessions WHERE revoked_at IS NULL ORDER BY id DESC").all()
+        : this.db.query("SELECT * FROM sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY id DESC").all(opts.userId)
     ) as SessionRow[];
-    return opts.includeClosed ? rows : rows.filter((s) => this.isActive(s));
+    return rows.filter((s) => this.isActive(s));
   }
 }
 

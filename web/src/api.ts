@@ -1,11 +1,14 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
+import type { UpdateMeRequest, UpdateUserRequest } from "../../core/src/schemas.ts";
 import type {
   AccessEntry,
+  AccountEdit,
   AdminSession,
   AdminToken,
   AdminWorkspace,
   ChangeSetResult,
+  ClosedSession,
   Commit,
   ErrorBody,
   InstanceInfo,
@@ -13,9 +16,12 @@ import type {
   LinkInfo,
   MailStatus,
   Me,
-  Member,
+  MembersResponse,
+  MySessionsResponse,
   OutboxMessage,
   PathRule,
+  PeopleResponse,
+  PersonDetail,
   SearchHit,
   SettingEntry,
   SettingValue,
@@ -23,6 +29,9 @@ import type {
   UserSummary,
   WorkspaceInfo,
 } from "../../core/src/types.ts";
+
+/** Someone in a path: the web app names people by id, which stays when their email changes */
+type PersonRef = number;
 
 export class ApiError extends Error {
   constructor(
@@ -67,6 +76,14 @@ export const fileUrl = (ws: string, path: string, download = false) =>
 
 export const api = {
   me: (signal?: AbortSignal) => get<Me>("/v1/me", signal),
+  /** Your own name; your email is changed by a server admin */
+  updateMe: (body: UpdateMeRequest) => call<Me>("PATCH", "/v1/me", body),
+  /** Where you are signed in, the one this browser uses marked */
+  mySessions: (signal?: AbortSignal) => get<MySessionsResponse>("/v1/me/sessions", signal).then((r) => r.sessions),
+  closeMySession: (id: number) => call<ClosedSession>("DELETE", `/v1/me/sessions/${id}`),
+  /** Everyone with an account, with the workspaces each shares with you (for a server admin: all, and their account) */
+  people: (signal?: AbortSignal) => get<PeopleResponse>("/v1/people", signal).then((r) => r.people),
+  person: (id: PersonRef, signal?: AbortSignal) => get<PersonDetail>(`/v1/people/${id}`, signal),
   signIn: (body: { email: string; password: string } | { token: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
   /** What a one-time link is for; the secret goes in the path to the API, never in a page's URL query */
   link: (token: string, signal?: AbortSignal) => get<LinkInfo>(`/v1/links/${enc(token)}`, signal),
@@ -80,7 +97,7 @@ export const api = {
   signOut: () => call<{ ok: true }>("DELETE", "/v1/session"),
   workspaces: (signal?: AbortSignal) => get<{ workspaces: WorkspaceInfo[] }>("/v1/workspaces", signal).then((r) => r.workspaces),
   workspace: (ws: string, signal?: AbortSignal) => get<WorkspaceInfo>(`/v1/workspaces/${enc(ws)}`, signal),
-  members: (ws: string, signal?: AbortSignal) => get<{ members: Member[] }>(`/v1/workspaces/${enc(ws)}/members`, signal).then((r) => r.members),
+  members: (ws: string, signal?: AbortSignal) => get<MembersResponse>(`/v1/workspaces/${enc(ws)}/members`, signal).then((r) => r.members),
   /** What a workspace protects and rejects; any member may read it */
   paths: (ws: string, signal?: AbortSignal) => get<{ rules: PathRule[] }>(`/v1/workspaces/${enc(ws)}/paths`, signal).then((r) => r.rules),
   tree: (ws: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1`, signal),
@@ -94,14 +111,15 @@ export const api = {
   search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {
-    users: (signal?: AbortSignal) => get<{ users: UserSummary[] }>("/v1/admin/users", signal).then((r) => r.users),
     invite: (body: { email: string; name?: string; admin?: boolean }) => call<InvitationResult>("POST", "/v1/admin/users/invitations", body),
-    resend: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/invitation`),
-    sendReset: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/password-reset`),
-    disable: (email: string) => call<UserSummary>("POST", `/v1/admin/users/${enc(email)}/disable`),
-    enable: (email: string) => call<UserSummary>("POST", `/v1/admin/users/${enc(email)}/enable`),
-    setAdmin: (email: string, admin: boolean) => call<UserSummary>(admin ? "PUT" : "DELETE", `/v1/admin/users/${enc(email)}/admin`),
-    remove: (email: string) => call<{ removed: string }>("DELETE", `/v1/admin/users/${enc(email)}`, { confirm: true }),
+    resend: (id: PersonRef) => call<InvitationResult>("POST", `/v1/admin/users/${id}/invitation`),
+    sendReset: (id: PersonRef) => call<InvitationResult>("POST", `/v1/admin/users/${id}/password-reset`),
+    disable: (id: PersonRef) => call<UserSummary>("POST", `/v1/admin/users/${id}/disable`),
+    enable: (id: PersonRef) => call<UserSummary>("POST", `/v1/admin/users/${id}/enable`),
+    setAdmin: (id: PersonRef, admin: boolean) => call<UserSummary>(admin ? "PUT" : "DELETE", `/v1/admin/users/${id}/admin`),
+    /** Their name or email; a new email is what they sign in with from then on */
+    editUser: (id: PersonRef, body: UpdateUserRequest) => call<AccountEdit>("PATCH", `/v1/admin/users/${id}`, body),
+    remove: (id: PersonRef) => call<{ removed: string }>("DELETE", `/v1/admin/users/${id}`, { confirm: true }),
     sessions: (signal?: AbortSignal) => get<{ sessions: AdminSession[] }>("/v1/admin/sessions", signal).then((r) => r.sessions),
     closeSession: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/sessions/${id}`),
     tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
@@ -109,8 +127,9 @@ export const api = {
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
     createWorkspace: (body: { slug: string; name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
     editWorkspace: (slug: string, body: { name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("PATCH", `/v1/workspaces/${enc(slug)}`, body),
-    setMember: (slug: string, email: string, role: string) => call<{ members: Member[] }>("PUT", `/v1/workspaces/${enc(slug)}/members/${enc(email)}`, { role }),
-    removeMember: (slug: string, email: string) => call<{ ok: true }>("DELETE", `/v1/workspaces/${enc(slug)}/members/${enc(email)}`),
+    /** Someone by id (a member already, or picked from People) or by the email typed in */
+    setMember: (slug: string, who: PersonRef | string, role: string) => call<MembersResponse>("PUT", `/v1/workspaces/${enc(slug)}/members/${enc(String(who))}`, { role }),
+    removeMember: (slug: string, who: PersonRef) => call<{ ok: true }>("DELETE", `/v1/workspaces/${enc(slug)}/members/${who}`),
     archive: (slug: string) => call<WorkspaceInfo>("PUT", `/v1/admin/workspaces/${enc(slug)}/archived`),
     unarchive: (slug: string) => call<WorkspaceInfo>("DELETE", `/v1/admin/workspaces/${enc(slug)}/archived`),
     deleteWorkspace: (slug: string, confirm: string) => call<{ deleted: string }>("DELETE", `/v1/admin/workspaces/${enc(slug)}`, { confirm }),

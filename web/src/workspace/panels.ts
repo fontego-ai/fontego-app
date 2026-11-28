@@ -112,6 +112,13 @@ async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (hre
 
 // --- Access: the members, their roles, and adding someone ---
 
+/** Under a member's name: whether they can sign in yet, or when they last came */
+function memberLine(m: Member): string {
+  if (m.status === "invited") return "Invited, no password yet";
+  if (m.status === "disabled") return "Account disabled";
+  return m.lastActiveAt ? `Active ${relativeTime(m.lastActiveAt)}` : m.email;
+}
+
 async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Promise<Node[]> {
   const slug = c.w.slug;
   const manage = manages(c);
@@ -124,7 +131,7 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
       sel.addEventListener("change", async () => {
         sel.disabled = true;
         try {
-          await api.admin.setMember(slug, m.email, sel.value);
+          await api.admin.setMember(slug, m.userId, sel.value);
           c.done({ ok: true, content: `${m.email} is ${sel.value} in ${slug}.` }, { changed: true });
         } catch (e) {
           c.done({ ok: false, content: messageOf(e) });
@@ -139,7 +146,13 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
         "div",
         { class: "person-cell" },
         avatar(),
-        h("div", {}, h("a", { href: hrefs.person(m.userId) }, h("strong", {}, m.name || m.email)), m.email === c.meEmail ? h("span", { class: "muted" }, " (you)") : null, m.name ? h("div", { class: "muted small" }, m.email) : null),
+        h(
+          "div",
+          {},
+          h("a", { href: hrefs.person(m.userId) }, h("strong", {}, m.name || m.email)),
+          m.email === c.meEmail ? h("span", { class: "muted" }, " (you)") : null,
+          h("div", { class: "muted small" }, memberLine(m)),
+        ),
       ),
       roleCell,
       manage
@@ -148,7 +161,7 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
             async (b) => {
               b.disabled = true;
               try {
-                await api.admin.removeMember(slug, m.email);
+                await api.admin.removeMember(slug, m.userId);
                 c.done({ ok: true, content: `${m.email} is no longer in ${slug}. Their synced folder stays on their computer but stops syncing.` }, { changed: true });
               } catch (e) {
                 c.done({ ok: false, content: messageOf(e) });
@@ -161,14 +174,14 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
   });
   let add: HTMLElement | null = null;
   if (manage) {
-    // Server admins see everyone with an account; others type the address
-    const people = c.serverAdmin ? await api.admin.users().catch(() => []) : [];
+    // Everyone with an account, to pick from; if People can't be read, the address can still be typed
+    const people = await api.people(signal).catch(() => []);
     signal.throwIfAborted();
     const email = h("input", { id: "add-email", name: "email", type: "email", autocomplete: "off", required: true, list: people.length ? "add-people" : null });
     const role = roleSelect({ id: "add-role", name: "role" }, "editor");
     const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Add");
     const options = people.length
-      ? h("datalist", { id: "add-people" }, people.filter((p) => !p.disabled && !d.members.some((m) => m.email === p.email)).map((p) => h("option", { value: p.email }, p.name || p.email)))
+      ? h("datalist", { id: "add-people" }, people.filter((p) => p.status !== "disabled" && !d.members.some((m) => m.userId === p.id)).map((p) => h("option", { value: p.email }, p.name || p.email)))
       : null;
     const form = h("form", { class: "inline-form" }, h("label", { for: "add-email" }, "Email of someone with an account", email, options), h("label", { for: "add-role" }, "Role", role), submit);
     form.addEventListener("submit", async (e) => {

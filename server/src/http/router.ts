@@ -154,7 +154,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
       const body = r.body ? validate(r.body, await readJson(req), "invalid_body", "body") : undefined;
 
       const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, logAs } as never);
-      const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status) : json(out, r.status ?? 200);
+      const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status, out.headers) : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
       for (const [k, v] of Object.entries(API_HEADERS)) res.headers.set(k, v);
       status = res.status;

@@ -17,6 +17,8 @@ export interface Page {
   workspaces: () => Promise<WorkspaceInfo[]>;
   /** The page again, where it was, after an action */
   redraw: () => Promise<void>;
+  /** Who is signed in changed (their name or email): the sidebar, and the pages drawn from now on, show it */
+  setMe: (me: Me) => void;
 }
 
 export const ROLE_TEXT: Record<Role, string> = { admin: "Admin", editor: "Editor", reader: "Reader" };

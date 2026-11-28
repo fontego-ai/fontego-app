@@ -7,7 +7,7 @@ import type { MailSettingsSource } from "./settings.ts";
 import { smtpTransport, type MailTransport, type OutgoingMail, type TransportFactory } from "./transport.ts";
 
 export interface Message extends OutgoingMail {
-  /** What it is: invitation, password-reset, password-changed, test */
+  /** What it is: invitation, password-reset, password-changed, email-changed, test */
   kind: string;
   /** The one-time link in it, if any: kept while the message is held */
   link?: string;

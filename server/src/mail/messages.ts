@@ -64,6 +64,48 @@ export function passwordChangedMail(o: { instance: string; to: string }): Messag
   };
 }
 
+/**
+ * To the address an account used before a server admin changed it. It doesn't say the new one: the old address may be
+ * a mistake, someone else's.
+ */
+export function addressMovedMail(o: { instance: string; to: string }): Message {
+  return {
+    kind: "email-changed",
+    to: o.to,
+    subject: `Your ${o.instance} account uses another address now`,
+    text: [
+      `A server admin of ${o.instance} changed the email of the account that used this address: it signs in with another`,
+      "one now. Links sent here before, such as an invitation or a new password, no longer work.",
+      "",
+      `If you weren't expecting this, tell an admin of ${o.instance}.`,
+      "",
+      `— ${o.instance}`,
+    ].join("\n"),
+  };
+}
+
+/**
+ * To the new address of an account: from now on it signs in with it. An account without a password yet (its
+ * invitation ran out, or it only has tokens) is told how to get one instead.
+ */
+export function addressNowMail(o: { instance: string; to: string; hasPassword: boolean }): Message {
+  return {
+    kind: "email-changed",
+    to: o.to,
+    subject: `You sign in to ${o.instance} with this address now`,
+    text: [
+      `A server admin of ${o.instance} changed the email of your account to this address: from now on you sign in with`,
+      o.hasPassword
+        ? "it. Your password stays the same, and so do the browsers and computers where you are signed in."
+        : `it. Your account has no password yet: a server admin of ${o.instance} can send you an invitation to set one.`,
+      "",
+      `If you weren't expecting this, tell an admin of ${o.instance}.`,
+      "",
+      `— ${o.instance}`,
+    ].join("\n"),
+  };
+}
+
 export function testMail(o: { instance: string; to: string }): Message {
   return {
     kind: "test",
