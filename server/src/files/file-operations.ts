@@ -19,12 +19,12 @@ import {
 import type { Context } from "../context.ts";
 import { ApiError, badRequest } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import { reply, type Reply } from "../http/respond.ts";
 import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { writeChanges } from "./write.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const GROUP = "Write";
 const BASE = { name: "base", type: "string", to: "body.baseHash", value: "HASH", description: "Hash of the version you start from (fontego cat WORKSPACE PATH --json)" } as const;
 const MESSAGE = { name: "message", short: "m", type: "string", to: "body.message", value: "TEXT", description: "What changed (the commit message)" } as const;

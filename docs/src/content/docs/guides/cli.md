@@ -27,10 +27,17 @@ fontego login https://fontego.example.org
 
 It opens the browser, where you sign in and authorize this machine, and waits. On a machine without a browser it shows
 a code to type on any other device instead (or ask for that with `--device`). For scripts and CI, `--token TOKEN`
-signs in with a token an admin gave you.
+signs in with a token an admin gave you; `--token -` reads it from stdin, so it shows neither in `ps` nor in the
+shell's history.
+
+The address is an `https://` one. Plain `http://` works only on this machine (`localhost`, `127.0.0.1`): to another
+machine, passwords and tokens would cross the network unencrypted, so fontego refuses it unless you accept that with
+`--allow-http` (remembered for that Fontego), or `FONTEGO_ALLOW_HTTP=1` for `FONTEGO_URL`. fontego follows no
+redirect: sign in with the address the server answers on.
 
 Sessions last as long as the instance says (by default they end after 30 days unused, or at 90 days), and renew by
-themselves while you use them. `fontego logout` closes the session on the server too.
+themselves while you use them. `fontego logout` closes the session on the server too, and says so when it can't (the
+server didn't answer) or when what it leaves is a token, which works until it is revoked.
 
 ## Several Fontegos
 
@@ -91,6 +98,24 @@ error as `{"error": {"code", "message", "hint"}}`. Exit codes, for scripts:
 | 5 | Not allowed |
 | 6 | The server can't be reached |
 | 7 | A sync that did only part: something was refused or couldn't be read this time, or changes still wait. The report says what (`"complete": false`), and the next sync tries again |
+
+### Leaving something out
+
+At a terminal, a command you run without an argument it needs asks for it instead of failing. A workspace, a person,
+a role, a setting or one of your Fontegos is picked from a list: the arrow keys move, typing filters (or type the
+number next to a row), Enter picks and Esc cancels, with nothing changed. Anything else is typed. Afterwards the CLI
+shows the whole command, so you can type it next time or hand it to an agent:
+
+```sh
+fontego members set notes
+# EMAIL: bruno@example.org
+# ROLE: editor
+# Same as: fontego members set notes bruno@example.org editor
+```
+
+Only a person is asked. With `--json`, without a terminal, in CI, with `FONTEGO_NO_INPUT=1`, or when an agent runs
+the CLI (even in a terminal of its own), nothing is: the command fails with its usage line and, when the values are
+known on the spot, what they can be (`ROLE: reader, editor, admin.`). `fontego help COMMAND` lists them too.
 
 `fontego open [WORKSPACE]` opens the web app in the browser, already signed in.
 

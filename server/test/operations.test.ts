@@ -3,13 +3,29 @@
 // output templates are valid. The CLI's own tests check the other half: that it can run what the server declares.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { checkTemplate, COMMANDS_HEADER, outputTemplates, pathParams, splitTarget, templateVars, type CommandDecl, type CommandsManifest } from "@fontego/core";
+import {
+  checkChoices,
+  checkTemplate,
+  choicesArgs,
+  COMMANDS_HEADER,
+  outputTemplates,
+  pathParams,
+  renderTemplate,
+  splitTarget,
+  templateVars,
+  type CommandDecl,
+  type CommandsManifest,
+} from "@fontego/core";
 import { apiPath } from "../src/http/manifest.ts";
 import type { Operation } from "../src/http/operation.ts";
 import { OPERATIONS } from "../src/operations.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 const shapeKeys = (schema: unknown): string[] => Object.keys((schema as { shape?: Record<string, unknown> } | undefined)?.shape ?? {});
+
+/** The GET operation that answers a choices path: `/workspaces/{WORKSPACE}/members` → GET /workspaces/{workspace}/members. */
+const choicesRoute = (from: string) =>
+  OPERATIONS.find((o) => o.method === "GET" && o.path.replace(/\{\+?[A-Za-z0-9_]+\}/g, "{}") === from.replace(/\{[A-Z0-9_]+\}/g, "{}"));
 
 function problems(r: Operation, c: CommandDecl): string[] {
   const out: string[] = [];
@@ -28,6 +44,15 @@ function problems(r: Operation, c: CommandDecl): string[] {
   if (args.some((a, i) => !a.optional && args.slice(0, i).some((b) => b.optional))) out.push(`${where}: a required argument after an optional one`);
   if (args.some((a) => a.secret && !a.optional)) out.push(`${where}: a secret argument must be optional, so the CLI can ask for it`);
   if (r.access === "serverAdmin" && !c.admin) out.push(`${where}: only server admins can call it, so the command needs admin: true`);
+  // Where a person picks an argument from: a GET route of this server that the command's users may call.
+  args.forEach((a, i) => {
+    if (!a.choices) return;
+    for (const p of checkChoices(a.choices, args.slice(0, i))) out.push(`${where}: ${a.name}: ${p}`);
+    if (!("from" in a.choices)) return;
+    const route = choicesRoute(a.choices.from);
+    if (!route) out.push(`${where}: ${a.name} is picked from ${a.choices.from}, which no GET route answers`);
+    else if (route.access === "serverAdmin" && r.access !== "serverAdmin") out.push(`${where}: ${a.name} is picked from ${a.choices.from}, which only server admins can read`);
+  });
   const templates = outputTemplates(c.output);
   if ((c.output.kind === "table" || c.output.kind === "lines") && c.output.details) {
     const { rows, total } = c.output.details;
@@ -100,6 +125,23 @@ describe("the API describes itself", () => {
     expect(create.body.properties.slug.type).toBe("string");
     const changes = index.endpoints.find((e) => e.path === "/v1/workspaces/{workspace}/changes");
     expect(changes.cli).toEqual(["fontego clone", "fontego link", "fontego sync", "fontego watch"]);
+  });
+
+  test("every list a command's argument is picked from comes back, and each row gives a value", async () => {
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "picks" });
+    const declared = OPERATIONS.flatMap((r) => ("command" in r.cli ? (r.cli.command.args ?? []) : []));
+    const lists = declared.flatMap((a) => (a.choices && "from" in a.choices ? [a.choices] : []));
+    expect(lists.length).toBeGreaterThan(3);
+    for (const c of lists) {
+      // Every argument a list uses so far is a workspace; another one needs a value here.
+      for (const name of choicesArgs(c.from)) expect(name).toBe("WORKSPACE");
+      const path = `/v1${c.from.replace("{WORKSPACE}", "picks")}`;
+      const r = await s.call(s.adminToken, "GET", path);
+      expect(r.status, path).toBe(200);
+      const rows = c.rows ? r.data[c.rows] : r.data;
+      expect(Array.isArray(rows) && rows.length > 0, `${path}: ${c.rows ?? "the answer"} is a list with rows`).toBe(true);
+      for (const row of rows) expect(renderTemplate(c.value, row), `${path}: ${c.value}`).not.toBe("");
+    }
   });
 
   test("a known path with the wrong method says which methods work", async () => {

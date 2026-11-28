@@ -4,9 +4,9 @@
 import { FolderDescriptionBody, type CommandOutput, type FoldersResponse } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const FOLDER = { name: "FOLDER", to: "path.folder", description: "A top-level folder, such as clients" } as const;
 const GROUP = "Workspaces";
 

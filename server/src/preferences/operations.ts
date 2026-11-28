@@ -1,11 +1,11 @@
 // Your own preferences: what you pin and how you see a workspace's files, the same in every browser and machine.
 // Always the caller's own: there is no way to read or change someone else's. The list is in core (preferences.ts).
 
-import { PreferenceValueBody, type CommandOutput, type PreferenceEntry, type PreferencesResponse } from "@fontego/core";
+import { PREFERENCE_KEYS, PreferenceValueBody, type CommandArg, type CommandOutput, type PreferenceEntry, type PreferencesResponse } from "@fontego/core";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 
-const KEY = { name: "KEY", to: "path.key", description: "pinned or filesView (fontego preferences)" } as const;
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
+const KEY: CommandArg = { name: "KEY", to: "path.key", description: "Which preference (fontego preferences)", choices: { values: [...PREFERENCE_KEYS] } };
 const GROUP = "Account";
 
 const entryOutput: CommandOutput = {

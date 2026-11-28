@@ -13,6 +13,7 @@ import {
   type Me,
   type PeopleResponse,
   type PersonDetail,
+  type CommandArg,
 } from "@fontego/core";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
@@ -20,6 +21,15 @@ import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 
 /** Someone in a path: their email or, as the web app sends, their id (Users.find) */
 export const PERSON_ARG = { name: "EMAIL", to: "path.person", description: "Their email (or their id)" } as const;
+
+/** PERSON_ARG, picked from the rows of a list when left out (choices in @fontego/core) */
+export const personFrom = (from: string, rows: string, label: string): CommandArg => ({ ...PERSON_ARG, choices: { from, rows, value: "{email}", label } });
+
+/** Someone with an account here, picked from everyone you can see */
+export const PERSON = personFrom("/people", "people", "{name}");
+
+/** An account, picked from all of the server's: for server admins */
+export const USER = personFrom("/admin/users", "users", "{name} · {status}");
 
 /** What an admin sees after sending someone a link: sent by mail, or the link to pass on. */
 export const invitationOutput: CommandOutput = {
@@ -121,7 +131,7 @@ export const accountOperations = [
         name: "people show",
         summary: "One person, and the workspaces you share",
         group: "People",
-        args: [PERSON_ARG],
+        args: [PERSON],
         output: {
           kind: "record",
           lines: [
@@ -227,7 +237,7 @@ export const accountOperations = [
         summary: "Change someone's name or email (what they sign in with)",
         group: "Server admin",
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         flags: [
           { name: "name", type: "string", to: "body.name", value: "NAME", description: "Their name, as others see it" },
           { name: "email", type: "string", to: "body.email", value: "EMAIL", description: "The address they sign in with from now on" },
@@ -285,7 +295,7 @@ export const accountOperations = [
         summary: "Send a new invitation link; the earlier one stops working",
         group: "Server admin",
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: invitationOutput,
       },
     },
@@ -303,7 +313,7 @@ export const accountOperations = [
         summary: "Stop someone from signing in; closes their sessions and tokens",
         group: "Server admin",
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: { kind: "message", text: "{email} can't sign in any more; their sessions and tokens are closed." },
       },
     },
@@ -321,7 +331,7 @@ export const accountOperations = [
         summary: "Let someone who was disabled sign in again",
         group: "Server admin",
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: { kind: "message", text: "{email} can sign in again{status|map:invited=; they still have to set a password,no-password=; they still have to set a password}." },
       },
     },

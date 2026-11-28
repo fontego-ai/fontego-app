@@ -3,10 +3,11 @@
 // call these same operations, and each has its fontego admin command.
 
 import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput, type PersonRef } from "@fontego/core";
-import { invitationOutput, PERSON_ARG } from "../accounts/operations.ts";
+import { invitationOutput, USER } from "../accounts/operations.ts";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
+import { ANY_WORKSPACE } from "../http/args.ts";
 import { everyWorkspaceChanged, workspacesChanged } from "../live/live.ts";
 import { sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
@@ -29,7 +30,6 @@ function anyWorkspace(ctx: Context, slug: string): WorkspaceRow {
   return row;
 }
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 
 const limitOf = (raw: string | undefined, fallback: number) => Math.min(Math.max(Number(raw ?? fallback) || fallback, 1), 1000);
 
@@ -61,7 +61,7 @@ export const adminOperations = [
         summary: "Delete an account at once (its history stays); needs --yes",
         group: GROUP,
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         flags: [{ name: "yes", type: "boolean", to: "body.confirm", description: "Yes, delete it: this can't be undone" }],
         output: { kind: "message", text: "{removed} no longer has an account here." },
       },
@@ -80,7 +80,7 @@ export const adminOperations = [
         summary: "Make someone a server admin",
         group: GROUP,
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: { kind: "message", text: "{email} is a server admin." },
       },
     },
@@ -102,7 +102,7 @@ export const adminOperations = [
         summary: "Stop someone being a server admin",
         group: GROUP,
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: { kind: "message", text: "{email} is no longer a server admin." },
       },
     },
@@ -125,7 +125,7 @@ export const adminOperations = [
         summary: "Send someone a link to set a new password",
         group: GROUP,
         admin: true,
-        args: [PERSON_ARG],
+        args: [USER],
         output: invitationOutput,
       },
     },
@@ -286,7 +286,7 @@ export const adminOperations = [
         summary: "Archive a workspace: hidden and read-only, until brought back",
         group: GROUP,
         admin: true,
-        args: [WORKSPACE],
+        args: [ANY_WORKSPACE],
         output: { kind: "message", text: "Workspace {slug} archived: hidden from lists and read-only. Bring it back with fontego admin workspaces unarchive {slug}." },
       },
     },
@@ -311,7 +311,7 @@ export const adminOperations = [
         summary: "Bring an archived workspace back",
         group: GROUP,
         admin: true,
-        args: [WORKSPACE],
+        args: [ANY_WORKSPACE],
         output: { kind: "message", text: "Workspace {slug} is back." },
       },
     },
@@ -338,7 +338,7 @@ export const adminOperations = [
         summary: "Delete an archived workspace for good, files and history, or an interrupted creation",
         group: GROUP,
         admin: true,
-        args: [WORKSPACE],
+        args: [ANY_WORKSPACE],
         flags: [{ name: "confirm", type: "string", to: "body.confirm", value: "WORKSPACE", description: "Its id again: this can't be undone" }],
         output: { kind: "message", text: "Workspace {deleted} deleted for good." },
       },

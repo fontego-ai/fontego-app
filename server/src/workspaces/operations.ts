@@ -2,6 +2,7 @@
 
 import {
   CreateWorkspaceBody,
+  ROLES,
   SetMemberBody,
   UpdateWorkspaceBody,
   WorkspacesQuery,
@@ -10,16 +11,19 @@ import {
   type WorkspaceDetails,
   type WorkspacesResponse,
 } from "@fontego/core";
-import { PERSON_ARG } from "../accounts/operations.ts";
+import { PERSON, personFrom } from "../accounts/operations.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import { workspacesChanged } from "../live/live.ts";
 import { checkCategory } from "./categories.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
 import { workspaceInfo, workspaceInfos } from "./workspaces.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
+
+/** Someone in this workspace, picked from its members */
+const MEMBER = personFrom("/workspaces/{WORKSPACE}/members", "members", "{name} · {role}");
 
 const membersTable: CommandOutput = {
   kind: "table",
@@ -229,7 +233,7 @@ export const workspaceOperations = [
         name: "members set",
         summary: "Give someone with an account a role in a workspace",
         group: "Workspaces",
-        args: [WORKSPACE, PERSON_ARG, { name: "ROLE", to: "body.role", description: "reader, editor or admin" }],
+        args: [WORKSPACE, PERSON, { name: "ROLE", to: "body.role", description: "What they can do there", choices: { values: [...ROLES] } }],
         output: membersTable,
       },
     },
@@ -253,7 +257,7 @@ export const workspaceOperations = [
         name: "members remove",
         summary: "Take someone out of a workspace",
         group: "Workspaces",
-        args: [WORKSPACE, PERSON_ARG],
+        args: [WORKSPACE, MEMBER],
         output: { kind: "message", text: "{$EMAIL} is no longer in {$WORKSPACE}." },
       },
     },

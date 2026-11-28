@@ -25,10 +25,10 @@ import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { reply } from "../http/respond.ts";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import { isOn } from "../http/query.ts";
 import { writeChanges } from "./write.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
 
 function asPath(raw: string): string {

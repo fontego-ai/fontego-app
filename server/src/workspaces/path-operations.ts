@@ -5,11 +5,11 @@ import { PathRulesResetQuery, type CommandOutput } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { forbidden } from "../errors.ts";
 import { operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import type { Principal } from "../identity.ts";
 import type { PathKind } from "./paths.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const PATTERN = { name: "PATTERN", to: "path.pattern", description: "Like **/AGENTS.md (any folder) or .claude/** (everything under it); quote it" } as const;
 const GROUP = "Workspaces";
 

@@ -1,13 +1,19 @@
 // The instance's settings, for server admins: see where each comes from, change it, or put it back. A value the
 // server's config pins can only be changed there.
 
-import { SettingValueBody, type CommandOutput } from "@fontego/core";
+import { SettingValueBody, type CommandArg, type CommandOutput } from "@fontego/core";
 import { operation } from "../http/operation.ts";
 
-const KEY = { name: "KEY", to: "path.key", description: "From fontego admin settings: displayName, smtp.host..." } as const;
 const GROUP = "Server admin";
 
 const FROM = "{source|map:default=default,admin=set here}{pinnedBy}";
+
+const KEY: CommandArg = {
+  name: "KEY",
+  to: "path.key",
+  description: "From fontego admin settings: displayName, smtp.host...",
+  choices: { from: "/admin/settings", rows: "settings", value: "{key}", label: `= {display} (${FROM})` },
+};
 
 const entryOutput: CommandOutput = {
   kind: "record",

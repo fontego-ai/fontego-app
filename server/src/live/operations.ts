@@ -3,10 +3,10 @@
 import { ClearPresenceQuery, PathError, PresenceQuery, SetPresenceBody, type CommandOutput, type PresenceAnnouncement, type PresenceCleared, type PresenceResponse } from "@fontego/core";
 import { badRequest } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import { WORKSPACE } from "../http/args.ts";
 import { workspaceAccess } from "../http/router.ts";
 import { cleanPlace } from "./presence.ts";
 
-const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const GROUP = "Live";
 
 const hereTable: CommandOutput = {

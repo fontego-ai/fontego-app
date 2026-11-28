@@ -105,6 +105,13 @@ renaming a field of the answer breaks `bun run typecheck` instead of the clients
 `Response`s. The router does authentication, access and validation before the handler runs, and logs the call.
 Request schemas live in `core/src/schemas.ts` (in `fontego-cli`), so the server and the clients share them; take `z`
 from `@fontego/core`, never from `zod` directly, so there is one copy of Zod.
+An argument a person picks from a list says where it comes from (`choices`): a fixed list (`{ values }`), or a GET
+route of this server (`{ from: "/workspaces/{WORKSPACE}/members", rows, value, label }`, earlier arguments in
+capitals). Help lists a fixed list, and the CLI offers the list to a person who leaves the argument out at a
+terminal, never to a script or an agent. Arguments many operations share, with their lists, live in
+`server/src/http/args.ts` (`WORKSPACE`, `ANY_WORKSPACE`) and next to `PERSON_ARG` (`PERSON`, `USER`, `personFrom`).
+`server/test/operations.test.ts` checks that each list's route exists and that people who can run the command can
+read it, and calls each one to see its rows give a value.
 
 **Installing without questions** (`server/src/install/`), so an agent can install Fontego from start to finish. What
 the server needs before it starts (address, public URL, data folder, `[storage]` and `[identity]`, each a table so S3
