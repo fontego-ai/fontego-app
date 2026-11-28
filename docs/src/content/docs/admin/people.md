@@ -70,4 +70,9 @@ fontego admin audit --user ana@example.org --since 2026-11-01   # the access log
 fontego admin audit changes --workspace notes                   # who wrote each commit
 ```
 
-Both note the agent when a call came from one.
+Both note the agent when a call came from one. The change log names the session or token each commit was written
+with, even when two tokens share a label: every commit the server writes also carries, in its last lines, the ids of
+the person and of their session or token (`User-Id`, `Session-Id`, `Token-Id`). If the server can't log a change after
+the commit is in (a full disk, a crash), the write still stands, and its row is rebuilt from those ids before the
+next write to that workspace and when the server starts. A workspace imported with its history counts as one change
+of whoever imported it; the commits it brought keep their own authors.

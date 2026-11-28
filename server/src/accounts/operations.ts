@@ -1,8 +1,8 @@
 // Who you are; the people, invitations and tokens a server admin manages; and the one-time links that set a password.
 
-import { CreateTokenBody, CreateUserBody, InviteBody, PasswordResetBody, UseLinkBody, type CommandOutput } from "@fontego/core";
+import { CreateTokenBody, CreateUserBody, InviteBody, PasswordResetBody, UseLinkBody, type CommandOutput, type Me } from "@fontego/core";
 import { ApiError, badRequest, notFound } from "../errors.ts";
-import { operation } from "../http/operation.ts";
+import { answer, operation } from "../http/operation.ts";
 import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 
 const EMAIL_ARG = { name: "EMAIL", to: "path.email" } as const;
@@ -35,6 +35,7 @@ export const accountOperations = [
         },
       },
     },
+    answers: answer<Me>(),
     handler: ({ me }) => ({ user: me.user, credential: me.credential }),
   }),
 

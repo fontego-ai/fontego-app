@@ -210,13 +210,13 @@ describe("Git imports through the API reach only the public internet", () => {
       const r = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "inside", git });
       expect([git, r.status, r.data.error.code]).toEqual([git, 422, "private_address"]);
     }
-    expect(s.ctx.workspaces.get("inside")).toBeNull();
+    expect(s.ctx.workspaces.find("inside")).toBeNull();
   });
 
   test("an instance whose config allows private networks tries them", async () => {
     const r = await open.call(open.adminToken, "POST", "/v1/workspaces", { slug: "inside", git: "http://127.0.0.1:1/x.git" });
     expect(r.status).toBeGreaterThanOrEqual(400);
     expect(r.data.error.code).not.toBe("private_address");
-    expect(open.ctx.workspaces.get("inside")).toBeNull();
+    expect(open.ctx.workspaces.find("inside")).toBeNull();
   });
 });

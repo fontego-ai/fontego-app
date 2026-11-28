@@ -8,6 +8,7 @@ import type { CommandDecl, Role, z } from "@fontego/core";
 import type { Context } from "../context.ts";
 import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
+import type { Reply } from "./respond.ts";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -51,7 +52,21 @@ export interface Call<P extends string, Q, B, A extends Access> {
   logAs: { userId?: number; by?: { type: "session" | "token"; id: number } };
 }
 
-export interface OperationDef<P extends string, Q extends z.ZodType | undefined, B extends z.ZodType | undefined, A extends Access> {
+/** The type of the data an operation answers with, as `core` declares it: `answers: answer<SyncResponse>()`. */
+export interface Answer<R> {
+  readonly answer?: (data: R) => R;
+}
+
+export const answer = <R>(): Answer<R> => ({});
+
+/**
+ * What a handler may return. With a declared answer: exactly that data, or `reply(data, status)` to choose the
+ * status, and never a Response of its own. Without one (file bytes, the event stream, and operations not tied to a
+ * type yet): anything, a Response too.
+ */
+export type HandlerResult<R> = unknown extends R ? unknown : R | Reply<R> | Promise<R | Reply<R>>;
+
+export interface OperationDef<P extends string, Q extends z.ZodType | undefined, B extends z.ZodType | undefined, A extends Access, R = unknown> {
   method: Method;
   path: P;
   summary: string;
@@ -63,18 +78,24 @@ export interface OperationDef<P extends string, Q extends z.ZodType | undefined,
   /** false keeps the operation out of the access log (health checks, the index) */
   log?: boolean;
   cli: CliBinding;
-  /** Returns a Response, or data to send as JSON */
-  handler: (call: Call<P, Q, B, A>) => unknown;
+  /**
+   * The type of the data it answers with, from core. It is declared, not taken from what the handler returns, so
+   * renaming a field of the answer breaks the type check here instead of every client.
+   */
+  answers?: Answer<R>;
+  /** Returns data to send as JSON (or, without `answers`, a Response) */
+  handler: (call: Call<P, Q, B, A>) => HandlerResult<NoInfer<R>>;
 }
 
 export type Operation = OperationDef<string, z.ZodType | undefined, z.ZodType | undefined, Access>;
 
-/** Declares an operation; the types of its handler come from its path, schemas and access. */
+/** Declares an operation; the types of its handler come from its path, schemas, access and declared answer. */
 export function operation<
   const P extends string,
   Q extends z.ZodType | undefined = undefined,
   B extends z.ZodType | undefined = undefined,
   const A extends Access = Access,
->(def: OperationDef<P, Q, B, A>): Operation {
+  R = unknown,
+>(def: OperationDef<P, Q, B, A, R>): Operation {
   return def as unknown as Operation;
 }

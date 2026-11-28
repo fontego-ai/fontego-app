@@ -21,6 +21,11 @@ https; on the server's machine, `fontego-server workspace create` also takes a f
 Files that the workspace's rules refuse, or that the source's `.fontegoignore` files leave out, aren't brought in, and
 the answer lists them.
 
+Nobody sees a new workspace until it is full. Two creations of the same id at once: one makes it and the other gets
+409. If a creation is cut short (the server stopped while it imported), the id stays taken by that unfinished
+creation, which nobody sees: run the same command again to start it afresh, or remove what it left with
+`fontego admin workspaces delete ID --confirm ID`. `fontego-server doctor` lists unfinished creations.
+
 ## Members
 
 ```sh
@@ -42,5 +47,5 @@ fontego admin workspaces delete notes --confirm notes
 ```
 
 An archived workspace leaves everyone's list and takes no writes: its files, description and members stay as they
-were, and synced folders keep their own changes until it is brought back. Only an archived workspace can be deleted,
-for good, with its files and history, and the command asks for its name again.
+were, and synced folders keep their own changes until it is brought back. Only an archived workspace can be deleted
+(or an unfinished creation), for good, with its files and history, and the command asks for its name again.

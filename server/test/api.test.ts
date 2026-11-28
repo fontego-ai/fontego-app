@@ -28,6 +28,15 @@ describe("API", () => {
     expect((await s.call("fontego_wrong", "GET", "/v1/me")).status).toBe(401);
   });
 
+  test("me: who you are, and with which token", async () => {
+    const me = await s.call(ana.token, "GET", "/v1/me");
+    expect(me.status).toBe(200);
+    expect(me.data).toEqual({
+      user: { id: ana.id, email: "ana@example.org", name: "Ana", isAdmin: false },
+      credential: { type: "token", id: expect.any(Number), kind: "person", label: "test", expiresAt: null },
+    });
+  });
+
   test("only a server admin creates workspaces; the creator becomes its admin", async () => {
     expect((await s.call(ana.token, "POST", "/v1/workspaces", { slug: "team" })).status).toBe(403);
     const r = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "team", name: "Team", category: "clients" });
@@ -44,7 +53,11 @@ describe("API", () => {
     expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/bea@example.org", { role: "reader" })).status).toBe(200);
     expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/bea@example.org", { role: "owner" })).status).toBe(400);
     const list = await s.call(ana.token, "GET", "/v1/workspaces?category=clients");
-    expect(list.data.workspaces.map((w: any) => [w.slug, w.role])).toEqual([["team", "editor"]]);
+    expect(list.data).toEqual({
+      workspaces: [
+        { slug: "team", name: "Team", description: "", category: "clients", createdAt: expect.any(String), head: null, role: "editor", updatedAt: null, updatedBy: null },
+      ],
+    });
     expect((await s.call(ana.token, "PUT", "/v1/workspaces/team/members/carl@example.org", { role: "reader" })).status).toBe(403);
   });
 
@@ -60,7 +73,23 @@ describe("API", () => {
       ],
     });
     expect(r.status).toBe(201);
+    expect(r.data).toEqual({
+      status: "committed",
+      commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+      parent: null,
+      changes: [
+        { status: "put", path: "notes/kickoff.md", hash: h("# Kickoff\nBudget agreed.\n") },
+        { status: "put", path: "README.md", hash: h("Team space\n") },
+      ],
+    });
     first = r.data.commit;
+    // The same file again changes nothing: 200, and the head as it was.
+    const same = await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
+      baseCommit: first,
+      ops: [{ op: "put", path: "README.md", content: "Team space\n", baseHash: h("Team space\n") }],
+    });
+    expect(same.status).toBe(200);
+    expect(same.data).toEqual({ status: "unchanged", commit: first, parent: first, changes: [] });
     const denied = await s.call(bea.token, "POST", "/v1/workspaces/team/changes", {
       baseCommit: null,
       ops: [{ op: "put", path: "x.md", content: "x", baseHash: null }],
@@ -89,8 +118,15 @@ describe("API", () => {
 
   test("sync returns what changed since a commit", async () => {
     const full = await s.call(bea.token, "GET", "/v1/workspaces/team/sync");
-    expect(full.data.reset).toBe(true);
-    expect(full.data.changes.length).toBe(2);
+    expect(full.data).toEqual({
+      head: first,
+      since: null,
+      reset: true,
+      changes: [
+        { status: "put", path: "README.md", hash: h("Team space\n"), mode: "100644" },
+        { status: "put", path: "notes/kickoff.md", hash: h("# Kickoff\nBudget agreed.\n"), mode: "100644" },
+      ],
+    });
     await s.call(ana.token, "POST", "/v1/workspaces/team/changes", {
       baseCommit: first,
       ops: [{ op: "delete", path: "README.md", baseHash: h("Team space\n") }],

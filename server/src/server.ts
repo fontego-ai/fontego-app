@@ -12,6 +12,7 @@ import type { Context } from "./context.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { EventBus } from "./files/events.ts";
+import { recoverAllChanges } from "./files/write.ts";
 import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
 import { Mailer } from "./mail/mailer.ts";
@@ -63,6 +64,8 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
 }
 
 export function startServer(ctx: Context) {
+  // If it stopped between a commit and its row in the change log, the row comes back from the commit's ids.
+  void recoverAllChanges(ctx);
   const api = createApi(ctx, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
   return Bun.serve({

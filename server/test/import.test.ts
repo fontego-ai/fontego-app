@@ -40,7 +40,7 @@ describe("importing into a new workspace", () => {
     expect(log).toHaveLength(1);
     expect(log[0]!.trailers.Client).toBe("test");
     await expect(createWorkspace(s.ctx, "nope", {}, sourceFrom({ template: "missing" }), who())).rejects.toThrow('There is no template "missing"');
-    expect(s.ctx.workspaces.get("nope")).toBeNull();
+    expect(s.ctx.workspaces.find("nope")).toBeNull();
   });
 
   test("from a folder: what the rules refuse or ignore stays out, and is listed", async () => {
@@ -98,7 +98,7 @@ describe("importing into a new workspace", () => {
     expect(skippedCodes(imported)).toEqual({ "keys.txt": "secret_content", "bomb.txt": "file_too_large" });
     writeFileSync(join(src, "broken.zip"), "not a zip");
     await expect(createWorkspace(s.ctx, "broken", {}, sourceFrom({ from: join(src, "broken.zip") }), who())).rejects.toThrow("not a zip");
-    expect(s.ctx.workspaces.get("broken")).toBeNull();
+    expect(s.ctx.workspaces.find("broken")).toBeNull();
     expect(await s.ctx.repos.exists("broken")).toBe(false);
   });
 
@@ -143,7 +143,7 @@ describe("importing into a new workspace", () => {
     const { imported } = await createWorkspace(s.ctx, "from-snapshot", {}, sourceFrom({ git: join(src, "dirty"), history: false }), who());
     expect(imported).toMatchObject({ commits: 1, history: false, files: 3 });
     await expect(createWorkspace(s.ctx, "from-nowhere", {}, sourceFrom({ git: join(src, "missing") }), who())).rejects.toThrow("Couldn't clone");
-    expect(s.ctx.workspaces.get("from-nowhere")).toBeNull();
+    expect(s.ctx.workspaces.find("from-nowhere")).toBeNull();
   });
 
   test("through the API: a template or an https repository, never a path on the server's disk", async () => {

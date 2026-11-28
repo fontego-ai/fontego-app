@@ -1,9 +1,17 @@
 // Writing to a workspace, the one way every write goes: a change set (changes.ts) checked against the workspace's
 // paths, then the commit in the change log, with who wrote it, how they had signed in and from which agent, and the
 // live event that tells everyone's copies to sync.
+//
+// The commit itself carries who wrote it, by id (User-Id, and Session-Id or Token-Id), in its last paragraph, which is
+// always the server's. So if the change log can't take the row once the commit is in, the write still stands and is
+// answered as written, and the row is rebuilt from the commit, exactly: before the next write to that workspace, and
+// when the server starts. Labels can repeat; ids can't. Commits that didn't come through here (an imported history)
+// carry no ids, and are never counted as anyone's change.
 
-import type { ChangeSet, ChangeSetResult, Credential, Role } from "@fontego/core";
+import type { ChangeSet, ChangeSetResult, Commit, Credential, Role } from "@fontego/core";
+import type { AuditCredential } from "../audit/audit.ts";
 import type { Context } from "../context.ts";
+import { ApiError } from "../errors.ts";
 import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { applyChangeSet } from "./changes.ts";
@@ -11,31 +19,6 @@ import { applyChangeSet } from "./changes.ts";
 /** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: ci (agent)". */
 export const credentialTrailer = (c: Credential): Record<string, string> =>
   c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: `${c.label || c.id} (${c.kind})` };
-
-export async function writeChanges(
-  ctx: Context,
-  me: Principal,
-  workspace: { row: WorkspaceRow; role: Role },
-  changeSet: ChangeSet,
-  from: { client: string; agent: string | null },
-): Promise<ChangeSetResult> {
-  const slug = workspace.row.slug;
-  const { client, agent } = from;
-  const result = await applyChangeSet(
-    ctx.repos,
-    ctx.queue,
-    slug,
-    changeSet,
-    { name: me.user.name || me.user.email, email: me.user.email },
-    { Client: client, ...credentialTrailer(me.credential), ...(agent ? { Agent: agent } : {}) },
-    ctx.config.policy,
-    ctx.pathRules.guard(workspace.row, workspace.role),
-  );
-  if (result.status === "committed") {
-    recordCommit(ctx, slug, result.commit, result.parent, result.changes, { user: me.user, by: me.credential, client, agent });
-  }
-  return result;
-}
 
 /** Who writes, for the change log: the person, how they signed in (null on the server itself) and from where. */
 export interface Writer {
@@ -45,10 +28,83 @@ export interface Writer {
   agent: string | null;
 }
 
+/** The trailers of a commit the server writes: for people (Client, Session or Token, Agent), and the exact ids. */
+export function writerTrailers(who: Writer): Record<string, string> {
+  return {
+    Client: who.client,
+    ...(who.by ? credentialTrailer(who.by) : {}),
+    ...(who.agent ? { Agent: who.agent } : {}),
+    "User-Id": String(who.user.id),
+    ...(who.by ? { [who.by.type === "session" ? "Session-Id" : "Token-Id"]: String(who.by.id) } : {}),
+  };
+}
+
+/** Who wrote a commit, from the ids in its last paragraph; null for a commit the server didn't write. */
+export function writerOf(c: Commit): { userId: number; by: AuditCredential | null; client: string; agent: string | null } | null {
+  const last = c.message.split(/\n\s*\n/).pop() ?? "";
+  const t: Record<string, string> = {};
+  for (const line of last.split("\n")) {
+    const m = /^([A-Za-z-]+): (.*)$/.exec(line.trim());
+    if (m) t[m[1]!] = m[2]!;
+  }
+  const id = (v: string | undefined) => (v && /^[1-9][0-9]*$/.test(v) ? Number(v) : null);
+  const userId = id(t["User-Id"]);
+  if (userId === null) return null;
+  const session = id(t["Session-Id"]);
+  const token = id(t["Token-Id"]);
+  return {
+    userId,
+    by: session !== null ? { type: "session", id: session } : token !== null ? { type: "token", id: token } : null,
+    client: t.Client ?? "",
+    agent: t.Agent ?? null,
+  };
+}
+
+export async function writeChanges(
+  ctx: Context,
+  me: Principal,
+  workspace: { row: WorkspaceRow; role: Role },
+  changeSet: ChangeSet,
+  from: { client: string; agent: string | null },
+): Promise<ChangeSetResult> {
+  const slug = workspace.row.slug;
+  const who: Writer = { user: me.user, by: me.credential, client: from.client, agent: from.agent };
+  // A commit the change log missed comes first, so the log stays in order.
+  if (ctx.audit.unrecorded.has(slug)) {
+    try {
+      await recoverChanges(ctx, slug);
+    } catch (e) {
+      console.error(`change log of ${slug}: ${(e as Error).message}`);
+      throw new ApiError(503, "change_log_unavailable", "The change log can't be written right now, so nothing was written.", "Try again in a moment.");
+    }
+  }
+  const result = await applyChangeSet(
+    ctx.repos,
+    ctx.queue,
+    slug,
+    changeSet,
+    { name: me.user.name || me.user.email, email: me.user.email },
+    writerTrailers(who),
+    ctx.config.policy,
+    ctx.pathRules.guard(workspace.row, workspace.role),
+  );
+  if (result.status === "committed") {
+    // The commit is in: whatever happens to its row, it was written, and the answer says so.
+    try {
+      ctx.audit.recordChange({ workspace: slug, commit: result.commit, parent: result.parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: result.changes });
+    } catch (e) {
+      ctx.audit.unrecorded.add(slug);
+      console.error(`change log of ${slug}: ${result.commit} is written but not logged (${(e as Error).message}); its row will be rebuilt from the commit`);
+    }
+    publishCommit(ctx, slug, result.commit, result.parent, result.changes, who);
+  }
+  return result;
+}
+
 /**
- * After a commit: the change log notes who wrote it, and the live event tells everyone's copies to sync. Change sets
- * come here through writeChanges; an import into a new workspace (workspaces/import.ts), whose files went through
- * the same checks (checkWrite in changes.ts), comes directly.
+ * After a commit that isn't a change set's: an import into a new workspace (workspaces/import.ts), whose files went
+ * through the same checks (checkWrite in changes.ts). One row however many commits a history brings: the import is
+ * one action of the importer, at the head. If the row can't be written the import fails, and with it the workspace.
  */
 export function recordCommit(
   ctx: Context,
@@ -59,6 +115,11 @@ export function recordCommit(
   who: Writer,
 ) {
   ctx.audit.recordChange({ workspace: slug, commit, parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: changes });
+  publishCommit(ctx, slug, commit, parent, changes, who);
+}
+
+/** The live event that tells everyone's copies to sync. */
+function publishCommit(ctx: Context, slug: string, commit: string, parent: string | null, changes: Array<{ status: "put" | "delete"; path: string }>, who: Writer) {
   ctx.bus.publish({
     type: "commit",
     workspace: slug,
@@ -69,4 +130,47 @@ export function recordCommit(
     changes: changes.map(({ status, path }) => ({ status, path })),
     at: new Date().toISOString(),
   });
+}
+
+/**
+ * Logs the commits at the top of a workspace that the change log missed, from the ids each carries, oldest first.
+ * It stops at the first commit that is logged, or that the server didn't write. Returns how many it logged.
+ */
+export async function recoverChanges(ctx: Context, slug: string): Promise<number> {
+  return ctx.queue.run(slug, async () => {
+    const missing: Array<{ commit: Commit; who: NonNullable<ReturnType<typeof writerOf>> }> = [];
+    const batch = 50;
+    let rev = await ctx.repos.head(slug);
+    walk: while (rev) {
+      const commits = await ctx.repos.log(slug, { rev, limit: batch });
+      for (const c of commits) {
+        const who = ctx.audit.hasChange(slug, c.commit) ? null : writerOf(c);
+        if (!who) break walk;
+        missing.push({ commit: c, who });
+      }
+      rev = commits.length === batch ? (commits[batch - 1]!.parents[0] ?? null) : null;
+    }
+    for (const { commit: c, who } of missing.reverse()) {
+      const parent = c.parents[0] ?? null;
+      const paths = (await ctx.repos.diff(slug, parent, c.commit)).map(({ status, path, hash }) => ({ status, path, ...(hash ? { hash } : {}) }));
+      ctx.audit.recordChange({ workspace: slug, commit: c.commit, parent, userId: who.userId, by: who.by, agent: who.agent, client: who.client, paths, at: c.date });
+    }
+    ctx.audit.unrecorded.delete(slug);
+    return missing.length;
+  });
+}
+
+/** When the server starts: every workspace's change log, in case it stopped between a commit and its row. */
+export async function recoverAllChanges(ctx: Context) {
+  const all = ctx.workspaces.listAll();
+  // Until its turn comes, a write to one of them checks first.
+  for (const w of all) ctx.audit.unrecorded.add(w.slug);
+  for (const w of all) {
+    try {
+      const n = await recoverChanges(ctx, w.slug);
+      if (n) console.warn(`change log of ${w.slug}: ${n} commit(s) logged from their ids`);
+    } catch (e) {
+      console.error(`change log of ${w.slug}: ${(e as Error).message}; it will be tried again before the next write`);
+    }
+  }
 }

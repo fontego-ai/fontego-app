@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
-import { credentialTrailer, recordCommit, type Writer } from "../files/write.ts";
+import { recordCommit, writerTrailers, type Writer } from "../files/write.ts";
 import { GitError } from "../git.ts";
 import type { WriteChange } from "../storage/types.ts";
 import { GitSource, redactUrl } from "./git-source.ts";
@@ -75,16 +75,12 @@ export function sourceFrom(opts: { template?: string; from?: string; git?: strin
   return { kind: "empty" };
 }
 
-function trailers(who: Writer): Record<string, string> {
-  return { Client: who.client, ...(who.by ? credentialTrailer(who.by) : {}), ...(who.agent ? { Agent: who.agent } : {}) };
-}
-
 /** Writes checked files as the workspace's first commit. */
 async function commitFiles(ctx: Context, slug: string, files: Array<{ path: string; bytes: Uint8Array; mode: string }>, message: string, who: Writer) {
   if (!files.length) return null;
   const changes: WriteChange[] = files.map((f) => ({ kind: "put", path: f.path, bytes: f.bytes, mode: f.mode }));
   const commit = await ctx.queue.run(slug, () =>
-    ctx.repos.commit(slug, { parent: null, changes, author: { name: who.user.name || who.user.email, email: who.user.email }, message, trailers: trailers(who) }),
+    ctx.repos.commit(slug, { parent: null, changes, author: { name: who.user.name || who.user.email, email: who.user.email }, message, trailers: writerTrailers(who) }),
   );
   if (commit) recordCommit(ctx, slug, commit, null, files.map((f) => ({ status: "put", path: f.path })), who);
   return commit;
@@ -191,10 +187,27 @@ function templateDir(config: Config, name: string): string {
   return t.dir;
 }
 
+/** Why an id can't be had: a workspace has it, or another creation is making it right now. */
+function taken(ctx: Context, slug: string): never {
+  const row = ctx.workspaces.find(slug);
+  if (row?.creating) {
+    throw new ApiError(409, "creating", `Workspace "${slug}" is being created right now.`, "Wait for that creation to finish, or choose another id.");
+  }
+  throw new ApiError(
+    409,
+    "exists",
+    `Workspace "${slug}" already exists${row?.archived ? ", archived" : ""}.`,
+    row?.archived ? `Bring it back with \`fontego admin workspaces unarchive ${slug}\`, or delete it for good first.` : undefined,
+  );
+}
+
 /**
- * Creates a workspace, makes `who` its admin and fills it from `source`. The source is read first, so a folder that
- * isn't there or a repository that can't be cloned leaves nothing behind; if the import fails halfway, the new
- * workspace goes too, and running it again starts over.
+ * Creates a workspace, makes `who` its admin and fills it from `source`: the one way to create one, for the API and
+ * for fontego-server. The source is read first, so a folder that isn't there or a repository that can't be cloned
+ * leaves nothing behind. Then the id is reserved, before its repository is made, so of two creations of one id only
+ * one goes on (the other gets 409), and nobody sees the workspace until it is published, full. If the import fails
+ * halfway, nothing of it stays. If the process dies halfway, its reservation stays, as an interrupted creation: running
+ * this again takes it over and starts afresh, and a server admin can delete it.
  */
 export async function createWorkspace(
   ctx: Context,
@@ -203,15 +216,8 @@ export async function createWorkspace(
   source: ImportSource,
   who: Writer,
 ): Promise<{ row: WorkspaceRow; imported: WorkspaceImport }> {
-  const taken = ctx.workspaces.get(slug);
-  if (taken) {
-    throw new ApiError(
-      409,
-      "exists",
-      `Workspace "${slug}" already exists${taken.archived ? ", archived" : ""}.`,
-      taken.archived ? `Bring it back with \`fontego admin workspaces unarchive ${slug}\`, or delete it for good first.` : undefined,
-    );
-  }
+  const before = ctx.workspaces.find(slug);
+  if (before && !(before.creating && !ctx.workspaces.running(before))) taken(ctx, slug);
   if (source.kind === "template") templateDir(ctx.config, source.name);
   let git: GitSource | null = null;
   if (source.kind === "git") {
@@ -223,18 +229,43 @@ export async function createWorkspace(
     }
   }
   try {
-    await ctx.repos.create(slug);
-    const row = ctx.workspaces.create(slug, fields);
-    ctx.workspaces.setMember(row.id, who.user.id, "admin");
+    const reserved = ctx.workspaces.reserve(slug, fields) ?? taken(ctx, slug);
+    const row = reserved.row;
+    let made = false;
     try {
-      return { row, imported: await fill(ctx, row, source, git, who) };
-    } catch (e) {
-      ctx.workspaces.remove(row.id);
+      // Under a reservation, a repository there is what an interrupted creation of this id left. Without one, it came
+      // from elsewhere (a backup?), and it isn't this creation's to throw away.
+      if (!reserved.interrupted && (await ctx.repos.exists(slug)) && (await ctx.repos.head(slug))) {
+        throw new ApiError(
+          409,
+          "repository_exists",
+          `There is already a repository with history for "${slug}" on this server, but no workspace.`,
+          "It may come from a backup restored without its database. Choose another id, or ask whoever runs the server.",
+        );
+      }
+      made = true;
       await ctx.repos.remove(slug);
+      if (reserved.interrupted) ctx.audit.forgetCreation(slug, reserved.interrupted.created_at);
+      await ctx.repos.create(slug);
+      ctx.workspaces.setMember(row.id, who.user.id, "admin");
+      const imported = await fill(ctx, row, source, git, who);
+      ctx.workspaces.publish(row);
+      return { row: ctx.workspaces.get(slug)!, imported };
+    } catch (e) {
+      // Nothing of it stays; if its repository can't go, it stays an interrupted creation, for the next attempt.
+      if (!made || !ctx.workspaces.holds(row)) ctx.workspaces.release(row);
+      else {
+        try {
+          await ctx.repos.remove(slug);
+          ctx.audit.forgetCreation(slug, row.created_at);
+          ctx.workspaces.release(row);
+        } catch {
+          ctx.workspaces.abandon(row);
+        }
+      }
       throw e;
     }
   } finally {
     await git?.close();
   }
 }
-

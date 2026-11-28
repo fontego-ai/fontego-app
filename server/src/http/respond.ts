@@ -14,6 +14,19 @@ export const API_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+/**
+ * Data an operation answers with a status of its choosing (`reply(result, 201)`), still checked against the type the
+ * operation declares; the router turns it into JSON. Not a Response, which would let anything through.
+ */
+export class Reply<T> {
+  constructor(
+    readonly data: T,
+    readonly status: number,
+  ) {}
+}
+
+export const reply = <T>(data: T, status: number) => new Reply(data, status);
+
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data, null, 2) + "\n", {
     status,

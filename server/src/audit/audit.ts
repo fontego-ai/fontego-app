@@ -16,13 +16,39 @@ const ids = (c: AuditCredential | undefined): [number | null, number | null] =>
   !c ? [null, null] : c.type === "token" ? [c.id, null] : [null, c.id];
 
 export class Audit {
+  /** Workspaces whose change log may lack commits at the top: a row that failed, or a start (files/write.ts) */
+  readonly unrecorded = new Set<string>();
+
   constructor(private readonly db: Database) {}
 
-  /** Who wrote a commit. `by` is null for what `fontego-server` writes on the server itself (an import at install). */
-  recordChange(c: { workspace: string; commit: string; parent: string | null; userId: number; by: Credential | null; agent?: string | null; client: string; paths: unknown }) {
+  /**
+   * Who wrote a commit. `by` is null for what `fontego-server` writes on the server itself (an import at install).
+   * `at` is when, for a row rebuilt later from its commit.
+   */
+  recordChange(c: {
+    workspace: string;
+    commit: string;
+    parent: string | null;
+    userId: number;
+    by: Credential | AuditCredential | null;
+    agent?: string | null;
+    client: string;
+    paths: unknown;
+    at?: string;
+  }) {
     this.db
       .query("INSERT INTO changes (workspace, commit_id, parent, user_id, token_id, session_id, agent, client, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(c.workspace, c.commit, c.parent, c.userId, ...ids(c.by ?? undefined), c.agent ?? null, c.client, JSON.stringify(c.paths), now());
+      .run(c.workspace, c.commit, c.parent, c.userId, ...ids(c.by ?? undefined), c.agent ?? null, c.client, JSON.stringify(c.paths), c.at ?? now());
+  }
+
+  /** Whether the change log has a commit. */
+  hasChange(workspace: string, commit: string): boolean {
+    return this.db.query("SELECT 1 FROM changes WHERE workspace = ? AND commit_id = ?").get(workspace, commit) !== null;
+  }
+
+  /** Forgets what a creation that never became a workspace recorded: its commits went with it. */
+  forgetCreation(workspace: string, since: string) {
+    this.db.query("DELETE FROM changes WHERE workspace = ? AND created_at >= ?").run(workspace, since);
   }
 
   logAccess(a: { userId?: number; by?: Credential | AuditCredential; agent?: string | null; method: string; route: string; workspace?: string; status: number }) {

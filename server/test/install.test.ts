@@ -103,6 +103,7 @@ describe("fontego-server doctor", () => {
       expect(await status()).toEqual({
         git: "ok",
         "data folder": "ok",
+        database: "ok",
         admin: "warn", // no password yet
         storage: "ok",
         "public URL": "warn", // answers, but only on this machine

@@ -4,11 +4,22 @@
 // from, and text changed elsewhere meanwhile is merged; a stale edit that can't be merged fails, and nothing is
 // overwritten.
 
-import { FileDeleteBody, FileMoveBody, FileWriteBody, normalizePath, PathError, type ChangeOp, type CommandOutput, type Conflict, type Role } from "@fontego/core";
+import {
+  FileDeleteBody,
+  FileMoveBody,
+  FileWriteBody,
+  normalizePath,
+  PathError,
+  type ChangeOp,
+  type ChangeSetResult,
+  type CommandOutput,
+  type Conflict,
+  type Role,
+} from "@fontego/core";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest } from "../errors.ts";
-import { operation } from "../http/operation.ts";
-import { json } from "../http/respond.ts";
+import { answer, operation } from "../http/operation.ts";
+import { reply, type Reply } from "../http/respond.ts";
 import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { writeChanges } from "./write.ts";
@@ -54,10 +65,18 @@ function hintFor(c: Conflict, slug: string, op: ChangeOp): string {
   return reread;
 }
 
-async function writeOne(ctx: Context, me: Principal, workspace: { row: WorkspaceRow; role: Role }, op: ChangeOp, message: string, req: Request, agent: string | null) {
+async function writeOne(
+  ctx: Context,
+  me: Principal,
+  workspace: { row: WorkspaceRow; role: Role },
+  op: ChangeOp,
+  message: string,
+  req: Request,
+  agent: string | null,
+): Promise<Reply<ChangeSetResult>> {
   try {
     const result = await writeChanges(ctx, me, workspace, { baseCommit: null, message, ops: [op] }, { client: clientOf(req), agent });
-    return json(result, result.status === "committed" ? 201 : 200);
+    return reply(result, result.status === "committed" ? 201 : 200);
   } catch (e) {
     if (e instanceof ApiError && e.code === "conflict") {
       const c = (e.details as { conflicts: Conflict[] }).conflicts[0]!;
@@ -86,6 +105,7 @@ export const fileWriteOperations = [
         output: written,
       },
     },
+    answers: answer<ChangeSetResult>(),
     handler: ({ ctx, me, workspace, params, body, req, agent }) => {
       const path = asPath(params.path, "write");
       const op: ChangeOp = { op: "put", path, baseHash: body.baseHash ?? null, content: body.content, contentBase64: body.contentBase64, mode: body.mode };
@@ -109,6 +129,7 @@ export const fileWriteOperations = [
         output: written,
       },
     },
+    answers: answer<ChangeSetResult>(),
     handler: ({ ctx, me, workspace, params, body, req, agent }) => {
       const path = asPath(params.path, "rm");
       const op: ChangeOp = { op: "delete", path, baseHash: needBase(body.baseHash, workspace.row.slug, path) };
@@ -132,6 +153,7 @@ export const fileWriteOperations = [
         output: written,
       },
     },
+    answers: answer<ChangeSetResult>(),
     handler: ({ ctx, me, workspace, body, req, agent }) => {
       const from = asPath(body.from, "mv (from)");
       const to = asPath(body.to, "mv (to)");

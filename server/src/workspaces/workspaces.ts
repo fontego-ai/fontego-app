@@ -1,9 +1,14 @@
 // Workspaces and their members. The files of each workspace live in its repository (storage/); this is who may use
 // it and how it is described. A server admin can archive a workspace: it leaves everyone's lists and becomes
 // read-only (the router refuses every write), until it is brought back or deleted for good.
+//
+// A new workspace's id is reserved before anything is written for it (reserve), and nobody sees it until its
+// repository, its admin and its files are ready (publish). A creation that was interrupted keeps its reservation:
+// creating the workspace again takes it over and starts afresh, and a server admin can delete it.
 
 import type { Database } from "bun:sqlite";
 import { WORKSPACE_SLUG, type Role, type WorkspaceInfo } from "@fontego/core";
+import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
 import type { RepoStore } from "../storage/types.ts";
 
@@ -20,6 +25,15 @@ export interface WorkspaceRow {
   /** JSON lists of path patterns (paths.ts); null while the workspace uses the instance's default */
   protected_paths: string | null;
   rejected_paths: string | null;
+  /** While it is being created, the creation that reserved its id ("<pid>:<random>"); null once it is ready */
+  creating: string | null;
+}
+
+/** A new workspace's id, reserved for one creation. */
+export interface Reservation {
+  row: WorkspaceRow;
+  /** The creation that was interrupted, as it left it, when this one takes it over: what it left must go first */
+  interrupted: WorkspaceRow | null;
 }
 
 export interface WorkspaceFields {
@@ -29,19 +43,92 @@ export interface WorkspaceFields {
 }
 
 export class Workspaces {
+  /** The creations this process is running, by their reservation */
+  private readonly mine = new Set<string>();
+
   constructor(private readonly db: Database) {}
 
-  create(slug: string, fields: WorkspaceFields): WorkspaceRow {
+  /**
+   * Reserves an id for a new workspace, before anything is written for it: only one creation gets it. Null when the
+   * id is taken, by a workspace or by a creation still running; a creation that was interrupted is taken over.
+   */
+  reserve(slug: string, fields: WorkspaceFields): Reservation | null {
     if (!WORKSPACE_SLUG.test(slug)) throw new Error(`"${slug}" is not a valid workspace id (lowercase letters, digits and dashes).`);
-    this.db
-      .query("INSERT INTO workspaces (slug, name, description, category, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(slug, fields.name ?? slug, fields.description ?? "", fields.category ?? "", now());
-    return this.get(slug)!;
+    const tag = `${process.pid}:${randomBytes(6).toString("hex")}`;
+    const values = [fields.name ?? slug, fields.description ?? "", fields.category ?? "", now(), tag] as const;
+    const reserved = this.db
+      .transaction((): Reservation | null => {
+        const added = this.db
+          .query("INSERT INTO workspaces (slug, name, description, category, created_at, creating) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING")
+          .run(slug, ...values);
+        if (added.changes) return { row: this.find(slug)!, interrupted: null };
+        const held = this.find(slug);
+        if (!held?.creating || this.running(held)) return null;
+        this.db
+          .query("UPDATE workspaces SET name = ?, description = ?, category = ?, created_at = ?, creating = ? WHERE id = ? AND creating = ?")
+          .run(...values, held.id, held.creating);
+        this.db.query("DELETE FROM members WHERE workspace_id = ?").run(held.id);
+        return { row: this.find(slug)!, interrupted: held };
+      })
+      .immediate();
+    if (reserved) this.mine.add(tag);
+    return reserved;
   }
 
-  /** A workspace, archived or not. */
+  /** The creation is done: from now on the workspace is there for its members. */
+  publish(row: WorkspaceRow) {
+    this.mine.delete(row.creating ?? "");
+    const r = this.db.query("UPDATE workspaces SET creating = NULL WHERE id = ? AND creating = ?").run(row.id, row.creating);
+    if (!r.changes) throw new Error(`The creation of "${row.slug}" lost its reservation.`);
+  }
+
+  /** The creation ends without a workspace: its reservation goes, unless another creation has taken it over. */
+  release(row: WorkspaceRow) {
+    this.mine.delete(row.creating ?? "");
+    this.db.query("DELETE FROM workspaces WHERE id = ? AND creating = ?").run(row.id, row.creating);
+  }
+
+  /** The creation stops and leaves its reservation, as an interrupted one: the next attempt or a delete cleans up. */
+  abandon(row: WorkspaceRow) {
+    this.mine.delete(row.creating ?? "");
+  }
+
+  /** Whether this creation still holds its reservation. */
+  holds(row: WorkspaceRow): boolean {
+    return this.db.query("SELECT 1 FROM workspaces WHERE id = ? AND creating = ?").get(row.id, row.creating) !== null;
+  }
+
+  /**
+   * Whether a creation is still running: in this process, or in another one on this machine (fontego-server) that is
+   * alive. Otherwise it was interrupted.
+   */
+  running(row: WorkspaceRow): boolean {
+    if (!row.creating) return false;
+    if (this.mine.has(row.creating)) return true;
+    const pid = Number(row.creating.split(":")[0]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  }
+
+  /** A workspace, archived or not; not one still being created. */
   get(slug: string): WorkspaceRow | null {
+    return (this.db.query("SELECT * FROM workspaces WHERE slug = ? AND creating IS NULL").get(slug) as WorkspaceRow | null) ?? null;
+  }
+
+  /** Whatever holds an id: a workspace, or a creation that isn't done. */
+  find(slug: string): WorkspaceRow | null {
     return (this.db.query("SELECT * FROM workspaces WHERE slug = ?").get(slug) as WorkspaceRow | null) ?? null;
+  }
+
+  /** Creations that aren't done: still running, or interrupted. */
+  unfinished(): Array<WorkspaceRow & { running: boolean }> {
+    const rows = this.db.query("SELECT * FROM workspaces WHERE creating IS NOT NULL ORDER BY slug").all() as WorkspaceRow[];
+    return rows.map((r) => ({ ...r, running: this.running(r) }));
   }
 
   update(slug: string, fields: WorkspaceFields) {
@@ -54,12 +141,12 @@ export class Workspaces {
 
   /** The workspaces people see in their lists: not the archived ones. */
   list(): WorkspaceRow[] {
-    return this.db.query("SELECT * FROM workspaces WHERE archived = 0 ORDER BY category, slug").all() as WorkspaceRow[];
+    return this.db.query("SELECT * FROM workspaces WHERE archived = 0 AND creating IS NULL ORDER BY category, slug").all() as WorkspaceRow[];
   }
 
   /** Every workspace, archived ones too, for server admins. */
   listAll(): WorkspaceRow[] {
-    return this.db.query("SELECT * FROM workspaces ORDER BY archived, category, slug").all() as WorkspaceRow[];
+    return this.db.query("SELECT * FROM workspaces WHERE creating IS NULL ORDER BY archived, category, slug").all() as WorkspaceRow[];
   }
 
   setArchived(id: number, archived: boolean) {

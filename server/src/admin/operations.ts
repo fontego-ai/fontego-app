@@ -328,13 +328,14 @@ export const adminOperations = [
   operation({
     method: "DELETE",
     path: "/admin/workspaces/{workspace}",
-    summary: "Delete an archived workspace for good: its files, its history and its members. Its id, typed again, confirms it",
+    summary:
+      "Delete an archived workspace for good: its files, its history and its members; or what a creation that was interrupted left. Its id, typed again, confirms it",
     access: "serverAdmin",
     body: DeleteWorkspaceBody,
     cli: {
       command: {
         name: "admin workspaces delete",
-        summary: "Delete an archived workspace for good, files and history",
+        summary: "Delete an archived workspace for good, files and history, or an interrupted creation",
         group: GROUP,
         admin: true,
         args: [WORKSPACE],
@@ -343,18 +344,26 @@ export const adminOperations = [
       },
     },
     handler: async ({ ctx, params, body }) => {
-      const row = anyWorkspace(ctx, params.workspace);
-      if (!row.archived) {
+      // A creation that didn't finish isn't a workspace yet: nobody sees it, and there is nothing in it to keep.
+      const found = ctx.workspaces.find(params.workspace);
+      const row = found?.creating ? found : anyWorkspace(ctx, params.workspace);
+      if (row.creating && ctx.workspaces.running(row)) {
+        throw new ApiError(409, "creating", `Workspace "${row.slug}" is being created right now.`, "Wait for that creation to finish; if it fails, nothing of it stays.");
+      }
+      if (!row.creating && !row.archived) {
         throw new ApiError(409, "not_archived", `Workspace "${row.slug}" is not archived.`, `Only archived workspaces can be deleted: \`fontego admin workspaces archive ${row.slug}\` first.`);
       }
       if (body.confirm !== row.slug) {
         throw badRequest("confirm", `Deleting "${row.slug}" can't be undone: type its id to confirm.`, `fontego admin workspaces delete ${row.slug} --confirm ${row.slug}`);
       }
-      // After any write still in flight; the repository goes first, so a failure leaves the workspace archived, to try
-      // again, rather than a name taken by a folder nobody can reach.
+      // After any write still in flight; the repository goes first, so a failure leaves the workspace archived (or the
+      // creation interrupted), to try again, rather than a name taken by a folder nobody can reach.
       await ctx.queue.run(row.slug, async () => {
         await ctx.repos.remove(row.slug);
-        ctx.workspaces.remove(row.id);
+        if (row.creating) {
+          ctx.audit.forgetCreation(row.slug, row.created_at);
+          ctx.workspaces.release(row);
+        } else ctx.workspaces.remove(row.id);
       });
       return { deleted: row.slug };
     },

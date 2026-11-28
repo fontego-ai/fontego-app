@@ -72,6 +72,8 @@ the command line win. Running `init` again changes nothing that is already there
 
 Every file brought in goes through the checks of any write (secrets, size, rejected paths) and the ignore rules the
 source carries (its `.fontegoignore` files). What is left out is listed. A failed import leaves no workspace behind.
+If `init` is stopped while it fills the workspace (Ctrl+C, the machine going down), run it again: the workspace is
+made afresh.
 
 In Docker, run it inside the container:
 

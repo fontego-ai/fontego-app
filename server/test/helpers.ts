@@ -15,6 +15,8 @@ export interface TestServer {
   /** Mail that went out, when the server was started with `mail: true` */
   sent: OutgoingMail[];
   stop(): void;
+  /** Stops the server and starts it again on the same data folder, as after a crash: ctx and url change */
+  restart(): void;
   /** Creates a person with a token */
   person(email: string, name?: string): { token: string; id: number };
   call(token: string, method: string, path: string, body?: unknown): Promise<{ status: number; data: any; res: Response }>;
@@ -22,6 +24,18 @@ export interface TestServer {
 
 export function tempDir(prefix = "fontego-test-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
+}
+
+/** A call to the API with a token, its answer parsed when it is JSON. */
+export async function callApi(url: string, token: string, method: string, path: string, body?: unknown) {
+  const res = await fetch(url + path, {
+    method,
+    headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const type = res.headers.get("content-type") ?? "";
+  const data = type.includes("json") ? await res.json() : await res.text();
+  return { status: res.status, data: data as any, res };
 }
 
 /** SMTP settings pinned through the environment, as an install would. */
@@ -34,6 +48,28 @@ const smtpEnv = (s: SmtpSettings): Record<string, string> => ({
   ...(s.password ? { FONTEGO_SMTP_PASSWORD: s.password } : {}),
 });
 
+const testConfig = (dir: string, env: Record<string, string> = {}) => {
+  const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1", ...env });
+  config.port = 0;
+  return config;
+};
+
+/** A server on a data folder that is already there (a restored backup), on a free port. It adds nobody. */
+export function serveDir(dir: string, env: Record<string, string> = {}) {
+  const ctx = buildContext(testConfig(dir, env));
+  const server = startServer(ctx);
+  const url = `http://127.0.0.1:${server.port}`;
+  return {
+    ctx,
+    url,
+    stop() {
+      server.stop(true);
+      ctx.db.close();
+    },
+    call: (token: string, method: string, path: string, body?: unknown) => callApi(url, token, method, path, body),
+  };
+}
+
 /**
  * `mail: true` gives the server an SMTP whose messages land in `sent` instead of going out; `smtp` sets real SMTP
  * settings (for a test SMTP server). Without either there is no SMTP, and mail waits in the outbox. `env` adds
@@ -42,40 +78,40 @@ const smtpEnv = (s: SmtpSettings): Record<string, string> => ({
 export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env?: Record<string, string> } = {}): TestServer {
   const dir = tempDir();
   const smtp = opts.smtp ?? (opts.mail ? { host: "smtp.example.org", port: 587, secure: false, from: "Fontego <no-reply@example.org>" } : null);
-  const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1", ...(smtp ? smtpEnv(smtp) : {}), ...opts.env });
-  config.port = 0;
+  const config = testConfig(dir, { ...(smtp ? smtpEnv(smtp) : {}), ...opts.env });
   const sent: OutgoingMail[] = [];
-  const ctx = buildContext(config, opts.mail ? { transport: () => ({ send: async (m) => void sent.push(m), close() {} }) } : {});
-  const server = startServer(ctx);
-  const admin = ctx.users.create("admin@example.org", "Admin", true);
-  const adminToken = ctx.tokens.create(admin.id, "test", "person").token;
-  const url = `http://127.0.0.1:${server.port}`;
-  return {
-    ctx,
-    url,
+  const boot = () => {
+    const ctx = buildContext(config, opts.mail ? { transport: () => ({ send: async (m) => void sent.push(m), close() {} }) } : {});
+    return { ctx, server: startServer(ctx) };
+  };
+  let running = boot();
+  const admin = running.ctx.users.create("admin@example.org", "Admin", true);
+  const adminToken = running.ctx.tokens.create(admin.id, "test", "person").token;
+  const s: TestServer = {
+    ctx: running.ctx,
+    url: `http://127.0.0.1:${running.server.port}`,
     adminToken,
     dir,
     sent,
     stop() {
-      server.stop(true);
-      ctx.db.close();
+      running.server.stop(true);
+      running.ctx.db.close();
       rmSync(dir, { recursive: true, force: true });
     },
+    restart() {
+      running.server.stop(true);
+      running.ctx.db.close();
+      running = boot();
+      s.ctx = running.ctx;
+      s.url = `http://127.0.0.1:${running.server.port}`;
+    },
     person(email, name = "") {
-      const u = ctx.users.create(email, name);
-      return { id: u.id, token: ctx.tokens.create(u.id, "test", "person").token };
+      const u = s.ctx.users.create(email, name);
+      return { id: u.id, token: s.ctx.tokens.create(u.id, "test", "person").token };
     },
-    async call(token, method, path, body) {
-      const res = await fetch(url + path, {
-        method,
-        headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
-      const type = res.headers.get("content-type") ?? "";
-      const data = type.includes("json") ? await res.json() : await res.text();
-      return { status: res.status, data, res };
-    },
+    call: (token, method, path, body) => callApi(s.url, token, method, path, body),
   };
+  return s;
 }
 
 /** A zip file, as an archiver on Unix makes it: each entry with its Unix mode, deflated unless `stored`. */

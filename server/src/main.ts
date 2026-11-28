@@ -35,7 +35,8 @@ Usage: fontego-server <command> [options]
   token revoke ID
   workspace create SLUG [--name N] [--description D] [--category C] [--owner EMAIL]
                    [--template NAME | --from PATH | --git URL|PATH [--branch B] [--no-history]]
-                                          The owner (default: the first server admin) becomes its admin
+                                          The owner (default: the first server admin) becomes its admin.
+                                          A creation of SLUG that was interrupted starts afresh
   workspace list
   templates                               The templates a workspace can start from
   member set SLUG EMAIL ROLE              ROLE: ${ROLES.join(" | ")}
@@ -191,8 +192,10 @@ async function main() {
     return out({ templates: list }, list.map((t) => `${t.name}  (${t.from})  ${t.description}`).join("\n") || "(no templates)");
   }
   if (cmd === "workspace" && sub === "list") {
-    const rows = ctx.workspaces.listAll();
-    return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}${w.archived ? "  (archived)" : ""}`).join("\n") || "(no workspaces)");
+    const rows = [...ctx.workspaces.listAll(), ...ctx.workspaces.unfinished()];
+    const state = (w: (typeof rows)[number]) =>
+      "running" in w ? (w.running ? "  (being created)" : "  (creation interrupted: create it again, or delete it)") : w.archived ? "  (archived)" : "";
+    return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}${state(w)}`).join("\n") || "(no workspaces)");
   }
 
   if (cmd === "member" && (sub === "set" || sub === "remove")) {

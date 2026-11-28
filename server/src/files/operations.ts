@@ -1,11 +1,24 @@
 // The files of a workspace: reading them (tree, files, history, search), keeping a copy in step (sync, events) and
 // writing them (change sets).
 
-import { ChangeSetBody, FileQuery, HistoryQuery, looksLikeText, normalizePath, normalizePrefix, PathError, SearchQuery, SyncQuery, TreeQuery } from "@fontego/core";
+import {
+  ChangeSetBody,
+  FileQuery,
+  HistoryQuery,
+  looksLikeText,
+  normalizePath,
+  normalizePrefix,
+  PathError,
+  SearchQuery,
+  SyncQuery,
+  TreeQuery,
+  type ChangeSetResult,
+  type SyncResponse,
+} from "@fontego/core";
 import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
-import { json } from "../http/respond.ts";
-import { operation } from "../http/operation.ts";
+import { reply } from "../http/respond.ts";
+import { answer, operation } from "../http/operation.ts";
 import { writeChanges } from "./write.ts";
 import { sseStream } from "./events.ts";
 
@@ -162,6 +175,7 @@ export const fileOperations = [
     access: { workspace: "reader" },
     query: SyncQuery,
     cli: { builtins: SYNC_COMMANDS },
+    answers: answer<SyncResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       const head = await ctx.repos.head(slug);
@@ -216,9 +230,10 @@ export const fileOperations = [
     access: { workspace: "editor" },
     body: ChangeSetBody,
     cli: { builtins: SYNC_COMMANDS },
+    answers: answer<ChangeSetResult>(),
     handler: async ({ ctx, me, workspace, body, agent }) => {
       const result = await writeChanges(ctx, me, workspace, body, { client: body.client || "api", agent });
-      return json(result, result.status === "committed" ? 201 : 200);
+      return reply(result, result.status === "committed" ? 201 : 200);
     },
   }),
 

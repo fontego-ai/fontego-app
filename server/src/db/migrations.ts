@@ -176,4 +176,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workspaces ADD COLUMN protected_paths TEXT;  -- JSON list of patterns; NULL: the instance's default
   ALTER TABLE workspaces ADD COLUMN rejected_paths TEXT;
   `,
+  `
+  -- While a workspace is being created: the creation that reserved its id ("<pid>:<random>"). NULL once it is ready;
+  -- until then nobody sees it.
+  ALTER TABLE workspaces ADD COLUMN creating TEXT;
+  `,
+  `
+  CREATE INDEX changes_commit ON changes(workspace, commit_id);  -- is a commit in the change log (files/write.ts)
+  `,
 ];

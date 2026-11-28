@@ -1,8 +1,8 @@
 // Workspaces: listing, creating and describing them, and who is a member with which role.
 
-import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo } from "@fontego/core";
+import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo, type WorkspacesResponse } from "@fontego/core";
 import { badRequest, notFound } from "../errors.ts";
-import { operation } from "../http/operation.ts";
+import { answer, operation } from "../http/operation.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
 import { workspaceInfo } from "./workspaces.ts";
@@ -51,6 +51,7 @@ export const workspaceOperations = [
         },
       },
     },
+    answers: answer<WorkspacesResponse>(),
     handler: async ({ ctx, me, query }) => {
       const out: WorkspaceInfo[] = [];
       for (const w of ctx.workspaces.list()) {
@@ -157,6 +158,7 @@ export const workspaceOperations = [
         },
       },
     },
+    answers: answer<WorkspaceInfo>(),
     handler: ({ ctx, workspace }) => workspaceInfo(ctx.repos, workspace.row, workspace.role),
   }),
 

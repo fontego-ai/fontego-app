@@ -10,6 +10,8 @@ import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs
 import { connect, type PeerCertificate } from "node:tls";
 import { join } from "node:path";
 import { VERSION, type Config } from "../config.ts";
+import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
+import { ApiError } from "../errors.ts";
 import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
@@ -79,7 +81,9 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
   try {
     ctx = buildContext(config);
   } catch (e) {
-    add("data folder", "fail", `${config.dataDir}: ${(e as Error).message}`, "The server's user must be able to create and write that folder.");
+    // A database a newer version upgraded: this one won't run on it.
+    if (e instanceof ApiError && e.code === "schema_too_new") add("database", "fail", e.message, e.hint);
+    else add("data folder", "fail", `${config.dataDir}: ${(e as Error).message}`, "The server's user must be able to create and write that folder.");
     return finish(checks);
   }
 
@@ -121,6 +125,8 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
       status === "ok" ? undefined : `chmod 700 ${dir}, and run the server as the user that owns it. Every workspace and the database are in there.`,
     );
 
+    add("database", "ok", `gate.db at schema version ${schemaVersion(ctx.db)} of ${SCHEMA_VERSION}`);
+
     // The admin
     const admins = ctx.users.list().filter((u) => u.is_admin && !u.disabled);
     if (!admins.length) add("admin", "fail", "no server admin yet", "fontego-server init EMAIL");
@@ -138,6 +144,19 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
       missing.length ? `${ctx.repos.kind}: no repository for ${missing.join(", ")}` : `${ctx.repos.kind}, ${count} workspace(s)`,
       missing.length ? "Restore those repositories from a backup, or delete the workspaces." : undefined,
     );
+    // Creations that didn't finish: nobody sees them, and their id stays taken until they are redone or deleted.
+    const unfinished = ctx.workspaces.unfinished();
+    const interrupted = unfinished.filter((w) => !w.running);
+    if (unfinished.length) {
+      add(
+        "workspace creation",
+        interrupted.length ? "warn" : "ok",
+        unfinished.map((w) => `${w.slug} ${w.running ? "is being created" : "was interrupted"} (started ${w.created_at.slice(0, 16).replace("T", " ")} UTC)`).join("; "),
+        interrupted.length
+          ? `Create it again to start it afresh, or delete what it left: fontego admin workspaces delete ${interrupted[0]!.slug} --confirm ${interrupted[0]!.slug}`
+          : undefined,
+      );
+    }
 
     // The public URL: something answers there, and it is this server.
     const url = new URL(config.publicUrl);
@@ -213,7 +232,7 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
         "backups",
         "warn",
         "none declared: Fontego doesn't back itself up",
-        `Back up ${config.dataDir} (copy gate.db with sqlite3's .backup while the server runs), and have the job touch a file when it succeeds: [backups] stamp = PATH in the config, or FONTEGO_BACKUP_STAMP.`,
+        `Back up ${config.dataDir}: first gate.db, with sqlite3's .backup while the server runs, then repos/. Have the job touch a file when it succeeds: [backups] stamp = PATH in the config, or FONTEGO_BACKUP_STAMP.`,
       );
     } else if (!existsSync(b.stamp)) {
       add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, "Run the backup job once, and check that it touches that file when it succeeds.");

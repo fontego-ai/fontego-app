@@ -82,7 +82,11 @@ bun run build && cd /tmp && npx wrangler deploy --config /path/to/fontego-app/do
 **Adding an operation** (an endpoint and its command): declare it with `operation()` in its area's `operations.ts`
 (path relative to `/v1`, `{name}` or `{+name}` for a file path; `access`: `public`, `user`, `serverAdmin` or
 `{ workspace: role }`; `query` and `body` as Zod schemas from `@fontego/core`, which also give the handler its types;
-and `cli`). The router does authentication, access and validation before the handler runs, and logs the call.
+and `cli`; and `answers: answer<T>()`, with `T` the answer's type from `core/src/types.ts`). With `answers`, the
+handler returns exactly that data, or `reply(data, status)` to choose the status, never a `Response` of its own, so
+renaming a field of the answer breaks `bun run typecheck` instead of the clients that read it (`me`, `workspaces`,
+`workspace info`, `sync`, `changes`, `write`, `rm` and `mv` declare theirs). File bytes and the event stream stay
+`Response`s. The router does authentication, access and validation before the handler runs, and logs the call.
 Request schemas live in `core/src/schemas.ts` (in `fontego-cli`), so the server and the clients share them; take `z`
 from `@fontego/core`, never from `zod` directly, so there is one copy of Zod.
 
@@ -104,15 +108,24 @@ https repository, never a path on the server's disk. Every file goes through the
 commit's, for every version). The importer becomes the workspace's admin, so protected paths come in. What is refused
 is left out and listed (`imported.skipped`). A clean Git history comes in with the same commits; otherwise
 `importHistory` (`storage/git-disk.ts`) rewrites it through `fast-export --no-data` and `fast-import`, borrowing the
-source's objects and repacking only what the new history reaches, so nothing left out is stored. A failed import
-leaves no workspace behind.
+source's objects and repacking only what the new history reaches, so nothing left out is stored. `createWorkspace`
+is the one way to create a workspace, for the API and `fontego-server` alike: it reserves the id in the database
+before making the repository (`reserve` in `workspaces.ts`, the `creating` column), and publishes the workspace,
+visible to lists, access and sync, only once its repository, admin and files are ready; of two creations of one id,
+the other gets 409. A failed import leaves no workspace behind. One cut short by a crash stays reserved and unseen: a
+creation counts as running while its process lives (this one's, or another `fontego-server`'s), else it was
+interrupted, and creating it again takes it over and starts afresh, or `fontego admin workspaces delete` removes it;
+doctor lists them. `server/test/creation.test.ts` kills one at each step.
 
 **`fontego-server doctor`** says, check by check (ok, needs attention, fails) and with what to do: git, the data
-folder (created 0700; others must not enter it), the admin, every workspace's repository, that the public URL answers
-as this server, its HTTPS certificate, that SMTP connects and signs in (`--mail-to EMAIL` sends one), and backups.
-Backups are the deployment's: its job touches a file when it succeeds (`[backups] stamp`, `FONTEGO_BACKUP_STAMP`) and
-doctor checks its age (`maxAgeHours`, 36). Exits 1 when something fails, or also when something needs attention with
-`--strict`.
+folder (created 0700; others must not enter it), the database's schema version, the admin, every workspace's
+repository, that the public URL answers as this server, its HTTPS certificate, that SMTP connects and signs in
+(`--mail-to EMAIL` sends one), and backups. Exits 1 when something fails, or also when something needs attention with
+`--strict`. Backups are the deployment's: its job touches a file when it succeeds (`[backups] stamp`,
+`FONTEGO_BACKUP_STAMP`) and doctor checks its age (`maxAgeHours`, 36). A backup is `gate.db` (SQLite's `.backup`),
+then `repos/`; `server/test/restore.test.ts` restores one into an empty folder and checks people, roles and files. An
+older server never opens a database a newer one migrated (`schema_too_new` in `db/database.ts`): it stops before
+writing anything.
 
 **Accounts:** registration is closed. A server admin invites people (`fontego admin users invite`); each gets a
 one-time link to set a password (Argon2id, at least 15 characters). Links carry their secret after `#`, so it never
@@ -180,9 +193,19 @@ secrets, size, protected and rejected paths and archived workspaces all hold, an
 edit names the version it starts from (`baseHash`, `--base`; without it a write only creates): text changed
 elsewhere meanwhile is merged, a clash fails with 409 and writes nothing, and the hint says how to read it again.
 
+**The change log** (`changes`, `fontego admin audit changes`) says who wrote each commit and with which session or
+token, whatever the commit's author says. Labels can repeat, so every commit the gate writes also carries the ids in
+its last paragraph, which is always the server's (`writerTrailers` in `files/write.ts`: `User-Id`, `Session-Id` or
+`Token-Id`). Once Git has a commit the write stands: if its row fails, the answer is still the commit, and
+`recoverChanges` rebuilds the row from those ids before the next write to that workspace (a write waits, 503, while
+the log can't take it) and when the server starts. The walk stops at the first commit that is logged or carries no
+ids, so an imported history, one row for the importer at its head (which must be logged, or the import fails), never
+counts its own commits. `server/test/attribution.test.ts` breaks the log with a trigger to check it.
+
 **Archived workspaces:** a server admin can archive a workspace. It leaves everyone's lists and the router refuses
 every write to it (409 `archived`): files, description and members stay as they were, and synced folders keep their
-changes until it is brought back. Only an archived workspace can be deleted, for good, with its id typed again.
+changes until it is brought back. Only an archived workspace (or an interrupted creation) can be deleted, for good,
+with its id typed again.
 
 - The tests never touch real data: `startTestServer()` (`server/test/helpers.ts`) runs everything in a temporary
   folder.
