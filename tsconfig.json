@@ -22,6 +22,7 @@
     "server/test/**/*.ts",
     "web/test/**/*.ts",
     "docs/scripts/**/*.ts",
-    "docs/test/**/*.ts"
+    "docs/test/**/*.ts",
+    "scripts/**/*.ts"
   ]
 }

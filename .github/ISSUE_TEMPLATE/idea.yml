@@ -1,0 +1,29 @@
+name: An idea
+description: Something Fontego could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The problem first, before a solution. Who runs into it (people, agents, admins), and how often?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help
+      description: |
+        How it could work. In Fontego everything goes through the API, and anything the web app does the CLI does too,
+        so say how both would see it if you can.
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today instead
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I looked for an issue about this already.
+          required: true

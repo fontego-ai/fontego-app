@@ -1,0 +1,57 @@
+name: Something doesn't work
+description: The server or the web app does something it shouldn't, or fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security flaw goes privately to [Report a vulnerability](https://github.com/fontego-ai/fontego-app/security/advisories/new), never here.
+        Please leave out anything private: real names, emails, addresses, tokens, or the contents of your workspaces.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste the error and its hint if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The steps from a fresh server if you can (fontego-server init with the demo template is a good start).
+      placeholder: |
+        1. fontego-server init you@example.org --workspace notes --template demo
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Server version
+      description: "`fontego-server version`, or the image's tag. And `fontego version` if the CLI is involved."
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: runs
+    attributes:
+      label: How the server runs
+      options:
+        - The published image, with compose.yaml
+        - The published image, another way
+        - Built from a checkout (compose.build.yaml or docker build)
+        - From source (bun server/src/main.ts)
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Browser and system, `fontego-server doctor`, the server's log around it, a screenshot.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I looked for an issue about this already.
+          required: true
