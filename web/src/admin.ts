@@ -2,6 +2,7 @@
 // does, in the browser. People and workspaces have their own pages. Every button calls the same route as its CLI
 // command, so nothing here is web-only.
 
+import { MAX_SESSION_NAME } from "../../core/src/sessions.ts";
 import type { AdminSession, Me, SettingEntry, SettingValue } from "../../core/src/types.ts";
 import { api } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
@@ -55,32 +56,77 @@ const input = (name: string, attrs: Record<string, string | boolean> = {}) => h(
 /**
  * Signed-in browsers and CLIs, each with a button to close it: "Sign out" for one's own, none for this browser. Also
  * on a person's page and on Your account, which closes yours through your own route (`close`) rather than an admin's.
+ * With `rename` (Your account: they are yours), each one, this browser too, also has "Rename", which turns its name
+ * into a form in its row; a server admin closes other people's sessions, never renames them.
  */
 export function sessionsTable(
   list: AdminSession[],
   me: Me,
   run: (action: () => Promise<Node | string>) => Promise<void>,
   close: (s: AdminSession) => Promise<unknown> = (s) => api.admin.closeSession(s.id),
+  rename?: (s: AdminSession, label: string) => Promise<unknown>,
 ): HTMLElement {
   return table(
     ["Person", "Kind", "Browser or machine", "Last used", "Ends", ""],
     list.map((x) => {
-      const button = h("button", { class: "small-button pressable danger", type: "button" }, x.user.email === me.user.email ? "Sign out" : "Close");
-      button.addEventListener("click", async () => {
-        button.disabled = true;
+      const closing = h("button", { class: "small-button pressable danger", type: "button" }, x.user.email === me.user.email ? "Sign out" : "Close");
+      closing.addEventListener("click", async () => {
+        closing.disabled = true;
         await run(async () => (await close(x), `Closed the session of ${x.user.email} on ${x.label}.`));
       });
+      const name = h("div", {}, x.label, x.current ? h("span", { class: "muted" }, " (this browser)") : null);
+      const renaming = rename ? renameButton(x, name, run, rename) : null;
       return [
         x.user.email,
         x.kind === "web" ? "Browser" : "CLI",
-        [x.label, x.current ? h("span", { class: "muted" }, " (this browser)") : null],
+        name,
         relativeTime(x.lastUsedAt),
         dateText(x.expiresAt),
-        x.current ? "" : button,
+        h("div", { class: "actions" }, renaming, x.current ? null : closing),
       ];
     }),
     "No open sessions.",
   );
+}
+
+/** "Rename": the session's name becomes a form in its cell (Save, Cancel), and the page shows the new name once saved. */
+function renameButton(
+  x: AdminSession,
+  cell: HTMLElement,
+  run: (action: () => Promise<Node | string>) => Promise<void>,
+  rename: (s: AdminSession, label: string) => Promise<unknown>,
+): HTMLButtonElement {
+  const b = h("button", { class: "small-button pressable", type: "button" }, "Rename");
+  b.addEventListener("click", () => {
+    const shown = [...cell.childNodes];
+    const label = h("input", { id: `session-name-${x.id}`, name: "label", value: x.label, maxlength: MAX_SESSION_NAME, required: true, autocomplete: "off", "aria-label": "Name of this session" });
+    const save = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+    const cancel = h("button", { class: "small-button pressable", type: "button" }, "Cancel");
+    const f = h("form", { class: "inline-form" }, label, save, cancel);
+    cancel.addEventListener("click", () => {
+      cell.replaceChildren(...shown);
+      b.hidden = false;
+      b.focus();
+    });
+    // Empty isn't a name: the field says so, and what was typed stays
+    label.addEventListener("input", () => label.setCustomValidity(""));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const value = label.value.trim();
+      if (!value) {
+        label.setCustomValidity("A session’s name can’t be empty.");
+        label.reportValidity();
+        return;
+      }
+      save.disabled = true;
+      await run(async () => (value === x.label ? "Nothing changed." : (await rename(x, value), `Session ${x.id} is now “${value}”.`)));
+    });
+    cell.replaceChildren(f);
+    b.hidden = true;
+    label.focus();
+    label.select();
+  });
+  return b;
 }
 
 // --- the tabs ---

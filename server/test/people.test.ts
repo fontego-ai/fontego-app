@@ -340,6 +340,43 @@ describe("your account", () => {
     expect((await withCookie(s, here, "DELETE", `/v1/me/sessions/${otherId}`)).status).toBe(404);
   });
 
+  test("renaming one of yours, from a browser or the CLI; someone else's, a closed one or a token can't", async () => {
+    const laptop = await browser(s, ana.token);
+    const bos = await browser(s, bo.token);
+    const mine = (await withCookie(s, laptop, "GET", "/v1/me/sessions")).data.sessions as any[];
+    const here = mine.find((x) => x.current).id as number;
+    const cli = mine.find((x) => x.kind === "cli").id as number;
+
+    const renamed = await withCookie(s, laptop, "PATCH", `/v1/me/sessions/${here}`, { label: "  Work laptop  " });
+    expect(renamed.status).toBe(200);
+    expect(renamed.data).toMatchObject({ id: here, kind: "web", label: "Work laptop", current: true });
+    // From the CLI too, any of hers; the list says the new names
+    expect((await s.call(ana.token, "PATCH", `/v1/me/sessions/${cli}`, { label: "Agent VPS" })).data).toMatchObject({ id: cli, label: "Agent VPS", current: true });
+    const listed = (await s.call(ana.token, "GET", "/v1/me/sessions")).data.sessions as any[];
+    expect([listed.find((x) => x.id === here).label, listed.find((x) => x.id === cli).label]).toEqual(["Work laptop", "Agent VPS"]);
+    // A server admin sees the name too
+    expect(((await s.call(s.adminToken, "GET", "/v1/admin/sessions")).data.sessions as any[]).find((x) => x.id === cli).label).toBe("Agent VPS");
+
+    // Someone else's is 404 and keeps its name; so is one that doesn't exist, or is closed
+    const boId = (await withCookie(s, bos, "GET", "/v1/me/sessions")).data.sessions.find((x: any) => x.current).id as number;
+    const theirs = await withCookie(s, laptop, "PATCH", `/v1/me/sessions/${boId}`, { label: "Mine now" });
+    expect([theirs.status, theirs.data.error.hint]).toEqual([404, expect.stringContaining("fontego account sessions")]);
+    expect((await withCookie(s, bos, "GET", "/v1/me/sessions")).data.sessions.find((x: any) => x.id === boId).label).toBe("Firefox on Linux");
+    for (const id of ["999999", "abc"]) expect((await withCookie(s, laptop, "PATCH", `/v1/me/sessions/${id}`, { label: "x" })).status).toBe(404);
+    const gone = await browser(s, ana.token);
+    const goneId = (await withCookie(s, gone, "GET", "/v1/me/sessions")).data.sessions.find((x: any) => x.current).id;
+    await withCookie(s, laptop, "DELETE", `/v1/me/sessions/${goneId}`);
+    expect((await withCookie(s, laptop, "PATCH", `/v1/me/sessions/${goneId}`, { label: "x" })).status).toBe(404);
+
+    // A name is one line, not empty, at most 80 characters
+    for (const [label, says] of [["   ", "can't be empty"], ["x".repeat(81), "80 characters"], ["two\nlines", "one line"]] as const) {
+      const bad = await withCookie(s, laptop, "PATCH", `/v1/me/sessions/${here}`, { label });
+      expect([bad.status, bad.data.error.code, bad.data.error.message]).toEqual([400, "invalid_body", expect.stringContaining(says)]);
+    }
+    // A token isn't a session, and doesn't manage the account
+    expect((await s.call(s.token(ana.id), "PATCH", `/v1/me/sessions/${cli}`, { label: "x" })).data.error).toMatchObject({ code: "token_not_allowed" });
+  });
+
   test("closing the one in use is signing out: the browser's cookie goes too", async () => {
     const here = await browser(s, ana.token);
     const id = (await withCookie(s, here, "GET", "/v1/me/sessions")).data.sessions.find((x: any) => x.current).id;

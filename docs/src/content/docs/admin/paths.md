@@ -30,7 +30,8 @@ fontego workspace paths reset notes                    # back to the instance's 
 
 A workspace's admins change its protected list; its rejected list takes a server admin.
 
-A refused write fails with 422, naming the path and the pattern. A sync sets that file aside and sends the rest.
+A refused write fails with 422, naming the path and the pattern (`fontego write` leaves with 5, not allowed). A sync
+sets that file aside, says the path and the pattern too, and sends the rest.
 
 ## Patterns
 

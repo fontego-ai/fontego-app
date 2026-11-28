@@ -56,8 +56,9 @@ Every write goes through the same checks, whoever sends it:
   settings, MCP server lists, editor plugins.
 - **Archived workspaces** take no writes until they are brought back.
 
-A refused file is set aside and the rest of the change goes through; `fontego sync` reports it as skipped. See
-[Protected and rejected paths](/admin/paths/).
+A refused file is set aside and the rest of the change goes through; `fontego sync` reports it as skipped, with the
+pattern it matches when it is a protected or rejected path, and after that as set aside. See
+[Protected and rejected paths](/admin/paths/) and [Sync](/guides/sync/#skipped-files).
 
 ## Ignore rules
 

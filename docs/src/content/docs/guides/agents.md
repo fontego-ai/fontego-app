@@ -39,7 +39,9 @@ When an agent runs `fontego` and gets a command wrong, the error's `hint` points
 - **Every command accepts `--json`,** with output that can be parsed without guessing.
 - **Errors say what to do.** As text, an `error:` line and a `hint:` line; with `--json`,
   `{"error": {"code", "message", "hint"}}` on stdout.
-- **Exit codes:** 0 ok, 1 error, 2 not signed in or token rejected, 3 not found, 4 conflict, 5 not allowed.
+- **Exit codes:** 0 ok, 1 error, 2 not signed in or token rejected, 3 not found, 4 conflict, 5 not allowed (a
+  role, a token's reach, a protected or rejected path, a secret), 6 the server can't be reached or is busy, 7 a sync
+  that left something new undone ([CLI](/guides/cli/#commands)).
 - **Nothing waits for a question.** Without a terminal, or with `--json`, a command that misses an option fails and
   says which one. Only signing in waits, for a person in the browser.
 - **Running a command twice has no surprises.**
@@ -53,7 +55,8 @@ didn't open.
 **Every machine signs in like this, as its person**, also one without a browser: on a server, in a container or over
 SSH, `fontego login` shows a short code instead (and `--json` prints it, as `user_code`), which the person types in a
 browser anywhere, where they are already signed in. Nobody has to know the code exists or ask for it (`--device` does,
-by hand). The machine is then one of the person's sessions, under its name, in Your account and in
+by hand). The machine is then one of the person's sessions, under its name (the computer's, or the one
+`fontego login --name NAME` gives it, which the person sees when approving), in Your account and in
 `fontego account sessions`, where it can be signed out alone. An agent that works on a VPS, or a `fontego watch` that
 runs as a service there, uses that session: it renews by itself while it is used, until the instance's maximum (90
 days by default), when `fontego login` asks for a code again.

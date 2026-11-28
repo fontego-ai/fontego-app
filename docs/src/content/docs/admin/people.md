@@ -98,7 +98,8 @@ fontego admin sessions --user ana@example.org
 fontego admin sessions close ID
 ```
 
-Everyone sees and closes their own with `fontego account sessions`, and in Your account in the web app.
+Everyone sees, renames and closes their own with `fontego account sessions`, and in Your account in the web app. A
+server admin closes other people's sessions, but only their owner renames them.
 
 ## Tokens
 

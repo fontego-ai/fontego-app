@@ -53,7 +53,8 @@ copy and sync.
 
 ## Skipped files
 
-Some files are refused by the server, and `fontego sync` reports them as skipped while the rest go through:
+Some files are refused by the server, and `fontego sync` reports them as skipped, with why and what to do, while the
+rest go through:
 
 - you are a reader of the workspace;
 - the file looks like a secret (`.env`, private keys) or is over the size limit;
@@ -62,8 +63,19 @@ Some files are refused by the server, and `fontego sync` reports them as skipped
 
 The file stays in your folder as it is. Files on a rejected path are never sent down to anyone either.
 
+```
+skipped templates/contract.md: Only an admin of "contracts" can write templates/contract.md: it is a protected path. It matches "templates/**" (fontego workspace paths contracts). Ask an admin of the workspace to make this change.
+To keep a file here without sending it, list it in .fontegoignore (every copy) or .fontego/ignore (only this one).
+```
+
 Nothing needs touching for a skipped file to go up later. It goes again as soon as you change it, and, the same
 content, after a while (5 minutes, then twice as long after each refusal, up to 6 hours), in case the rules changed.
+Refused again as it was, it isn't news: `fontego sync` names it in one line, `Set aside as before: .env (fontego
+status says why).`, and in `setAside` with `--json`, and it leaves with 0. Only something new makes a sync leave with
+7 (`"complete": false`): a file refused for the first time or for another reason, or changed and refused again,
+something that couldn't be read, changes that still wait. So a script or a CI job can tell a new problem from the
+`.env` that was always there. To stop a file being sent at all, ignore it (below): an ignored file is no longer set
+aside, and neither is one you delete.
 A reader's changes wait too: once you are made an editor, the next sync sends them, and a running `fontego watch`
 notices within a few minutes (it asks again after 1 minute, then waits longer each time, up to an hour).
 

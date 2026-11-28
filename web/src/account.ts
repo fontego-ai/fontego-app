@@ -170,9 +170,16 @@ export async function renderAccount(page: Page) {
           { class: "muted small" },
           "Signing one out closes it at once. Each computer, server or container signs in as you with ",
           h("code", {}, "fontego login"),
-          ", and its agents work through it.",
+          ", and its agents work through it. Name each one so you can tell them apart.",
         ),
-        sessionsTable(mine, me, (action) => act(signal, page.redraw, action), (s) => api.closeMySession(s.id)),
+        sessionsTable(
+          mine,
+          me,
+          (action) => act(signal, page.redraw, action),
+          (s) => api.closeMySession(s.id),
+          (s, label) => api.renameMySession(s.id, label),
+        ),
+        cliLine("fontego account sessions rename ID NAME"),
         cliLine("fontego account sessions close ID"),
       ),
       tokensSection({

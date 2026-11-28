@@ -174,8 +174,9 @@ nothing reads the whole access log. Every path that names a person takes their i
 `Users.find`; only digits is an id), as does `?user=`: the web app uses ids, which stay when an email changes, and
 are never given twice (the table `ids` keeps the highest one of accounts, sessions, tokens and workspaces, which
 SQLite alone would hand out again once its row is removed; new rows take theirs from `nextId` in `db/ids.ts`). Your
-own account: `PATCH /me` (your name, never empty), `GET /me/sessions` and `DELETE /me/sessions/{id}` (closing the one
-in use signs out, and a browser's cookie goes too; `reply(data, status, headers)` sets it). A server admin changes
+own account: `PATCH /me` (your name, never empty), `GET /me/sessions`, `PATCH /me/sessions/{id}` (another name for
+one of them, `fontego account sessions rename`, Rename in Your account) and `DELETE /me/sessions/{id}` (closing the
+one in use signs out, and a browser's cookie goes too; `reply(data, status, headers)` sets it). A server admin changes
 someone's name and email (`PATCH /admin/users/{person}`, `Accounts.edit`): a new email that another account has is a
 409; it revokes every one-time link (they went to the old address), mails a notice to both addresses (the old one
 isn't told the new one), or a new invitation to the new one if one was waiting; sessions and tokens stay open, and the
@@ -236,7 +237,8 @@ stored: the browser's cookie, and the CLI's access token (one hour) and refresh 
 on every use; a refresh token used twice closes the session. The CLI signs in with OAuth for native apps
 (`sessions/oauth.ts`): an authorization code with PKCE and a loopback redirect, or the device flow (RFC 8628) on
 machines without a browser. Only a signed-in browser can approve either. Every machine an agent works on signs in this
-way, as its person. A client may say which agent runs it (`fontego-agent` header); the access log and the commits
+way, as its person. A session is named after its browser, or the machine the CLI says (`fontego login --name`, else
+its hostname); its owner renames it (one line, 80 characters at most, `SessionName` in core), never a server admin. A client may say which agent runs it (`fontego-agent` header); the access log and the commits
 note it, as a label, not as trust.
 
 **Tokens** (`accounts/tokens.ts`, `token-operations.ts`): each person's own, for CI and scripts, made from a session

@@ -1,6 +1,14 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { ActivityRequest, CreateTokenRequest, CreateWorkspaceRequest, UpdateMeRequest, UpdateUserRequest, UpdateWorkspaceRequest } from "../../core/src/schemas.ts";
+import type {
+  ActivityRequest,
+  CreateTokenRequest,
+  CreateWorkspaceRequest,
+  RenameSessionRequest,
+  UpdateMeRequest,
+  UpdateUserRequest,
+  UpdateWorkspaceRequest,
+} from "../../core/src/schemas.ts";
 import type {
   AccessEntry,
   AccountEdit,
@@ -31,6 +39,7 @@ import type {
   PresenceAnnouncement,
   RevokedToken,
   SearchHit,
+  SessionInfo,
   SettingEntry,
   SettingValue,
   TemplatesResponse,
@@ -93,6 +102,8 @@ export const api = {
   /** Where you are signed in, the one this browser uses marked */
   mySessions: (signal?: AbortSignal) => get<MySessionsResponse>("/v1/me/sessions", signal).then((r) => r.sessions),
   closeMySession: (id: number) => call<ClosedSession>("DELETE", `/v1/me/sessions/${id}`),
+  /** Another name for one of your sessions: what this list shows for that browser or machine */
+  renameMySession: (id: number, label: string) => call<SessionInfo>("PATCH", `/v1/me/sessions/${id}`, { label } satisfies RenameSessionRequest),
   /** Your tokens that still work, for CI and scripts; never their secrets */
   myTokens: (signal?: AbortSignal) => get<TokensResponse>("/v1/me/tokens", signal).then((r) => r.tokens),
   /** A new token: the only answer with its secret */

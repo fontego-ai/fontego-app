@@ -80,13 +80,70 @@ test("Where you are signed in, for everyone: this browser marked, and any other 
     expect(open).toBe(4);
     await expect(sessions.count()).resolves.toBe(open);
     await expect(page.locator("main").innerText()).resolves.not.toContain("Edge");
-    await expect(sessions.filter({ hasText: "(this browser)" }).getByRole("button").count()).resolves.toBe(0);
+    // This browser isn't signed out from the list (the sidebar does that), but it can be renamed like any other
+    await expect(sessions.filter({ hasText: "(this browser)" }).getByRole("button").allInnerTexts()).resolves.toEqual(["Rename"]);
     const firefox = sessions.filter({ hasText: "Firefox on macOS" });
     await firefox.getByRole("button", { name: "Sign out" }).click();
     await page.getByText("Closed the session of ana@example.org on Firefox on macOS.").waitFor();
     await expect(sessions.count()).resolves.toBe(open - 1);
     expect((await fetch(`${server.url}/v1/me`, { headers: { cookie: other } })).status).toBe(401);
     await page.getByText("fontego account sessions close ID").waitFor();
+  } finally {
+    await page.close();
+  }
+}, 20_000);
+
+test("Rename one of your sessions in its row: two machines named alike are told apart; nobody else's", async () => {
+  const page = await open(bo.token);
+  try {
+    await page.goto(`${server.url}/#/account`);
+    const sessions = page.locator("section", { has: page.getByRole("heading", { name: "Where you are signed in" }) }).locator("tbody tr");
+    await sessions.first().waitFor();
+    await page.getByText("fontego account sessions rename ID NAME").waitFor();
+    const cli = sessions.filter({ hasText: "CLI" });
+    const id = ((await server.call(bo.token, "GET", "/v1/me/sessions")).data.sessions as any[]).find((x) => x.kind === "cli").id as number;
+    const before = (await cli.locator("td").nth(2).innerText()).trim();
+
+    // Rename turns the name into a form in its row; Cancel gives the name back as it was
+    await cli.getByRole("button", { name: "Rename" }).click();
+    const name = page.getByRole("textbox", { name: "Name of this session" });
+    await expect(name.inputValue()).resolves.toBe(before);
+    await expect(page.locator("input:focus").getAttribute("aria-label")).resolves.toBe("Name of this session");
+    await cli.getByRole("button", { name: "Cancel" }).click();
+    await expect(cli.locator("td").nth(2).innerText()).resolves.toBe(before);
+    await expect(cli.getByRole("button", { name: "Rename" }).isVisible()).resolves.toBe(true);
+
+    // Saved: the notice says it, the row shows it, and so does the API
+    await cli.getByRole("button", { name: "Rename" }).click();
+    await name.fill("  Agent VPS ");
+    await cli.getByRole("button", { name: "Save" }).click();
+    await page.getByText(`Session ${id} is now “Agent VPS”.`).waitFor();
+    await expect(sessions.filter({ hasText: "CLI" }).locator("td").nth(2).innerText()).resolves.toBe("Agent VPS");
+    expect(((await server.call(bo.token, "GET", "/v1/me/sessions")).data.sessions as any[]).find((x) => x.id === id).label).toBe("Agent VPS");
+
+    // An empty name isn't one: the field says so, nothing is sent, and the form stays to fix it
+    await sessions.filter({ hasText: "CLI" }).getByRole("button", { name: "Rename" }).click();
+    await name.fill("   ");
+    await sessions.filter({ hasText: "CLI" }).getByRole("button", { name: "Save" }).click();
+    await expect(name.evaluate((i) => (i as unknown as { validationMessage: string }).validationMessage)).resolves.toContain("can’t be empty");
+    await expect(name.inputValue()).resolves.toBe("   ");
+    expect(((await server.call(bo.token, "GET", "/v1/me/sessions")).data.sessions as any[]).find((x) => x.id === id).label).toBe("Agent VPS");
+    await name.fill("Agent VPS 2");
+    await sessions.filter({ hasText: "CLI" }).getByRole("button", { name: "Save" }).click();
+    await page.getByText(`Session ${id} is now “Agent VPS 2”.`).waitFor();
+  } finally {
+    await page.close();
+  }
+}, 20_000);
+
+test("a server admin closes someone's sessions on their page, and never renames them", async () => {
+  const page = await open(server.adminToken);
+  try {
+    await page.goto(`${server.url}/#/people/${bo.id}`);
+    const sessions = page.locator("section", { has: page.getByRole("heading", { name: "Signed in on" }) }).locator("tbody tr");
+    await sessions.first().waitFor();
+    await expect(sessions.getByRole("button", { name: "Close" }).count()).resolves.toBeGreaterThan(0);
+    await expect(sessions.getByRole("button", { name: "Rename" }).count()).resolves.toBe(0);
   } finally {
     await page.close();
   }

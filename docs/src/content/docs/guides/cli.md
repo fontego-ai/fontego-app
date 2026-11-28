@@ -30,6 +30,11 @@ It opens the browser, where you sign in and authorize this machine, and waits. O
 anywhere else). For scripts and CI, `--token TOKEN` signs in with one of your tokens ([Tokens](/guides/tokens/));
 `--token -` reads it from stdin, so it shows neither in `ps` nor in the shell's history.
 
+Each machine is one of your sessions, named after the computer in Your account and in `fontego account sessions`.
+`--name "Work laptop"` gives it another name (the page that approves it says that name), and so does
+`fontego account sessions rename ID NAME` later, also in Your account. Signing in again from the same machine keeps
+the name its session had.
+
 The address is an `https://` one. Plain `http://` works only on this machine (`localhost`, `127.0.0.1`): to another
 machine, passwords and tokens would cross the network unencrypted, so fontego refuses it unless you accept that with
 `--allow-http` (remembered for that Fontego), or `FONTEGO_ALLOW_HTTP=1` for `FONTEGO_URL`. fontego follows no
@@ -48,6 +53,7 @@ fontego sessions                 # each Fontego of this machine, its account and
 fontego use work                 # the one commands go to by default
 fontego workspaces --instance home
 fontego sessions rename fontego-example work
+fontego login https://fontego.example.org --alias work   # signing in again with --alias renames it too
 ```
 
 A command goes to the instance named by `--instance`, else `FONTEGO_INSTANCE`, else the instance of the synced folder
@@ -64,6 +70,7 @@ fontego account                         # who you are here, and the session or t
 fontego account set --name "Ana Ruiz"   # your name, as others see it
 fontego account set --photo me.jpg      # your photo, beside your name; --photo none removes it
 fontego account sessions                # where you are signed in: each browser and CLI, this one marked
+fontego account sessions rename ID "Work laptop"   # tell your machines apart
 fontego account sessions close ID       # sign one of them out, at once
 fontego account tokens                  # your tokens for CI and scripts: what each reaches, when it ends
 fontego account tokens create NAME --workspaces A,B [--write] [--days N]
@@ -114,10 +121,14 @@ error as `{"error": {"code", "message", "hint"}}`. Exit codes, for scripts:
 | 1 | An error: a command used the wrong way, a folder another `fontego` is working in, a damaged `.fontego/state.json`... The hint says what to do |
 | 2 | Not signed in, or the session or token was refused |
 | 3 | Not found |
-| 4 | A conflict |
-| 5 | Not allowed |
-| 6 | The server can't be reached |
-| 7 | A sync that did only part: something was refused or couldn't be read this time, or changes still wait. The report says what (`"complete": false`), and the next sync tries again |
+| 4 | A conflict: the file changed since you read it, the name is taken... |
+| 5 | Not allowed: your role, a token's reach, or the rules (a protected or rejected path, a secret, a file too big, an archived workspace) |
+| 6 | The server can't be reached, or is too busy to answer now: try again later |
+| 7 | A sync that left something new undone: a file refused for the first time, something that couldn't be read, or changes that still wait. The report says what (`"complete": false`), and the next sync tries again. A file refused before, unchanged, is listed in `setAside` and doesn't make it 7 ([Sync](/guides/sync/#skipped-files)) |
+
+Dates and times are written in your computer's time zone, the same way whatever its language: `2026-11-22 17:55`
+(`17:55:12` in the lines of `watch` and `events`). With `--json` they are ISO 8601 in UTC, as the API gives them. On a
+terminal narrower than a table, its widest columns wrap in place; piped or into a file, one row per line.
 
 ### Leaving something out
 

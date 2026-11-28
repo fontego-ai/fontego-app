@@ -82,6 +82,12 @@ export class Sessions {
     return (this.db.query("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | null) ?? null;
   }
 
+  /** Gives a session another name (its owner's choice, checked by the caller); returns it as it is now. */
+  rename(id: number, label: string): SessionRow {
+    this.db.query("UPDATE sessions SET label = ? WHERE id = ?").run(label, id);
+    return this.get(id)!;
+  }
+
   /** Opens a session. Returns it with its first secret: a cookie for the web, a token pair for the CLI. */
   openWeb(userId: number, label: string): { session: SessionRow; cookie: string } {
     const session = this.create(userId, "web", label);

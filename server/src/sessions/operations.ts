@@ -5,6 +5,7 @@ import {
   AuthorizeBody,
   DeviceDecisionBody,
   DeviceStartBody,
+  RenameSessionBody,
   RevokeBody,
   SessionBody,
   TokenBody,
@@ -13,6 +14,7 @@ import {
   type DeviceAuthorization,
   type InstanceInfo,
   type MySessionsResponse,
+  type SessionInfo,
   type TokenResponse,
 } from "@fontego/core";
 import { VERSION } from "../config.ts";
@@ -63,6 +65,15 @@ function tokenResponse(ctx: Context, sessionId: number, tokens: TokenPair): Toke
     refresh_token: tokens.refreshToken,
     session: { id: s.id, expiresAt: ctx.sessions.endsAt(s).toISOString(), email: ctx.users.byId(s.user_id)!.email },
   };
+}
+
+/** One of your open sessions, by the id in a path; someone else's looks the same as one that doesn't exist. */
+function ownOpenSession(ctx: Context, me: Principal, id: string) {
+  const s = /^\d+$/.test(id) ? ctx.sessions.get(Number(id)) : null;
+  if (!s || s.user_id !== me.user.id || !ctx.sessions.isActive(s)) {
+    throw notFound(`No open session ${id} of yours.`, "`fontego account sessions` lists them.");
+  }
+  return s;
 }
 
 /** Errors of the token endpoint as OAuth says (RFC 6749 §5.2): {error, error_description}. */
@@ -189,17 +200,35 @@ export const sessionOperations = [
     },
     answers: answer<ClosedSession>(),
     handler: ({ ctx, me, req, params }) => {
-      const s = /^\d+$/.test(params.id) ? ctx.sessions.get(Number(params.id)) : null;
-      // Someone else's session looks the same as one that doesn't exist.
-      if (!s || s.user_id !== me.user.id || !ctx.sessions.isActive(s)) {
-        throw notFound(`No open session ${params.id} of yours.`, "`fontego account sessions` lists them.");
-      }
+      const s = ownOpenSession(ctx, me, params.id);
       const current = me.credential.type === "session" && me.credential.id === s.id;
       ctx.sessions.revoke(s.id, current ? "signed out" : "closed from another session of the same person");
       const out: ClosedSession = { closed: s.id, current };
       // A browser that closes its own session is signed out, as with DELETE /session: its cookie goes too.
       return current && me.credential.type === "session" && me.credential.kind === "web" ? reply(out, 200, { "set-cookie": sessionCookie(req, ctx, "", 0) }) : out;
     },
+  }),
+
+  operation({
+    method: "PATCH",
+    path: "/me/sessions/{id}",
+    summary: "Give one of your sessions another name: the browser or machine Your account lists it as",
+    access: "session",
+    body: RenameSessionBody,
+    cli: {
+      command: {
+        name: "account sessions rename",
+        summary: "Give one of your sessions another name, to tell your browsers and machines apart",
+        group: "Account",
+        args: [
+          { name: "ID", to: "path.id", description: "From fontego account sessions" },
+          { name: "NAME", to: "body.label", description: "Up to 80 characters, in quotes if it has spaces" },
+        ],
+        output: { kind: "message", text: 'Session {id} is now "{label}".' },
+      },
+    },
+    answers: answer<SessionInfo>(),
+    handler: ({ ctx, me, params, body }) => ctx.sessions.info(ctx.sessions.rename(ownOpenSession(ctx, me, params.id).id, body.label), me.credential),
   }),
 
   // --- OAuth: the CLI signs in through the browser ---
