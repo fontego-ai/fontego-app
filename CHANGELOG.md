@@ -1,0 +1,81 @@
+# Changelog
+
+What changes in each version of the server and the web app, newest first. Each version is a tag `vX.Y.Z`, a GitHub
+release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
+its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
+
+## 0.1.0
+
+The first public version. Made and tested with `fontego` 0.2.0.
+
+### Workspaces
+
+- Shared folders on your own server, each a Git repository: every change is a commit, with who made it and, when an
+  agent made it, which one.
+- Members as readers, editors or admins. Someone who isn't a member gets a 404, never a hint that the workspace exists.
+  A workspace always keeps an admin who can sign in.
+- Sync through change sets: text changed on both sides merges three ways, and a real clash is refused so the client
+  keeps a conflict copy. Writing, deleting, moving and editing one file by pieces, without a synced copy, for agents and
+  scripts.
+- Protected paths, which only a workspace's admins can write, and rejected paths, which nobody can, so files that would
+  make agents or tools run code never reach anyone's machine. By default, agent instructions, skills and rules are
+  protected, and these are rejected: the project files where Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot,
+  OpenCode, VS Code, Roo Code, Kiro and Amazon Q keep hooks, MCP servers or plugins, and `bunfig.toml`, `.npmrc` and
+  `.yarnrc.yml`, which make package tools run code. Each workspace can have its own lists.
+- Content rules for every write: file size, and files that look like secrets (keys, `.env` files, Fontego's own
+  tokens) refused.
+- Ignore rules with `.gitignore`'s syntax, in three levels: built in, `.fontegoignore` files that travel with the
+  workspace, and each synced copy's own `.fontego/ignore`. Imports follow the rules their source carries.
+- Names, descriptions, categories (free, or a list the instance fixes), icons from a closed list, tags, and a line for
+  each top-level folder.
+- A new workspace starts empty, from a template, or imported from a folder, a zip or a Git repository with its history.
+  Through the API, only templates and public https repositories.
+- Archiving, which keeps everything and refuses writes, and deleting an archived workspace for good.
+
+### History, activity and live
+
+- Each file's history and each workspace's, every change across the workspaces someone reads (Activity), and the last
+  change of every file and folder.
+- Live events for every person and workspace: changes, who is here and what they are doing, and when lists, people or
+  preferences change. Access is checked again for every event.
+
+### People and access
+
+- Closed registration: a server admin invites people, who choose a password at a one-time link. Mail through SMTP, or
+  an outbox an admin passes on.
+- Browser and CLI sessions that end when unused and at a maximum age, both settings.
+- The CLI signs in with OAuth for native apps: a loopback redirect with PKCE, or the device flow on a machine without a
+  browser.
+- Personal tokens for CI and scripts: they always end, reach every workspace of their person or a list, and only read
+  unless they also write.
+- An MCP endpoint (`/mcp`) where every command is a tool, and an OAuth authorization server for connected apps,
+  known by their client ID metadata document, each with the workspaces and the reach its person gave it.
+- People: a directory of who you share workspaces with, photos (read safely and kept without what the file carried,
+  such as its location) or a silhouette, never initials.
+- Each person's preferences (pinned workspaces, grid or tree), kept on the server.
+
+### Running it
+
+- `fontego-server init` sets up a new instance without questions, from options or a config file: the admin, the
+  visible name and a first workspace.
+- `fontego-server doctor` checks git, the data folder, the database, every repository, the public URL and its HTTPS,
+  mail and backups, and says what to do.
+- Settings in layers: the server's config pins a value, else what an admin set, else the default.
+- The admin's view: everyone's sessions, tokens and connected apps, the calls to the API, mail and the settings.
+- Facing the internet: limits on sign-ins and anonymous calls, a gate for password hashing, strict CSP, no file served
+  as something that runs in a browser, and imports and app documents that only reach public addresses.
+- A container image for linux/amd64 and linux/arm64, and a `compose.yaml` that runs it locked down: read-only, no
+  capabilities, limits of memory, CPU and processes.
+
+### The web app
+
+Workspaces by category and tags; inside each, the files as a grid or a tree and its tabs (About, Activity, Access,
+Security, Settings); Markdown, editing a file in place, history, search; People, Your account (photo, sessions,
+tokens, connected apps) and Admin. It keeps itself up to date, and every form shows the `fontego` command that does
+the same.
+
+### Not yet
+
+- Storage on disk and accounts with passwords only: no S3, no single sign-on.
+- One server: no replicas. Backups are the deployment's job; `doctor` checks their age.
+- The arm64 image is built under emulation and not run before publishing: only the amd64 one is checked.

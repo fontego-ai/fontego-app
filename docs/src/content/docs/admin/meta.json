@@ -1,0 +1,9 @@
+{
+  "title": "Administration",
+  "pages": [
+    "people",
+    "workspaces",
+    "templates",
+    "paths"
+  ]
+}

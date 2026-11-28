@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "bun"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "server/src/**/*.ts",
+    "server/test/**/*.ts",
+    "web/test/**/*.ts",
+    "docs/scripts/**/*.ts",
+    "docs/test/**/*.ts",
+    "scripts/**/*.ts"
+  ]
+}

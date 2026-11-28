@@ -1,0 +1,14 @@
+# The image built from this checkout instead of the published one, for working on the server. On top of compose.yaml:
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
+# (or COMPOSE_FILE=compose.yaml:compose.build.yaml in the .env next to them, and plain docker compose). It needs the
+# fontego-cli repo next to this one, which holds @fontego/core. scripts/try-docker.sh builds it this way.
+#
+# The image is named after the Compose project, so building a second install on the same machine never replaces the
+# first one's image.
+services:
+  server:
+    build:
+      context: .
+      additional_contexts:
+        fontego-cli: ../fontego-cli
+    image: fontego-server:${COMPOSE_PROJECT_NAME}

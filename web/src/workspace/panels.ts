@@ -1,0 +1,741 @@
+// The tabs on the right of a workspace: About, Activity, Access, Security and Settings (for those who manage it).
+// Every form here calls the same route as the command in the line under it.
+
+import { WORKSPACE_ICONS, type WorkspaceIcon } from "../../../core/src/icons.ts";
+import type { Role } from "../../../core/src/schemas.ts";
+import { MAX_TAGS, normalizeTag } from "../../../core/src/tags.ts";
+import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
+import { api } from "../api.ts";
+import { clear, h, relativeTime, workspaceIcon } from "../dom.ts";
+import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedList } from "../feed.ts";
+import { hereMark } from "../here.ts";
+import { hrefs } from "../routes.ts";
+import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
+import { fileCount } from "./explorer.ts";
+import { manages, type WorkspaceContext } from "./views.ts";
+
+export interface PanelData {
+  members: Member[];
+  /** The instance's list of categories, or the ones in use, offered when changing this one's */
+  categories: CategoriesResponse;
+  /** Its top-level folders with what goes in each, then the lines whose folder is gone */
+  folders: FolderInfo[];
+  /** The tags of the workspaces this person sees, the most used first: suggested when adding one */
+  tagsInUse: string[];
+}
+
+/** As long as core's MAX_FOLDER_DESCRIPTION (the server checks it too) */
+const MAX_FOLDER_DESCRIPTION = 300;
+
+const ROLES: Role[] = ["reader", "editor", "admin"];
+
+function roleSelect(attrs: Record<string, string>, selected: Role): HTMLSelectElement {
+  return h("select", attrs, ROLES.map((r) => h("option", { value: r, selected: r === selected }, r)));
+}
+
+// --- About ---
+
+async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Promise<Node[]> {
+  const recent = await api.history(c.w.slug, null, signal, 6);
+  const role = c.w.role;
+  return [
+    h(
+      "div",
+      { class: "side-block blk-access" },
+      h("h2", {}, "Your access"),
+      h("p", {}, roleSpan(role)),
+      h("p", { class: "muted small" }, c.w.archivedAt ? "Archived: everyone reads it, nobody changes it." : role ? ROLE_CAN[role] : "You are not a member."),
+    ),
+    hereMark("about", c.w.slug),
+    h(
+      "div",
+      { class: "side-block blk-recent" },
+      h("h2", {}, "Recent changes", h("a", { href: c.href({ tab: "activity", only: false }) }, "All")),
+      recent.length
+        ? h(
+            "ul",
+            { class: "commits compact" },
+            recent.map((x) =>
+              h(
+                "li",
+                {},
+                h("div", { class: "commit-msg", title: firstLine(x.message) }, firstLine(x.message)),
+                h("div", { class: "commit-meta muted" }, agentMark(x), " · ", h("time", { datetime: x.date, title: new Date(x.date).toLocaleString() }, relativeTime(x.date))),
+              ),
+            ),
+          )
+        : h("p", { class: "muted small" }, "No changes yet."),
+    ),
+    h(
+      "div",
+      { class: "side-block blk-about" },
+      h("h2", {}, "About"),
+      h(
+        "dl",
+        { class: "frontmatter" },
+        h("dt", {}, "category"),
+        h("dd", {}, c.w.category || "—"),
+        h("dt", {}, "tags"),
+        h(
+          "dd",
+          {},
+          c.w.tags.length ? h("span", { class: "tag-list" }, c.w.tags.map((t) => h("a", { class: "tag", href: hrefs.tag(t), title: `Workspaces with ${t}` }, t))) : "—",
+        ),
+        h("dt", {}, "id"),
+        h("dd", {}, h("code", {}, c.w.slug)),
+        h("dt", {}, "created"),
+        h("dd", {}, dateText(c.w.createdAt)),
+        h("dt", {}, "files"),
+        h("dd", {}, String(fileCount(c.tree, ""))),
+        h("dt", {}, "members"),
+        h("dd", {}, h("a", { href: c.href({ tab: "access" }) }, String(d.members.length))),
+      ),
+    ),
+  ];
+}
+
+// --- Activity: every change, newest first, by day; or only the open file's ---
+
+const filters = new Map<string, FeedFilter>();
+/** A file's history comes whole: its last changes, filtered here */
+const FILE_HISTORY = 100;
+const PAGE = 30;
+
+/** The Activity tab drawn now, so changes that come in go on top of it (refreshPanel) */
+let shownActivity: { slug: string; feed: FeedList } | null = null;
+
+async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, navigate: (href: string) => void): Promise<Node[]> {
+  const slug = c.w.slug;
+  const only = c.loc.only && c.loc.path ? c.loc.path : null;
+  const f = filters.get(slug) ?? { kind: "all", who: "", ws: "" };
+  filters.set(slug, f);
+  const shown = await feed(f, {
+    // One file's history comes from /history, whole: `fontego log` has no filters, so neither has the list
+    load: only
+      ? async (_, __, s) => ({ commits: await api.history(slug, only, s, FILE_HISTORY, true), next: null })
+      : (f, cursor, s) => api.activity({ ...activityQuery(f, cursor), workspace: slug, files: "1", limit: String(PAGE) }, s),
+    filters: !only,
+    people: d.members.map((m): [string, string] => [String(m.userId), m.name || m.email]),
+    // A file still in the workspace opens there
+    fileHref: (_, path) => (c.tree.files.some((n) => n.path === path) ? c.href({ path, search: null }) : null),
+    empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them.",
+    signal,
+    command: (f) =>
+      [
+        only ? `fontego log ${slug} ${only} --limit ${FILE_HISTORY}` : `fontego activity --workspace ${slug}`,
+        !only && f.kind !== "all" ? `--${f.kind}` : "",
+        !only && f.who ? `--person ${d.members.find((m) => String(m.userId) === f.who)?.email ?? f.who}` : "",
+        "--files",
+      ]
+        .filter(Boolean)
+        .join(" "),
+  });
+  shownActivity = { slug, feed: shown };
+  const { form, list } = shown;
+  return [
+    h(
+      "div",
+      { class: "history" },
+      form,
+      only
+        ? h(
+            "div",
+            { class: "notice" },
+            h("p", {}, "Only changes to ", h("code", {}, only), "."),
+            h("div", { class: "actions" }, button("Show every file", () => navigate(c.href({ only: false })))),
+          )
+        : null,
+      list,
+    ),
+  ];
+}
+
+/**
+ * The workspace changed while its tab is open: Activity takes the new changes on top, marked New, and keeps its
+ * filters; About is drawn again (it has nothing to type in). Access, Security and Settings stay as they are, so
+ * nothing typed there is lost. False when the tab has nothing to bring up to date.
+ */
+export async function refreshPanel(c: WorkspaceContext): Promise<boolean> {
+  const a = shownActivity;
+  if (c.loc.tab !== "activity" || !a || a.slug !== c.w.slug) return c.loc.tab === "about";
+  // The list stops by itself when the page goes
+  await a.feed.refresh();
+  return false;
+}
+
+// --- Access: the members, their roles, and adding someone ---
+
+/** Under a member's name: whether they can sign in yet, or when they last came */
+function memberLine(m: Member): string {
+  if (m.status === "invited") return "Invited, no password yet";
+  if (m.status === "disabled") return "Account disabled";
+  return m.lastActiveAt ? `Active ${relativeTime(m.lastActiveAt)}` : m.email;
+}
+
+async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Promise<Node[]> {
+  const slug = c.w.slug;
+  const manage = manages(c);
+  // Admins first, then editors, then readers
+  const members = [...d.members].sort((a, b) => ROLES.indexOf(b.role) - ROLES.indexOf(a.role) || (a.name || a.email).localeCompare(b.name || b.email));
+  // A workspace always keeps an admin who can sign in (the API refuses otherwise): the only one isn't offered a change
+  const admins = members.filter((m) => m.role === "admin" && m.status !== "disabled");
+  const onlyAdmin = admins.length === 1 ? admins[0]! : null;
+  const items = members.map((m) => {
+    const fixed = m === onlyAdmin;
+    let roleCell: HTMLElement = h("span", { class: "muted" }, m.role);
+    if (manage && !fixed) {
+      const sel = roleSelect({ "aria-label": `Role of ${m.email}` }, m.role);
+      sel.addEventListener("change", async () => {
+        sel.disabled = true;
+        try {
+          await api.admin.setMember(slug, m.userId, sel.value);
+          c.done({ ok: true, content: `${m.email} is ${sel.value} in ${slug}.` }, { changed: true });
+        } catch (e) {
+          c.done({ ok: false, content: messageOf(e) });
+        }
+      });
+      roleCell = sel;
+    }
+    return h(
+      "li",
+      {},
+      h(
+        "div",
+        { class: "person-cell" },
+        avatar(m),
+        h(
+          "div",
+          {},
+          h("a", { href: hrefs.person(m.userId) }, h("strong", {}, m.name || m.email)),
+          m.email === c.meEmail ? h("span", { class: "muted" }, " (you)") : null,
+          h("div", { class: "muted small" }, memberLine(m)),
+        ),
+      ),
+      roleCell,
+      manage && !fixed
+        ? button(
+            "Remove",
+            async (b) => {
+              b.disabled = true;
+              try {
+                await api.admin.removeMember(slug, m.userId);
+                c.done({ ok: true, content: `${m.email} is no longer in ${slug}. Their synced folder stays on their computer but stops syncing.` }, { changed: true });
+              } catch (e) {
+                c.done({ ok: false, content: messageOf(e) });
+              }
+            },
+            "danger",
+          )
+        : h("span", {}),
+    );
+  });
+  let add: HTMLElement | null = null;
+  if (manage) {
+    // Everyone with an account, to pick from; if People can't be read, the address can still be typed
+    const people = await api.people(signal).catch(() => []);
+    signal.throwIfAborted();
+    const email = h("input", { id: "add-email", name: "email", type: "email", autocomplete: "off", required: true, list: people.length ? "add-people" : null });
+    const role = roleSelect({ id: "add-role", name: "role" }, "editor");
+    const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Add");
+    const options = people.length
+      ? h("datalist", { id: "add-people" }, people.filter((p) => p.status !== "disabled" && !d.members.some((m) => m.userId === p.id)).map((p) => h("option", { value: p.email }, p.name || p.email)))
+      : null;
+    const form = h("form", { class: "inline-form" }, h("label", { for: "add-email" }, "Email of someone with an account", email, options), h("label", { for: "add-role" }, "Role", role), submit);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const who = email.value.trim().toLowerCase();
+      submit.disabled = true;
+      try {
+        await api.admin.setMember(slug, who, role.value);
+        c.done({ ok: true, content: `${who} is ${role.value} in ${slug}.` }, { changed: true });
+      } catch (err) {
+        c.done({ ok: false, content: messageOf(err) });
+      }
+    });
+    add = section("Add someone", form, cliLine(`fontego members set ${slug} EMAIL ROLE`));
+  }
+  return [
+    section(
+      "Members",
+      h("p", { class: "muted small" }, "Readers read it and keep a synced copy. Editors also change files. Admins also manage members and settings."),
+      h("ul", { class: "member-list" }, items),
+      manage && onlyAdmin
+        ? h(
+            "p",
+            { class: "muted small only-admin" },
+            `${onlyAdmin.name || onlyAdmin.email} is its only admin: to change their role or take them out, make someone else an admin first. A workspace always keeps one.`,
+          )
+        : null,
+    ),
+    add,
+    !manage && !c.serverAdmin ? h("p", { class: "muted small" }, "Only the admins of this workspace add people, and only a server admin invites someone new.") : null,
+  ].filter((x): x is HTMLElement => !!x);
+}
+
+// --- Security: the paths it protects and rejects ---
+
+function security(c: WorkspaceContext): Node[] {
+  const slug = c.w.slug;
+  const rules = c.rules.rules;
+  const editable = (kind: PathRule["kind"]) => manages(c) && (kind === "protected" || c.serverAdmin);
+  const own = (kind: PathRule["kind"]) => rules.some((r) => r.kind === kind && r.from === "workspace");
+  const change = async (b: HTMLButtonElement | null, run: () => Promise<unknown>, said: string) => {
+    if (b) b.disabled = true;
+    try {
+      await run();
+      c.done({ ok: true, content: said }, { changed: true });
+    } catch (e) {
+      c.done({ ok: false, content: messageOf(e) });
+    }
+  };
+  const block = (kind: PathRule["kind"]) =>
+    section(
+      kind === "protected" ? "Protected" : "Rejected",
+      h(
+        "p",
+        { class: "muted small" },
+        kind === "protected"
+          ? "Only the admins of this workspace write these: the instructions, skills and settings that everyone’s agents follow."
+          : "Nobody writes these, and synced folders don’t get them: they could run code on the machines of everyone who syncs. Only a server admin changes this list.",
+      ),
+      h("p", { class: "muted small" }, own(kind) ? "This workspace’s own list." : "The instance’s default list."),
+      rules.some((r) => r.kind === kind)
+        ? h(
+            "ul",
+            { class: "pattern-list-ul" },
+            rules
+              .filter((r) => r.kind === kind)
+              .map((r) =>
+                h(
+                  "li",
+                  {},
+                  h("code", {}, r.pattern),
+                  editable(kind)
+                    ? button(
+                        "Remove",
+                        (b) => change(b, () => api.admin.setPath(slug, kind, r.pattern, false), `${r.pattern} is no longer ${kind} in ${slug}.`),
+                        "danger",
+                      )
+                    : null,
+                ),
+              ),
+          )
+        : h("p", { class: "muted small" }, "Nothing."),
+    );
+  let add: HTMLElement | null = null;
+  if (manages(c)) {
+    const kind = h(
+      "select",
+      { id: "p-kind", name: "kind" },
+      h("option", { value: "protected" }, "Protected"),
+      c.serverAdmin ? h("option", { value: "rejected" }, "Rejected") : null,
+    );
+    const pattern = h("input", { id: "p-pattern", name: "pattern", placeholder: "**/AGENTS.md", autocomplete: "off", spellcheck: "false", required: true });
+    const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Add");
+    const form = h("form", { class: "inline-form" }, h("label", { for: "p-kind" }, "Kind", kind), h("label", { for: "p-pattern" }, "Pattern", pattern), submit);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const k = kind.value as PathRule["kind"];
+      const g = pattern.value.trim();
+      void change(submit, () => api.admin.setPath(slug, k, g, true), `${g} is ${k} in ${slug}.`);
+    });
+    const back = own("protected") || (c.serverAdmin && own("rejected"));
+    add = section(
+      "Add a path",
+      h("p", { class: "muted small" }, "The whole path from the top; * inside a name, ** for any number of folders; case doesn’t count."),
+      form,
+      back
+        ? h(
+            "div",
+            { class: "actions" },
+            button("Back to the instance’s lists", (b) =>
+              change(b, () => api.admin.resetPaths(slug, c.serverAdmin ? undefined : "protected"), `${slug} follows the instance’s lists again.`),
+            ),
+          )
+        : null,
+      cliLine(`fontego workspace paths protect ${slug} PATTERN`),
+    );
+  }
+  return [
+    h("p", { class: "muted small" }, "Every member reads every file; what someone shouldn’t see goes in another workspace. Editors and admins change every file except these."),
+    block("protected"),
+    block("rejected"),
+    ...(add ? [add] : []),
+  ];
+}
+
+// --- Settings › Top folders: one line for each, on its tile, so people and agents know what goes where ---
+
+/** Saves each line that changed, one by one; says which were saved if one fails. */
+async function saveFolderLines(c: WorkspaceContext, rows: Array<{ path: string; before: string; input: HTMLInputElement }>, submit: HTMLButtonElement) {
+  const changed = rows.map((r) => ({ ...r, after: r.input.value.trim() })).filter((r) => r.after !== r.before);
+  if (!changed.length) return c.done({ ok: true, content: "Nothing changed." });
+  submit.disabled = true;
+  const saved: string[] = [];
+  for (const r of changed) {
+    try {
+      if (r.after) await api.describeFolder(c.w.slug, r.path, r.after);
+      else await api.undescribeFolder(c.w.slug, r.path);
+      saved.push(`${r.path}/`);
+    } catch (e) {
+      const before = saved.length ? `Saved ${saved.join(", ")}; ` : "";
+      return c.done({ ok: false, content: `${before}couldn't save ${r.path}/: ${messageOf(e)}` }, { changed: saved.length > 0 });
+    }
+  }
+  c.done({ ok: true, content: changed.length === 1 ? `Saved what goes in ${changed[0]!.path}/.` : "Folder descriptions saved." }, { changed: true });
+}
+
+function topFolders(c: WorkspaceContext, d: PanelData): HTMLElement | null {
+  const slug = c.w.slug;
+  // Hidden folders (.agents, .claude…) only when someone gave them a line already, from the CLI
+  const shown = d.folders.filter((f) => f.exists && (!f.path.startsWith(".") || f.description));
+  const gone = d.folders.filter((f) => !f.exists);
+  if (!shown.length && !gone.length) return null;
+  const rows = shown.map((f, i) => ({
+    path: f.path,
+    before: f.description ?? "",
+    input: h("input", {
+      id: `fd-${i}`,
+      name: `folder-${f.path}`,
+      value: f.description ?? "",
+      placeholder: "What goes in this folder",
+      autocomplete: "off",
+      maxlength: String(MAX_FOLDER_DESCRIPTION),
+    }),
+  }));
+  const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+  const form = h(
+    "form",
+    { class: "settings-form folders-form" },
+    rows.map((r) => h("div", { class: "setting" }, h("label", { for: r.input.id }, h("code", {}, `${r.path}/`)), r.input, h("div", { class: "setting-actions" }))),
+    h("div", { class: "setting-save" }, submit),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void saveFolderLines(c, rows, submit);
+  });
+  const goneList = gone.length
+    ? [
+        h("p", { class: "muted small" }, "No longer in the workspace: their folder was moved or deleted. A line comes back with its folder; remove the ones you don't need."),
+        h(
+          "ul",
+          { class: "pattern-list-ul gone-folders" },
+          gone.map((f) =>
+            h(
+              "li",
+              {},
+              h("span", {}, h("code", {}, `${f.path}/`), " ", h("span", { class: "muted small" }, f.description ?? "")),
+              button(
+                "Remove",
+                async (b) => {
+                  b.disabled = true;
+                  try {
+                    await api.undescribeFolder(slug, f.path);
+                    c.done({ ok: true, content: `The line of ${f.path}/ is gone.` }, { changed: true });
+                  } catch (e) {
+                    c.done({ ok: false, content: messageOf(e) });
+                  }
+                },
+                "danger",
+              ),
+            ),
+          ),
+        ),
+      ]
+    : [];
+  return section(
+    "Top folders",
+    h("p", { class: "muted small" }, "A line for each top-level folder. It shows on its tile, so people and agents know what goes where."),
+    rows.length ? form : null,
+    goneList,
+    cliLine(`fontego workspace folders set ${slug} FOLDER "WHAT GOES IN IT"`),
+  );
+}
+
+// --- Settings: its name, category and description; archiving and deleting it (server admins) ---
+
+let deleting: string | null = null;
+
+function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[] {
+  const slug = c.w.slug;
+  const parts: Node[] = [];
+  if (!c.w.archivedAt) {
+    const name = h("input", { id: "s-name", name: "name", value: c.w.name, autocomplete: "off", required: true });
+    const { control: category, extra: cats } = categoryControl("s-cat", d.categories, c.w.category);
+    const description = h("textarea", { id: "s-desc", name: "description", rows: "2" });
+    description.value = c.w.description;
+    const icon = iconPicker(c.w.icon);
+    const tags = tagEditor(c.w.tags, d.tagsInUse);
+    const row = (id: string, label: string, control: HTMLElement, hint?: string) =>
+      h("div", { class: "setting" }, h("label", { for: id }, label), control, h("div", { class: "setting-actions" }), hint ? h("p", { class: "muted small setting-hint" }, hint) : null);
+    const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+    const form = h(
+      "form",
+      { class: "settings-form" },
+      row("s-name", "Name", name),
+      row("s-cat", "Category", category),
+      cats,
+      row("s-desc", "Description", description, "One or two lines; it shows on the workspace card."),
+      icon.row,
+      tags.row,
+      row("s-id", "Id", h("input", { id: "s-id", value: slug, disabled: true }), "It can’t change: synced folders and links use it."),
+      h("div", { class: "setting-save" }, submit),
+    );
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!tags.addTyped()) return;
+      if (tags.list.length > MAX_TAGS) return c.done({ ok: false, content: `A workspace takes up to ${MAX_TAGS} tags, and these are ${tags.list.length}. Take some away.` });
+      // The icon and the tags go only when they changed here, so a tag someone added meanwhile
+      // (fontego workspace tag) isn't taken away by saving the name
+      const iconChanged = icon.value() !== c.w.icon;
+      const tagsChanged = tags.list.join(",") !== c.w.tags.join(",");
+      const next = {
+        name: name.value.trim(),
+        category: category.value.trim(),
+        description: description.value.trim(),
+        ...(iconChanged ? { icon: icon.value() } : {}),
+        ...(tagsChanged ? { tags: [...tags.list] } : {}),
+      };
+      const same = next.name === c.w.name && next.category === c.w.category && next.description === c.w.description && !iconChanged && !tagsChanged;
+      if (same) return c.done({ ok: true, content: "Nothing changed." });
+      submit.disabled = true;
+      try {
+        await api.admin.editWorkspace(slug, next);
+        c.done({ ok: true, content: `Updated ${slug}.` }, { changed: true });
+      } catch (err) {
+        c.done({ ok: false, content: messageOf(err) });
+      }
+    });
+    parts.push(section("General", form, cliLine(`fontego workspace edit ${slug} --name NAME --category CATEGORY --description TEXT --icon ICON --tags "TAG, TAG"`)));
+    const folders = topFolders(c, d);
+    if (folders) parts.push(folders);
+  }
+  if (!c.serverAdmin) {
+    parts.push(section("Archive and delete", h("p", { class: "muted small" }, "Only a server admin can archive or delete a workspace.")));
+  } else if (!c.w.archivedAt) {
+    parts.push(
+      section(
+        "Archive and delete",
+        h(
+          "div",
+          { class: "danger-zone" },
+          h(
+            "div",
+            {},
+            h("div", {}, h("strong", {}, "Archive"), h("p", { class: "muted small" }, "Out of everyone’s lists, and read-only until you bring it back.")),
+            button("Archive", async (b) => {
+              b.disabled = true;
+              try {
+                await api.admin.archive(slug);
+                c.done({ ok: true, content: `${slug} is archived: out of everyone's lists, and read-only until you bring it back.` }, { changed: true });
+              } catch (e) {
+                c.done({ ok: false, content: messageOf(e) });
+              }
+            }),
+          ),
+          h(
+            "div",
+            {},
+            h("div", {}, h("strong", {}, "Delete"), h("p", { class: "muted small" }, "Only an archived workspace can be deleted.")),
+            h("button", { class: "small-button", type: "button", disabled: true }, "Delete…"),
+          ),
+        ),
+        cliLine(`fontego admin workspaces archive ${slug}`),
+      ),
+    );
+  } else {
+    const open = deleting === slug;
+    let confirmForm: HTMLElement | null = null;
+    if (open) {
+      const typed = h("input", { id: "del-confirm", name: "confirm", placeholder: slug, autocomplete: "off", "aria-label": `Type ${slug} to confirm` });
+      const submit = h("button", { class: "small-button danger-solid pressable", type: "submit" }, "Delete for good");
+      confirmForm = h("form", { class: "inline-form" }, h("label", { for: "del-confirm" }, `Type ${slug} to confirm`, typed), submit);
+      confirmForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        try {
+          await api.admin.deleteWorkspace(slug, typed.value.trim());
+          deleting = null;
+          c.done({ ok: true, content: `Workspace ${slug} deleted for good.` }, { changed: true, go: hrefs.home() });
+        } catch (err) {
+          c.done({ ok: false, content: messageOf(err) });
+        }
+      });
+      setTimeout(() => typed.focus(), 0);
+    }
+    parts.push(
+      section(
+        "Delete",
+        h(
+          "div",
+          { class: "danger-zone" },
+          h(
+            "div",
+            {},
+            h(
+              "div",
+              {},
+              h("strong", {}, `Delete ${slug} for good`),
+              h("p", { class: "muted small" }, "Its files, its whole history and its members go, and can’t come back. Folders synced on people’s machines keep their copy."),
+            ),
+            button(open ? "Close" : "Delete…", () => {
+              deleting = open ? null : slug;
+              redraw();
+            }, "danger"),
+          ),
+          confirmForm ? h("div", {}, confirmForm) : null,
+        ),
+        cliLine(`fontego admin workspaces delete ${slug} --confirm ${slug}`),
+      ),
+    );
+  }
+  return parts;
+}
+
+/**
+ * Where a workspace's icon is chosen: None first, then core's list in its order, as radio buttons drawn as tiles; the
+ * chosen one's name and what it suits underneath.
+ */
+function iconPicker(current: WorkspaceIcon | null): { row: HTMLElement; value: () => WorkspaceIcon | null } {
+  let chosen = current;
+  const line = h("p", { class: "icon-chosen" });
+  const show = () => {
+    clear(line);
+    const i = WORKSPACE_ICONS.find((x) => x.name === chosen);
+    if (i) line.append(h("code", {}, i.name), ` · ${i.themes}`);
+    else line.append("No icon: nothing shows next to its name.");
+  };
+  const option = (name: WorkspaceIcon | null, themes: string) =>
+    h(
+      "label",
+      { title: name ? `${name}: ${themes}` : themes },
+      h("input", {
+        type: "radio",
+        name: "s-icon",
+        value: name ?? "",
+        "aria-label": name ?? "No icon",
+        checked: chosen === name,
+        onchange: () => {
+          chosen = name;
+          show();
+        },
+      }),
+      name ? workspaceIcon(name) : h("span", { class: "none" }, "None"),
+    );
+  show();
+  const row = h(
+    "div",
+    { class: "setting" },
+    h("span", { class: "setting-label", id: "s-icon-l" }, "Icon"),
+    h("fieldset", { class: "icon-pick", "aria-labelledby": "s-icon-l" }, option(null, "No icon"), WORKSPACE_ICONS.map((i) => option(i.name, i.themes))),
+    line,
+  );
+  return { row, value: () => chosen };
+}
+
+/**
+ * Where a workspace's tags are changed: each one a piece that goes with ×, and a box that adds one with Enter or a
+ * comma, suggesting the ones in use and saying how it will be kept (core's normalizeTag, the API's own rule).
+ * Backspace in the empty box takes the last one away. What is typed and not added yet is added on Save, or, when it
+ * can't be a tag, keeps Save from going and says why.
+ */
+function tagEditor(current: string[], inUse: string[]): { row: HTMLElement; list: string[]; addTyped: () => boolean } {
+  const list = [...current];
+  const HINT = `Up to ${MAX_TAGS}, to find it by. Written in lowercase with dashes: “Q4 planning” is q4-planning.`;
+  const hint = h("p", { class: "muted small setting-hint", id: "s-tags-hint" }, HINT);
+  const input = h("input", { id: "s-tags", placeholder: "Add a tag", autocomplete: "off", list: "s-tags-list", "aria-describedby": "s-tags-hint" });
+  const box = h("div", { class: "tag-edit" });
+  const draw = () => {
+    clear(box);
+    for (const t of list) {
+      const remove = h("button", { type: "button", "aria-label": `Remove ${t}` }, "×");
+      remove.addEventListener("click", () => {
+        list.splice(list.indexOf(t), 1);
+        draw();
+        input.focus();
+      });
+      box.append(h("span", { class: "tag" }, t, remove));
+    }
+    box.append(input);
+  };
+  /** Adds what is typed; false when it can't be a tag (the hint says why) */
+  const add = (): boolean => {
+    const typed = input.value.trim();
+    if (!typed) return true;
+    const n = normalizeTag(typed);
+    if ("problem" in n) {
+      hint.textContent = `${n.problem[0]!.toUpperCase()}${n.problem.slice(1)}.`;
+      return false;
+    }
+    if (!list.includes(n.tag)) list.push(n.tag);
+    input.value = "";
+    hint.textContent = HINT;
+    draw();
+    input.focus();
+    return true;
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      add();
+    } else if (e.key === "Backspace" && !input.value && list.length) {
+      list.pop();
+      draw();
+      input.focus();
+    }
+  });
+  input.addEventListener("input", () => {
+    // A comma typed or pasted ends a tag: what comes before each one is added, the rest stays to be typed
+    if (input.value.includes(",")) {
+      const parts = input.value.split(",");
+      const rest = parts.pop()!;
+      for (let i = 0; i < parts.length; i++) {
+        input.value = parts[i]!;
+        if (!add()) {
+          // This one can't be a tag: it stays, with what came after it, and the hint says why
+          input.value = [...parts.slice(i), rest].join(",");
+          return;
+        }
+      }
+      input.value = rest;
+    }
+    const typed = input.value.trim();
+    const n = normalizeTag(typed);
+    hint.textContent = !typed ? HINT : "problem" in n ? `Can’t be a tag: ${n.problem}.` : n.tag !== typed ? `Kept as ${n.tag}. Enter adds it.` : "Enter adds it.";
+  });
+  draw();
+  const row = h(
+    "div",
+    { class: "setting" },
+    h("label", { for: "s-tags", class: "setting-label" }, "Tags"),
+    box,
+    h("datalist", { id: "s-tags-list" }, inUse.map((t) => h("option", { value: t }))),
+    hint,
+  );
+  return { row, list, addTyped: add };
+}
+
+export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]> = [
+  ["about", "About", "overview"],
+  ["activity", "Activity", "history"],
+  ["access", "Access", "members"],
+  ["security", "Security", "shield"],
+  ["settings", "Settings", "settings"],
+];
+
+/** What a tab shows, for the open workspace */
+export async function panel(c: WorkspaceContext, d: PanelData, signal: AbortSignal, navigate: (href: string) => void, redraw: () => void): Promise<Node[]> {
+  switch (c.loc.tab) {
+    case "activity":
+      return activity(c, d, signal, navigate);
+    case "access":
+      return access(c, d, signal);
+    case "security":
+      return security(c);
+    case "settings":
+      return settings(c, d, redraw);
+    default:
+      return about(c, d, signal);
+  }
+}
+

@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+web/test
+data
+# The docs site is built and hosted on its own, never in the server's image
+docs
+core
+scripts
+# Only the top-level docs: the templates in examples/ have their own Markdown
+*.md

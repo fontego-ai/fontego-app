@@ -1,0 +1,15 @@
+{
+  "title": "Using Fontego",
+  "pages": [
+    "cli",
+    "sync",
+    "files",
+    "live",
+    "activity",
+    "agents",
+    "mcp",
+    "tokens",
+    "connected-apps",
+    "api"
+  ]
+}

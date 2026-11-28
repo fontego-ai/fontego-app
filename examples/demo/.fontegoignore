@@ -1,0 +1,23 @@
+# What sync keeps on each machine and never sends to the workspace. Same syntax as .gitignore. A file already in the
+# workspace keeps syncing even if a rule here matches it; to take it out of the workspace: fontego rm.
+# Rules for your machine alone go in .fontego/ignore, which never syncs.
+
+# Dependencies and caches that tools rebuild
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+
+# Temporary files, and the lock files office apps leave next to an open document
+*.tmp
+*.temp
+~$*
+.~lock.*#
+
+# Local settings with secrets: the server refuses them anyway
+.env
+.env.*
+!.env.example

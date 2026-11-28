@@ -1,0 +1,45 @@
+---
+title: Introduction
+description: Shared folders with permissions, history and sync, for people and their agents. Open source and self-hosted.
+---
+
+import { Bot, FolderOpen, History, UserLock } from "lucide-react";
+
+Fontego hosts shared folders, called workspaces, with permissions, history and sync. Each person keeps a copy on their
+machine and works on it with their usual tools and their own agent. It's open source, and it runs on your own server.
+
+<Cards>
+  <Card title="Your folder, shared" icon={<FolderOpen />}>
+    A workspace is a folder of files on your Fontego. Everyone keeps a synced copy and works on it with their usual
+    tools and their own agent; changes reach the others in seconds.
+  </Card>
+  <Card title="Who can do what" icon={<UserLock />}>
+    Readers, editors and admins, per workspace. Paths with agent instructions are kept for admins, and files that
+    would run code on everyone's machines are kept out.
+  </Card>
+  <Card title="Every version kept" icon={<History />}>
+    Every change is a commit, with who made it and from which agent. Text changed on both sides is merged; a real
+    clash leaves a copy to merge by hand, never a lost edit.
+  </Card>
+  <Card title="Made for agents" icon={<Bot />}>
+    Everything goes through one API, and the `fontego` command can do anything the web app can: every command speaks
+    JSON and every error says what to do next.
+  </Card>
+</Cards>
+
+## Get started
+
+<Cards>
+  <Card title="Quick start" href="/start/quick-start/">
+    A Fontego on your machine in Docker, a first workspace, and a synced copy of it.
+  </Card>
+  <Card title="Install" href="/self-hosting/install/">
+    Run Fontego on your own server.
+  </Card>
+  <Card title="The CLI" href="/guides/cli/">
+    Sign in, clone a workspace and keep it in sync.
+  </Card>
+  <Card title="For agents" href="/reference/agents/">
+    The guide `fontego help --agent` prints, and the skill `fontego setup` installs.
+  </Card>
+</Cards>

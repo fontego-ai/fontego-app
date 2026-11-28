@@ -1,0 +1,61 @@
+# Fontego in one container, from the published image. From an empty volume to a working workspace:
+#   docker compose up -d --wait
+#   docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
+# then, on your machine: fontego login <public URL>, and fontego clone notes.
+#
+# This file is all an install needs: every release has it (https://github.com/fontego-ai/fontego-app/releases/latest/
+# download/compose.yaml), with the image of its minor line. To pin one exact version, set FONTEGO_VERSION=0.1.0 in the
+# .env next to it. To update: docker compose pull && docker compose up -d --wait. To build the image from a checkout
+# instead (fontego-cli next to this repo), add compose.build.yaml; scripts/try-docker.sh does that and checks it all.
+#
+# The install is the Compose project named after this folder, with its own container and volume: a second install on
+# the same machine goes in a folder of another name, or sets its own COMPOSE_PROJECT_NAME and FONTEGO_BIND in the .env
+# next to its compose.yaml. `docker compose ls -a` lists the projects there and the folder of each.
+services:
+  server:
+    # The minor line (0.1) brings each fix with docker compose pull; FONTEGO_VERSION=0.1.0 pins one version. A newer
+    # version may move the database forward, and an older server never opens it then: back up before changing it.
+    image: ghcr.io/fontego-ai/fontego-server:${FONTEGO_VERSION:-0.1}
+    restart: unless-stopped
+    # Locked down: it writes only to /data and /tmp, holds no Linux capabilities, can't gain privileges, and has a
+    # ceiling of memory, CPU and processes, so whatever happens inside stays inside and the machine it shares keeps
+    # running. Raise the limits for big workspaces. Never mount the Docker socket into it.
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    mem_limit: ${FONTEGO_MEMORY:-1g}
+    memswap_limit: ${FONTEGO_MEMORY:-1g}
+    cpus: ${FONTEGO_CPUS:-1.0}
+    pids_limit: 256
+    ports:
+      # Only this machine. For other people, put a proxy with HTTPS in front (Caddy, nginx, a Cloudflare Tunnel) and
+      # set FONTEGO_PUBLIC_URL to its https:// address; fontego-server doctor says what is still missing.
+      - "${FONTEGO_BIND:-127.0.0.1:8740}:${FONTEGO_PORT:-8740}"
+    volumes:
+      - data:/data
+      # Folders or zips to import into the first workspace (init ... --from /import/notes.zip):
+      # - ./import:/import:ro
+      # A config file with every key, [init] included (see fontego.example.toml); set FONTEGO_CONFIG below too:
+      # - ./fontego.toml:/etc/fontego/fontego.toml:ro
+    environment:
+      # The port inside the container. The one on the machine is FONTEGO_BIND's.
+      FONTEGO_PORT: ${FONTEGO_PORT:-8740}
+      FONTEGO_PUBLIC_URL: ${FONTEGO_PUBLIC_URL:-http://localhost:8740}
+      # Where the port is published, as above: inside, 127.0.0.1 is the container, so fontego-server doctor compares a
+      # public URL of this machine with this instead of fetching it.
+      FONTEGO_BIND: ${FONTEGO_BIND:-127.0.0.1:8740}
+      # FONTEGO_CONFIG: /etc/fontego/fontego.toml
+      # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`.
+      # FONTEGO_SMTP_HOST: smtp.example.org
+      # FONTEGO_SMTP_PORT: "587"
+      # FONTEGO_SMTP_USER: fontego@example.org
+      # FONTEGO_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # FONTEGO_SMTP_FROM: "Fontego <fontego@example.org>"
+      # Backups are yours to run; have the job touch this file when it succeeds, and doctor checks its age.
+      # FONTEGO_BACKUP_STAMP: /data/backup-ok
+volumes:
+  data:

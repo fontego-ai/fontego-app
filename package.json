@@ -1,0 +1,23 @@
+{
+  "name": "fontego-app",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "workspaces": [
+    "core",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "test:browser": "bun web/test/run.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
+    "server": "bun server/src/main.ts"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/bun": "1.3.14",
+    "playwright": "1.62.1",
+    "typescript": "5.9.3"
+  }
+}

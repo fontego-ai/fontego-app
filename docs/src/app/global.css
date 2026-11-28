@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+/* Fontego's identity, as in the web app's design (fontego-app/web/app.css and the mockup it comes from): a warm grey
+   ground, real white text in the dark, and a soft light yellow instead of blue. Light and dark follow the system. */
+@theme {
+  --font-sans: var(--font-text), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, "JetBrains Mono", monospace;
+}
+
+:root {
+  --color-fd-background: #f4f4f2;
+  --color-fd-foreground: #1d1c1b;
+  --color-fd-muted: #ecebe9;
+  --color-fd-muted-foreground: #5e5c58;
+  --color-fd-popover: #f9f9f7;
+  --color-fd-popover-foreground: #1d1c1b;
+  --color-fd-card: #ecebe9;
+  --color-fd-card-foreground: #1d1c1b;
+  --color-fd-border: #dad9d5;
+  --color-fd-primary: #6b5900;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #e6e5e1;
+  --color-fd-secondary-foreground: #1d1c1b;
+  --color-fd-accent: #e3e2de;
+  --color-fd-accent-foreground: #1d1c1b;
+  --color-fd-ring: #c6c4bf;
+}
+
+.dark {
+  --color-fd-background: #1d1c1b;
+  --color-fd-foreground: #ffffff;
+  --color-fd-muted: #252423;
+  --color-fd-muted-foreground: #b3b1ae;
+  --color-fd-popover: #252423;
+  --color-fd-popover-foreground: #ffffff;
+  --color-fd-card: #222120;
+  --color-fd-card-foreground: #ffffff;
+  --color-fd-border: #363533;
+  /* thin yellow text looks more yellow than a big button, so texts and lines take the whiter yellow */
+  --color-fd-primary: #fbf2c7;
+  --color-fd-primary-foreground: #1c1b16;
+  --color-fd-secondary: #2e2d2b;
+  --color-fd-secondary-foreground: #ffffff;
+  --color-fd-accent: #2e2d2b;
+  --color-fd-accent-foreground: #ffffff;
+  --color-fd-ring: #4a4846;
+}
+
+.dark #nd-sidebar {
+  --color-fd-muted: #252423;
+  --color-fd-secondary: #2e2d2b;
+  --color-fd-muted-foreground: #b3b1ae;
+}
+
+/* The titles in Fraunces, soft and upright, the face the wordmark is drawn from. */
+.fontego-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#nd-page h1,
+.prose :is(h2, h3) {
+  font-family: var(--font-title), Georgia, serif;
+  font-variation-settings: "SOFT" 100, "WONK" 0;
+  letter-spacing: -0.01em;
+}
+#nd-page h1 {
+  font-weight: 600;
+}
+.prose :is(h2, h3) {
+  font-weight: 600;
+}
+.fontego-docs {
+  color: var(--color-fd-muted-foreground);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0px !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
