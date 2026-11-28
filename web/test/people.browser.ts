@@ -145,8 +145,9 @@ test("Activity puts the changes of every workspace together, with a filter for e
     const list = page.locator(".history .commits");
     await expect(list.first().innerText()).resolves.toContain("Ana's first note");
     await expect(page.locator(".history").innerText()).resolves.toContain("Start beta");
+    // The filter asks the API again, for that workspace
     await page.locator("#f-ws").selectOption("beta");
-    await expect(page.locator(".history .commits > li").count()).resolves.toBe(1);
+    await page.waitForFunction(() => (globalThis as unknown as { document: { querySelectorAll(s: string): { length: number } } }).document.querySelectorAll(".history .commits > li").length === 1);
     await expect(page.locator(".history .commits").innerText()).resolves.toContain("in BETA");
   } finally {
     await page.close();

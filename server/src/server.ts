@@ -3,6 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts } from "./accounts/accounts.ts";
+import { HistoryIndex } from "./activity/history.ts";
 import { Links } from "./accounts/links.ts";
 import { People } from "./accounts/people.ts";
 import { Tokens } from "./accounts/tokens.ts";
@@ -12,6 +13,7 @@ import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
+import { LastChanges } from "./files/last-change.ts";
 import { recoverAllChanges } from "./files/write.ts";
 import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
@@ -44,6 +46,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const policies = settings.policies;
   const sessions = new Sessions(db, policies);
   const workspaces = new Workspaces(db);
+  const audit = new Audit(db);
   const repos = new GitDiskStore(join(config.dataDir, "repos"));
   const identity = new LocalIdentity(tokens, sessions, (id) => users.byId(id));
   return {
@@ -62,8 +65,10 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     pathRules: new PathRules(db, settings),
     folders: new FolderDescriptions(db, repos),
     preferences: new PreferenceStore(db, workspaces),
-    audit: new Audit(db),
+    audit,
     repos,
+    history: new HistoryIndex(db, repos, workspaces, audit),
+    lastChanges: new LastChanges(repos),
     identity,
     live: createLive({ workspaces, users, isOpen: (p) => identity.isOpen(p) }),
     queue: new WriteQueue(),
@@ -73,8 +78,11 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
 }
 
 export function startServer(ctx: Context) {
-  // If it stopped between a commit and its row in the change log, the row comes back from the commit's ids.
-  void recoverAllChanges(ctx);
+  // If it stopped between a commit and its row in the change log, the row comes back from the commit's ids; then
+  // every workspace's commits are brought up to its history, which needs the log to say who wrote each.
+  void recoverAllChanges(ctx)
+    .then(() => ctx.history.catchUpAll())
+    .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   const api = createApi(ctx, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
   return Bun.serve({

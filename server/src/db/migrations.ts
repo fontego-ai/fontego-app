@@ -219,4 +219,41 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, key)
   );
   `,
+  `
+  -- Every commit of every workspace, read from its Git history (imported ones too), so activity across workspaces is a
+  -- query and not a walk through each history (activity/history.ts). Derived data: Git is the truth, and a workspace
+  -- whose history doesn't match is read again. Rows go in oldest first, so the id breaks ties of date, and a commit
+  -- that comes in later never lands before a page someone already read.
+  CREATE TABLE commits (
+    id            INTEGER PRIMARY KEY,
+    workspace_id  INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    commit_id     TEXT NOT NULL,
+    parents       TEXT NOT NULL,                 -- space-separated
+    at            INTEGER NOT NULL,              -- the author's date in seconds: the order
+    date          TEXT NOT NULL,                 -- the same date, as Git gives it
+    author_name   TEXT NOT NULL,
+    author_email  TEXT NOT NULL,
+    message       TEXT NOT NULL,
+    trailers      TEXT NOT NULL,                 -- JSON
+    user_id       INTEGER,                       -- who wrote it through the gate, as the change log says; NULL otherwise
+    token_id      INTEGER,
+    session_id    INTEGER,
+    agent         TEXT,
+    client        TEXT,
+    files         TEXT NOT NULL,                 -- JSON: its first files
+    files_total   INTEGER NOT NULL,
+    UNIQUE (workspace_id, commit_id)
+  );
+  -- Every page names its workspaces and goes newest first: each index starts with what a filter fixes, then the
+  -- workspace, then the order, so SQLite reads at most a page from each workspace.
+  CREATE INDEX commits_workspace ON commits(workspace_id, at, id);
+  CREATE INDEX commits_kind ON commits(workspace_id, agent IS NOT NULL, at, id);
+  CREATE INDEX commits_user ON commits(user_id, workspace_id, at, id);
+  CREATE INDEX commits_author ON commits(author_email COLLATE NOCASE, workspace_id, at, id);
+  CREATE TABLE commit_index (                    -- how far each workspace's history is in commits
+    workspace_id  INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    head          TEXT,
+    updated_at    TEXT NOT NULL
+  );
+  `,
 ];

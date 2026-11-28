@@ -404,7 +404,7 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const y = host.main.scrollTop;
     const news = await f.explorer.refresh(c, work.signal);
     if (news) fileNotice(f, news, change.commits);
-    if (await refreshPanel(c, work.signal)) await drawRight(host, f, c);
+    if (await refreshPanel(c)) await drawRight(host, f, c);
     if (frame === f) host.main.scrollTop = y;
   } catch (e) {
     if (!work.signal.aborted) console.warn("live refresh:", e);

@@ -8,7 +8,6 @@ import {
   type CommandOutput,
   type MembersResponse,
   type WorkspaceDetails,
-  type WorkspaceInfo,
   type WorkspacesResponse,
 } from "@fontego/core";
 import { PERSON_ARG } from "../accounts/operations.ts";
@@ -18,7 +17,7 @@ import { workspacesChanged } from "../live/live.ts";
 import { checkCategory } from "./categories.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
-import { workspaceInfo } from "./workspaces.ts";
+import { workspaceInfo, workspaceInfos } from "./workspaces.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 
@@ -68,12 +67,8 @@ export const workspaceOperations = [
     },
     answers: answer<WorkspacesResponse>(),
     handler: async ({ ctx, me, query }) => {
-      const out: WorkspaceInfo[] = [];
-      for (const w of ctx.workspaces.visibleTo(me.user)) {
-        if (query.category && w.category !== query.category) continue;
-        out.push(await workspaceInfo(ctx.repos, w, w.role));
-      }
-      return { workspaces: out };
+      const rows = ctx.workspaces.visibleTo(me.user).filter((w) => !query.category || w.category === query.category);
+      return { workspaces: await workspaceInfos(ctx, rows.map((row) => ({ row, role: row.role }))) };
     },
   }),
 
@@ -119,7 +114,7 @@ export const workspaceOperations = [
       // The server may sit next to other services: through the API, a repository on the public internet only.
       if (source.kind === "git" && !ctx.config.importPrivateNetworks) source = { ...source, pin: await publicHost(source.url) };
       const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client: "api", agent });
-      return { ...(await workspaceInfo(ctx.repos, row, "admin")), imported };
+      return { ...(await workspaceInfo(ctx, row, "admin")), imported };
     },
   }),
 
@@ -175,7 +170,7 @@ export const workspaceOperations = [
     },
     answers: answer<WorkspaceDetails>(),
     handler: async ({ ctx, workspace }) => {
-      const info = await workspaceInfo(ctx.repos, workspace.row, workspace.role);
+      const info = await workspaceInfo(ctx, workspace.row, workspace.role);
       return { ...info, folders: await ctx.folders.list(workspace.row, info.head) };
     },
   }),
@@ -201,7 +196,7 @@ export const workspaceOperations = [
       const changed = body.category !== undefined && body.category.trim() !== workspace.row.category;
       ctx.workspaces.update(workspace.row.slug, { ...body, category: changed ? checkCategory(ctx.settings, body.category!) : undefined });
       workspacesChanged(ctx, workspace.row.slug);
-      return workspaceInfo(ctx.repos, ctx.workspaces.get(workspace.row.slug)!, workspace.role);
+      return workspaceInfo(ctx, ctx.workspaces.get(workspace.row.slug)!, workspace.role);
     },
   }),
 

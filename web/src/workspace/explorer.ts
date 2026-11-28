@@ -7,7 +7,10 @@ import type { FilesView } from "../../../core/src/preferences.ts";
 import { filesView, setFilesView } from "../prefs.ts";
 import { basename, copyable, dirname, messageOf, plural } from "../ui.ts";
 import { nameMatches, treePane, type Node as TreeNode, type TreePane, type WorkspaceTree } from "./tree.ts";
-import { fileNews, fileView, isMarkdown, markdownBody, searchView, whoOf, type WorkspaceContext } from "./views.ts";
+import type { LastChange } from "../../../core/src/types.ts";
+import { whoOf } from "../ui.ts";
+import { lastChanges } from "./last.ts";
+import { fileNews, fileView, isMarkdown, markdownBody, searchView, type WorkspaceContext } from "./views.ts";
 
 const README = /^readme(\.md|\.markdown|\.txt)?$/i;
 
@@ -29,22 +32,37 @@ export function fileCount(tree: WorkspaceTree, dir: string): number {
   return m.get(dir) ?? 0;
 }
 
-function tile(c: WorkspaceContext, n: TreeNode, showDir = false): HTMLElement {
+/** A tile, and how to add its last change once it comes */
+function tile(c: WorkspaceContext, n: TreeNode, showDir = false): { el: HTMLElement; fill: (last: LastChange | null | undefined) => void } {
   const folder = n.type === "folder";
   const link = n.mode === "120000";
   // A top-level folder says what goes in it, as its admins wrote it; cut to two lines here, whole on hover.
   const note = folder ? c.folderNotes.get(n.path) : undefined;
-  return h(
+  const size = h("span", {}, folder ? plural(fileCount(c.tree, n.path), "file") : link ? "link" : formatSize(n.size));
+  const meta = h("div", { class: "tile-meta" }, size, c.rules.badge(n.path, folder, link));
+  const el = h(
     "a",
     { class: `tile-card pressable${folder ? " is-folder" : ""}`, href: c.href({ path: n.path, search: null }) },
     h("div", { class: "tile-top" }, icon(folder ? "folder" : link ? "link" : "file"), h("span", { class: "tile-name" }, n.name)),
     note ? h("p", { class: "tile-desc", title: note }, note) : showDir && dirname(n.path) ? h("p", { class: "tile-desc mono" }, `${dirname(n.path)}/`) : null,
-    h(
-      "div",
-      { class: "tile-meta" },
-      h("span", {}, folder ? plural(fileCount(c.tree, n.path), "file") : link ? "link" : formatSize(n.size)),
-      c.rules.badge(n.path, folder, link),
-    ),
+    meta,
+  );
+  const fill = (last: LastChange | null | undefined) => {
+    if (!last) return;
+    size.append(" · ", h("time", { datetime: last.date }, relativeTime(last.date)));
+    meta.title = last.subject;
+  };
+  return { el, fill };
+}
+
+/**
+ * The files are drawn at once and their last changes when they come, so a long history never holds up the grid. A
+ * folder whose changes don't come keeps its files without them.
+ */
+function whenLastChanges(c: WorkspaceContext, dir: string, fill: (r: Map<string, LastChange | null | undefined>, folder: LastChange | null | undefined) => void) {
+  lastChanges(c.w.slug, c.w.head, dir).then(
+    (r) => fill(new Map(r.entries.map((e) => [e.path, e.last])), r.last),
+    () => {},
   );
 }
 
@@ -62,7 +80,9 @@ function emptyPanel(c: WorkspaceContext, dir: string): HTMLElement {
 async function gridView(c: WorkspaceContext, dir: string, signal: AbortSignal): Promise<Node[]> {
   const folder = c.tree.folders.get(dir);
   if (!folder || !folder.children.length) return [emptyPanel(c, dir)];
-  const out: Node[] = [h("div", { class: "tile-grid" }, folder.children.map((n) => tile(c, n)))];
+  const tiles = folder.children.map((n) => ({ path: n.path, ...tile(c, n) }));
+  whenLastChanges(c, dir, (last) => tiles.forEach((t) => t.fill(last.get(t.path))));
+  const out: Node[] = [h("div", { class: "tile-grid" }, tiles.map((t) => t.el))];
   const readme = folder.children.find((n) => n.type === "file" && n.mode !== "120000" && README.test(n.name));
   if (readme) {
     const f = await api.file(c.w.slug, readme.path, signal);
@@ -85,37 +105,42 @@ async function gridView(c: WorkspaceContext, dir: string, signal: AbortSignal): 
   return out;
 }
 
-/** In the tree: a folder, with what it holds */
-async function folderView(c: WorkspaceContext, dir: string, signal: AbortSignal): Promise<HTMLElement> {
+/** In the tree: a folder, with what it holds and when each one last changed */
+function folderView(c: WorkspaceContext, dir: string): HTMLElement {
   const folder = c.tree.folders.get(dir);
-  const last = await api.history(c.w.slug, dir || null, signal, 1).then((l) => l[0] ?? null, () => null);
   const kids = folder?.children ?? [];
+  const count = plural(fileCount(c.tree, dir), "file");
+  const head = h("span", { class: "size muted" }, count);
+  const rows = kids.map((n) => {
+    const when = h("span", { class: "when" });
+    const row = h(
+      "li",
+      {},
+      h(
+        "a",
+        { class: "pressable", href: c.href({ path: n.path, search: null }) },
+        icon(n.type === "folder" ? "folder" : n.mode === "120000" ? "link" : "file"),
+        h("span", { class: "tree-name" }, n.name),
+        when,
+      ),
+    );
+    return { path: n.path, row, when };
+  });
+  whenLastChanges(c, dir, (last, own) => {
+    if (own) head.textContent = `${count} · last change ${relativeTime(own.date)} by ${whoOf(own)}`;
+    for (const r of rows) {
+      const l = last.get(r.path);
+      if (!l) continue;
+      r.when.textContent = `${l.subject} · ${relativeTime(l.date)}`;
+      r.when.title = l.subject;
+    }
+  });
   return h(
     "article",
     { class: "file-view" },
-    h(
-      "div",
-      { class: "file-head" },
-      h("span", { class: "file-name" }, dir ? `${basename(dir)}/` : c.w.slug),
-      h("span", { class: "size muted" }, `${plural(fileCount(c.tree, dir), "file")}${last ? ` · last change ${relativeTime(last.date)} by ${whoOf(last)}` : ""}`),
-    ),
+    h("div", { class: "file-head" }, h("span", { class: "file-name" }, dir ? `${basename(dir)}/` : c.w.slug), head),
     kids.length
-      ? h(
-          "ul",
-          { class: "folder-list" },
-          kids.map((n) =>
-            h(
-              "li",
-              {},
-              h(
-                "a",
-                { class: "pressable", href: c.href({ path: n.path, search: null }) },
-                icon(n.type === "folder" ? "folder" : n.mode === "120000" ? "link" : "file"),
-                h("span", { class: "tree-name" }, n.name),
-              ),
-            ),
-          ),
-        )
+      ? h("ul", { class: "folder-list" }, rows.map((r) => r.row))
       : h("div", { class: "file-body" }, h("div", { class: "panel" }, h("p", { class: "muted" }, "No files yet."))),
   );
 }
@@ -133,7 +158,7 @@ function searchInside(c: WorkspaceContext, q: string, onPick: () => void): HTMLE
 function matchGrid(c: WorkspaceContext, q: string, onPick: () => void): Node[] {
   const hits = nameMatches(c.tree.files, c.tree.folders.values(), q, true);
   return [
-    hits.length ? h("div", { class: "tile-grid" }, hits.map((n) => tile(c, n, true))) : h("p", { class: "muted" }, "No file or folder names match."),
+    hits.length ? h("div", { class: "tile-grid" }, hits.map((n) => tile(c, n, true).el)) : h("p", { class: "muted" }, "No file or folder names match."),
     h("p", {}, searchInside(c, q, onPick)),
   ];
 }
@@ -235,7 +260,7 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     try {
       if (c.loc.search !== null) return [await searchView(c, c.loc.search, navigate, signal)];
       if (isFile) return [await fileView(c, sel!, signal)];
-      return mode === "grid" ? await gridView(c, dir, signal) : [await folderView(c, dir, signal)];
+      return mode === "grid" ? await gridView(c, dir, signal) : [folderView(c, dir)];
     } catch (e) {
       if (signal.aborted) throw e;
       return [onError(e)];

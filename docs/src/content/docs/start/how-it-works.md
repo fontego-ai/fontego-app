@@ -36,7 +36,8 @@ Agents and scripts that don't need a copy can read and write single files throug
 ## History and conflicts
 
 The server keeps each workspace as a Git repository, and every change is a commit that records who made it and, if
-an agent made it, which agent. People never need Git.
+an agent made it, which agent. People never need Git: `fontego activity` and the web app's Activity show what changed,
+by whom and in which files ([History and activity](/guides/activity/)).
 
 Every change says which version it started from. If someone else changed the same file meanwhile, the server merges
 the text when the edits don't touch the same lines. When they do, your version is kept next to the file as a

@@ -3,11 +3,13 @@
 import type { Database } from "bun:sqlite";
 import type { Accounts } from "./accounts/accounts.ts";
 import type { People } from "./accounts/people.ts";
+import type { HistoryIndex } from "./activity/history.ts";
 import type { Tokens } from "./accounts/tokens.ts";
 import type { Users } from "./accounts/users.ts";
 import type { Audit } from "./audit/audit.ts";
 import type { Config } from "./config.ts";
 import type { WriteQueue } from "./files/changes.ts";
+import type { LastChanges } from "./files/last-change.ts";
 import type { IdentityProvider } from "./identity.ts";
 import type { Live } from "./live/live.ts";
 import type { Mailer } from "./mail/mailer.ts";
@@ -49,6 +51,10 @@ export interface Context {
   preferences: PreferenceStore;
   audit: Audit;
   repos: RepoStore;
+  /** Every commit of every workspace, read from Git, for the activity across workspaces */
+  history: HistoryIndex;
+  /** The last change of each file and folder, from one walk per workspace that is kept and extended */
+  lastChanges: LastChanges;
   identity: IdentityProvider;
   /** Live events, the streams that deliver them, and who is in each workspace now */
   live: Live;

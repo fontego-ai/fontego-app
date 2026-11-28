@@ -66,6 +66,39 @@ export async function git(args: string[], opts: GitOptions = {}): Promise<GitRes
   return { code, stdout: new Uint8Array(stdout), stderr };
 }
 
+/**
+ * Git's output a piece at a time, for what may be too long to hold (a whole history). Stopping early (a `break`, a
+ * `return`, an error in the loop) ends the process; reading to the end checks its exit code like `git` does.
+ */
+export async function* gitStream(args: string[], opts: Omit<GitOptions, "input"> = {}): AsyncGenerator<Uint8Array> {
+  const env = { ...baseEnv(), ...(opts.env ?? {}) };
+  if (opts.gitDir) env.GIT_DIR = opts.gitDir;
+  const proc = Bun.spawn(["git", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const stderr = new Response(proc.stderr).text();
+  const reader = proc.stdout.getReader();
+  let finished = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value?.length) yield value;
+    }
+    finished = true;
+  } finally {
+    if (!finished) {
+      proc.kill();
+      await reader.cancel().catch(() => {});
+    }
+    reader.releaseLock();
+  }
+  const code = await proc.exited;
+  const ok = opts.ok ?? [0];
+  if (!ok.includes(code)) {
+    const err = await stderr;
+    throw new GitError(`git ${args[0]} failed (${code}): ${err.trim()}`, code, err);
+  }
+}
+
 export async function gitText(args: string[], opts: GitOptions = {}): Promise<string> {
   const r = await git(args, opts);
   return new TextDecoder().decode(r.stdout);

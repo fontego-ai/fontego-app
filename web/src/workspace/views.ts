@@ -2,12 +2,13 @@
 // the files.
 
 import { looksLikeText } from "../../../core/src/paths.ts";
-import type { Commit, Conflict, WorkspaceInfo } from "../../../core/src/types.ts";
+import type { Conflict, WorkspaceInfo } from "../../../core/src/types.ts";
 import { api, ApiError, fileUrl } from "../api.ts";
+import { lastChangeOf } from "./last.ts";
 import { formatSize, h, icon, relativeTime } from "../dom.ts";
 import { renderMarkdown } from "../markdown.ts";
 import type { WorkspaceLocation } from "../routes.ts";
-import { basename, button, dirname, firstName, messageOf, plural, type Notice } from "../ui.ts";
+import { basename, button, dirname, messageOf, plural, whoOf, type Notice } from "../ui.ts";
 import { setEditing } from "../live.ts";
 import type { PathRules } from "./rules.ts";
 import type { WorkspaceTree } from "./tree.ts";
@@ -50,20 +51,6 @@ function resolveRelative(fromPath: string, target: string): string | null {
 
 export const isMarkdown = (p: string) => /\.(md|markdown|mdx)$/i.test(p);
 const isImage = (p: string) => /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(p);
-
-/** Who made a commit: the person, or their agent when one says so */
-export function whoOf(c: Commit): string {
-  const name = c.author.name || c.author.email;
-  return c.trailers.Agent ? `${firstName(name)}'s agent` : name;
-}
-
-/** The person, or their agent with its mark and its name in the tooltip */
-export function agentMark(c: Commit): HTMLElement | string {
-  if (!c.trailers.Agent) return c.author.name || c.author.email;
-  return h("span", { class: "agent-mark", title: `${whoOf(c)}, ${c.trailers.Agent}` }, icon("agent"), whoOf(c));
-}
-
-const firstLine = (m: string) => m.split("\n")[0] || "(no message)";
 
 /** Markdown shows as a page, or as its source; the choice stays while moving between files */
 let showSource = false;
@@ -226,7 +213,8 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
 export async function fileView(c: WorkspaceContext, path: string, signal: AbortSignal): Promise<HTMLElement> {
   const slug = c.w.slug;
   if (editing && (editing.slug !== slug || editing.path !== path)) edit(null);
-  const [f, last] = await Promise.all([api.file(slug, path, signal), api.history(slug, path, signal, 1).then((l) => l[0] ?? null, () => null)]);
+  // Its last change comes from its folder's, which the grid and the list asked for already
+  const [f, last] = await Promise.all([api.file(slug, path, signal), lastChangeOf(slug, c.w.head, path).catch(() => null)]);
   const link = f.mode === "120000";
   const text = !link && looksLikeText(f.bytes) ? new TextDecoder().decode(f.bytes) : null;
   const md = text !== null && isMarkdown(path);
@@ -362,8 +350,8 @@ export async function fileView(c: WorkspaceContext, path: string, signal: AbortS
               "p",
               { class: "muted small" },
               "Last change: ",
-              h("strong", { class: "what" }, firstLine(last.message)),
-              ` · ${whoOf(last)}${last.trailers.Agent ? ` (${last.trailers.Agent})` : ""} · `,
+              h("strong", { class: "what" }, last.subject),
+              ` · ${whoOf(last)}${last.by?.agent ? ` (${last.by.agent})` : ""} · `,
               h("time", { datetime: last.date, title: new Date(last.date).toLocaleString() }, relativeTime(last.date)),
             ),
           )

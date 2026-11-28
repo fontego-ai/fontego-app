@@ -1,9 +1,10 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { UpdateMeRequest, UpdateUserRequest } from "../../core/src/schemas.ts";
+import type { ActivityRequest, UpdateMeRequest, UpdateUserRequest } from "../../core/src/schemas.ts";
 import type {
   AccessEntry,
   AccountEdit,
+  ActivityResponse,
   AdminSession,
   AdminToken,
   AdminWorkspace,
@@ -108,8 +109,17 @@ export const api = {
   /** What a workspace protects and rejects; any member may read it */
   paths: (ws: string, signal?: AbortSignal) => get<{ rules: PathRule[] }>(`/v1/workspaces/${enc(ws)}/paths`, signal).then((r) => r.rules),
   tree: (ws: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1`, signal),
-  history: (ws: string, path?: string | null, signal?: AbortSignal, limit = 50) =>
-    get<{ commits: Commit[] }>(`/v1/workspaces/${enc(ws)}/history?limit=${limit}${path ? `&path=${enc(path)}` : ""}`, signal).then((r) => r.commits),
+  /** One folder ("" the top) with the last change of each entry and of the folder itself */
+  lastChanges: (ws: string, folder: string, signal?: AbortSignal) =>
+    get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1${folder ? `&path=${enc(folder)}` : ""}`, signal),
+  history: (ws: string, path?: string | null, signal?: AbortSignal, limit = 50, files = false) =>
+    get<{ commits: Commit[] }>(`/v1/workspaces/${enc(ws)}/history?limit=${limit}${path ? `&path=${enc(path)}` : ""}${files ? "&files=1" : ""}`, signal).then((r) => r.commits),
+  /** Changes of every workspace this person reads, newest first, a page at a time: as `fontego activity` */
+  activity: (q: ActivityRequest, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
+    return get<ActivityResponse>(`/v1/activity?${params}`, signal);
+  },
   /** One file written or deleted from the web: a change set of one operation, as `fontego write` and `fontego rm` send */
   writeFile: (ws: string, path: string, content: string, baseHash: string | null, message: string) =>
     call<ChangeSetResult>("POST", `/v1/workspaces/${enc(ws)}/changes`, { baseCommit: null, message, client: "web", ops: [{ op: "put", path, content, baseHash }] }),

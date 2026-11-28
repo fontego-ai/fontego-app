@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
-import { recordCommit, writerTrailers, type Writer } from "../files/write.ts";
+import { indexHistory, recordCommit, writerTrailers, type Writer } from "../files/write.ts";
 import { workspacesChanged } from "../live/live.ts";
 import { GitError } from "../git.ts";
 import type { WriteChange } from "../storage/types.ts";
@@ -84,7 +84,7 @@ async function commitFiles(ctx: Context, slug: string, files: Array<{ path: stri
   const commit = await ctx.queue.run(slug, () =>
     ctx.repos.commit(slug, { parent: null, changes, author: { name: who.user.name || who.user.email, email: who.user.email }, message, trailers: writerTrailers(who) }),
   );
-  if (commit) recordCommit(ctx, slug, commit, null, files.map((f) => ({ status: "put", path: f.path })), who);
+  if (commit) await recordCommit(ctx, slug, commit, null, files.map((f) => ({ status: "put", path: f.path })), who);
   return commit;
 }
 
@@ -159,7 +159,7 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: 
     }),
   );
   const tree = imported.head ? await ctx.repos.tree(slug, imported.head, "", true) : [];
-  if (imported.head) recordCommit(ctx, slug, imported.head, null, tree.map((e) => ({ status: "put", path: e.path })), who);
+  if (imported.head) await recordCommit(ctx, slug, imported.head, null, tree.map((e) => ({ status: "put", path: e.path })), who);
   return done({
     kind: "git",
     source: label,
@@ -248,11 +248,16 @@ export async function createWorkspace(
       }
       made = true;
       await ctx.repos.remove(slug);
-      if (reserved.interrupted) ctx.audit.forgetCreation(slug, reserved.interrupted.created_at);
+      if (reserved.interrupted) {
+        ctx.audit.forgetCreation(slug, reserved.interrupted.created_at);
+        ctx.history.forget(row.id, slug);
+      }
       await ctx.repos.create(slug);
       ctx.workspaces.setMember(row.id, who.user.id, "admin");
       const imported = await fill(ctx, row, source, git, who);
       ctx.workspaces.publish(row);
+      // Its history is in the activity already when it brought one; an empty one is noted as read too
+      await indexHistory(ctx, slug);
       workspacesChanged(ctx, slug);
       return { row: ctx.workspaces.get(slug)!, imported };
     } catch (e) {

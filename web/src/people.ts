@@ -7,7 +7,8 @@ import type { AccountEdit, AccountStatus, InvitationResult, Person, PersonDetail
 import { sessionsTable } from "./admin.ts";
 import { api, ApiError } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
-import { changesIn, eventList } from "./feed.ts";
+import { newestChanges } from "./feed.ts";
+import { setLiveView } from "./live.ts";
 import { hrefs, workspaceHref } from "./routes.ts";
 import { act, avatar, cliLine, copyable, messageOf, notFound, plural, ROLE_TEXT, section, setNotice, table, takeNotice, type Cell, type Page } from "./ui.ts";
 
@@ -312,14 +313,11 @@ export async function renderPerson(page: Page, id: number) {
   }
   if (deleting !== null && deleting !== p.id) deleting = null;
   const shared = liveWorkspaces(p);
-  // Their changes in the workspaces shown, told apart by the id each commit carries (User-Id), or by its author's
-  // email when it has none (history from before, or imported): an email can change, an id can't.
-  const seen = new Set(shared.map((w) => w.slug));
-  const recent = await changesIn(
-    (await page.workspaces()).filter((w) => seen.has(w.slug)),
-    30,
-    page.signal,
-  ).then((r) => r.events.filter((e) => (e.x.trailers["User-Id"] ? e.x.trailers["User-Id"] === String(p.id) : e.x.author.email.toLowerCase() === p.email.toLowerCase())).slice(0, 5));
+  // Their last changes in what this person reads: the server tells them apart by the account each commit is from,
+  // which stays when an email changes (GET /activity?person=, as `fontego activity --person`).
+  const recentOf = (signal: AbortSignal) => api.activity({ person: String(p.id), files: "1", limit: "5" }, signal).then((r) => r.commits);
+  const [first, workspaces] = await Promise.all([recentOf(page.signal), page.workspaces()]);
+  const recent = newestChanges("Recent changes", first, { load: recentOf, workspaces, signal: page.signal });
   if (page.signal.aborted) return;
   document.title = `${nameOf(p)} · ${page.appName}`;
   const self = p.id === page.me.user.id;
@@ -354,9 +352,13 @@ export async function renderPerson(page: Page, id: number) {
         ),
       ),
       admin && sessions.length ? section("Signed in on", sessionsTable(sessions, page.me, (action) => act(page.signal, page.redraw, action))) : null,
-      recent.length ? section("Recent changes", eventList(recent)) : null,
+      recent.el,
       admin ? editForm(page, p) : null,
       admin && !self ? deleteZone(page, p) : null,
     ),
   ]);
+  // A change of theirs that comes in goes on top of their recent changes, marked New; nothing else moves
+  setLiveView((c) => {
+    if (c.commits.length) void recent.refresh();
+  });
 }

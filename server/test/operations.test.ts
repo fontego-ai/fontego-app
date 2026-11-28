@@ -29,6 +29,10 @@ function problems(r: Operation, c: CommandDecl): string[] {
   if (args.some((a) => a.secret && !a.optional)) out.push(`${where}: a secret argument must be optional, so the CLI can ask for it`);
   if (r.access === "serverAdmin" && !c.admin) out.push(`${where}: only server admins can call it, so the command needs admin: true`);
   const templates = outputTemplates(c.output);
+  if ((c.output.kind === "table" || c.output.kind === "lines") && c.output.details) {
+    const { rows, total } = c.output.details;
+    for (const f of [rows, ...(total !== undefined ? [total] : [])]) if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(f)) out.push(`${where}: details "${f}" doesn't name a field`);
+  }
   // A secret never goes into what is printed.
   const vars = new Set(["url", ...args.filter((a) => !a.secret).map((a) => a.name), ...(c.flags ?? []).map((f) => f.name)]);
   for (const t of templates) {

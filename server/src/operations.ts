@@ -1,6 +1,7 @@
 // Every operation of the API, in one list. The router matches their routes in this order.
 
 import { accountOperations } from "./accounts/operations.ts";
+import { activityOperations } from "./activity/operations.ts";
 import { adminOperations } from "./admin/operations.ts";
 import { fileWriteOperations } from "./files/file-operations.ts";
 import { fileOperations } from "./files/operations.ts";
@@ -17,4 +18,4 @@ import { pathOperations } from "./workspaces/path-operations.ts";
 import { workspaceOperations } from "./workspaces/operations.ts";
 
 export const OPERATIONS: Operation[] = [];
-OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...fileOperations, ...fileWriteOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);
+OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...fileOperations, ...fileWriteOperations, ...activityOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);

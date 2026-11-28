@@ -2,7 +2,7 @@
 // notice after an action, the empty picture of a person, and the floating panel a button opens.
 
 import type { Role } from "../../core/src/schemas.ts";
-import type { CategoriesResponse, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { CategoriesResponse, ChangeBy, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { ApiError } from "./api.ts";
 import { h, icon, relativeTime } from "./dom.ts";
 
@@ -38,6 +38,19 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 export const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+/** What a change says of who made it: a commit, a file's last change or a workspace's */
+export interface MadeBy {
+  author: { name: string; email: string };
+  by?: ChangeBy;
+}
+
+/** The person (their account's name of today, else the commit's author), or their agent */
+export function whoOf(c: MadeBy): string {
+  const u = c.by?.user;
+  const name = u ? u.name || u.email : c.author.name || c.author.email;
+  return c.by?.agent ? `${firstName(name)}'s agent` : name;
+}
 
 export const messageOf = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? ` ${e.hint}` : ""}` : "Can't reach the server.");
 
@@ -145,7 +158,9 @@ export function updatedLine(w: WorkspaceInfo, empty: string, cls = ""): HTMLElem
 }
 
 function fillUpdated(el: HTMLElement, w: WorkspaceInfo) {
-  el.textContent = w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${w.updatedBy ? ` by ${w.updatedBy}` : ""}` : (el.dataset.empty ?? "");
+  // "by Ana's agent": who made the last change, as the activity says it
+  const who = w.lastChange ? whoOf(w.lastChange) : w.updatedBy;
+  el.textContent = w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${who ? ` by ${who}` : ""}` : (el.dataset.empty ?? "");
   if (w.updatedAt) el.title = dateTimeText(w.updatedAt);
   else el.removeAttribute("title");
 }

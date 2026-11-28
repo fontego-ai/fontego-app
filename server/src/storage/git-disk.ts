@@ -4,9 +4,19 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Commit, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
-import { git, GitError, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
-import { StaleHeadError, type CommitInput, type Entry, type HistorySource, type ImportedHistory, type KeepFile, type RepoStore } from "./types.ts";
+import type { Commit, CommitFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+import { git, GitError, gitStream, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
+import {
+  StaleHeadError,
+  type CommitInput,
+  type Entry,
+  type HistorySource,
+  type ImportedHistory,
+  type KeepFile,
+  type LogOptions,
+  type RepoStore,
+  type WalkOptions,
+} from "./types.ts";
 
 const MAIN = "refs/heads/main";
 const COMMITTER = { name: "fontego-server", email: "server@fontego.invalid" };
@@ -104,6 +114,85 @@ async function filterExport(input: Uint8Array, keep: KeepFile): Promise<{ out: U
   return { out: Buffer.concat(parts), dropped, commits };
 }
 
+/**
+ * One commit per record. Every field ends in NUL, which a commit message can't hold, so the fields are read by
+ * position and nothing in a message can be mistaken for the next field. With -z, Git ends the format with one more
+ * NUL, then the files (with --raw: ":<old mode> <new mode> <old hash> <new hash> <status>", NUL, the path, NUL).
+ */
+const LOG_FORMAT = "%x1e%H%x00%P%x00%an%x00%ae%x00%aI%x00%B%x00%(trailers:only,unfold,separator=%x1f)%x00";
+const LOG_FIELDS = 7;
+
+/** What `git log` needs to give each commit's files: against the first parent, renames as delete and add. */
+const filesArgs = (files: number | undefined) => (files ? ["--raw", "--no-abbrev", "--no-renames", "--diff-merges=first-parent", "--root"] : []);
+
+/** A revision for git's command line: never something it could read as an option. */
+function revArg(rev: string): string {
+  if (!/^[A-Za-z0-9/_.^~-]+$/.test(rev) || rev.startsWith("-")) throw new Error(`"${rev}" is not a revision.`);
+  return rev;
+}
+
+const FILE_STATUS: Record<string, CommitFile["status"]> = { A: "added", D: "deleted" };
+
+/** Reads the output of `git log` with LOG_FORMAT a piece at a time, and gives each commit as soon as it is whole. */
+async function* parseLog(chunks: AsyncIterable<Uint8Array>, maxFiles: number | undefined): AsyncGenerator<Commit> {
+  const utf8 = new TextDecoder();
+  let pending: Uint8Array = new Uint8Array(0);
+  let fields: string[] | null = null;
+  let current: Commit | null = null;
+  let meta: string | null = null;
+  const cap = maxFiles ?? 0;
+
+  function* take(token: string): Generator<Commit> {
+    if (fields !== null) {
+      fields.push(token);
+      if (fields.length < LOG_FIELDS) return;
+      const [head = "", parents = "", name = "", email = "", date = "", message = "", trailers = ""] = fields;
+      fields = null;
+      current = {
+        commit: head,
+        parents: parents ? parents.split(" ") : [],
+        author: { name, email },
+        date,
+        message: message.trim(),
+        trailers: parseTrailers(trailers.trim()),
+        ...(maxFiles ? { files: [], filesTotal: 0 } : {}),
+      };
+      return;
+    }
+    if (meta !== null) {
+      // ":<old mode> <new mode> <old hash> <new hash> <status>" then this, the path
+      const [, newMode = "", , , status = ""] = meta.split(" ");
+      meta = null;
+      if (current?.files) {
+        current.filesTotal = (current.filesTotal ?? 0) + 1;
+        if (current.files.length < cap) {
+          const s = FILE_STATUS[status[0] ?? ""] ?? "modified";
+          current.files.push(s === "deleted" ? { status: s, path: token } : { status: s, path: token, mode: newMode });
+        }
+      }
+      return;
+    }
+    const t = token.replace(/^\n+/, "");
+    if (t.startsWith("\x1e")) {
+      if (current) yield current;
+      current = null;
+      fields = [t.slice(1)];
+    } else if (t.startsWith(":")) meta = t.slice(1);
+  }
+
+  for await (const chunk of chunks) {
+    const buf = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    let start = 0;
+    for (let nul = buf.indexOf(0, start); nul >= 0; nul = buf.indexOf(0, start)) {
+      yield* take(utf8.decode(buf.subarray(start, nul)));
+      start = nul + 1;
+    }
+    pending = buf.slice(start);
+  }
+  if (pending.length) yield* take(utf8.decode(pending));
+  if (current) yield current;
+}
+
 export class GitDiskStore implements RepoStore {
   readonly kind = "disk";
 
@@ -172,26 +261,23 @@ export class GitDiskStore implements RepoStore {
     return (await git(["cat-file", "blob", hash], { gitDir: this.dir(ws) })).stdout;
   }
 
-  async log(ws: string, opts: { rev: string; path?: string; limit: number }): Promise<Commit[]> {
-    const format = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%B%x00%(trailers:only,unfold,separator=%x1f)%x1e";
-    const args = ["log", `--format=${format}`, `-n${opts.limit}`, opts.rev];
+  async log(ws: string, opts: LogOptions): Promise<Commit[]> {
+    const args = ["log", "-z", `--format=${LOG_FORMAT}`, `-n${Math.max(1, Math.floor(opts.limit))}`, ...filesArgs(opts.files)];
+    if (opts.path && opts.files) args.push("--full-diff");
+    args.push(revArg(opts.rev));
     if (opts.path) args.push("--", opts.path);
-    const out = await gitText(args, { gitDir: this.dir(ws) });
-    return out
-      .split("\x1e")
-      .map((r) => r.replace(/^\n/, ""))
-      .filter((r) => r.length > 0)
-      .map((rec) => {
-        const [commit = "", parents = "", name = "", email = "", date = "", message = "", trailers = ""] = rec.split("\0");
-        return {
-          commit,
-          parents: parents ? parents.split(" ") : [],
-          author: { name, email },
-          date,
-          message: message.trim(),
-          trailers: parseTrailers(trailers.trim()),
-        };
-      });
+    const out: Commit[] = [];
+    for await (const c of parseLog(gitStream(args, { gitDir: this.dir(ws) }), opts.files)) out.push(c);
+    return out;
+  }
+
+  walk(ws: string, opts: WalkOptions): AsyncIterable<Commit> {
+    const args = ["log", "-z", `--format=${LOG_FORMAT}`, ...filesArgs(opts.files)];
+    if (opts.firstParent) args.push("--first-parent");
+    if (opts.reverse) args.push("--reverse");
+    args.push(revArg(opts.rev));
+    if (opts.not) args.push(`^${revArg(opts.not)}`);
+    return parseLog(gitStream(args, { gitDir: this.dir(ws) }), opts.files);
   }
 
   async diff(ws: string, from: string | null, to: string): Promise<SyncChange[]> {

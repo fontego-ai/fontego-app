@@ -3,6 +3,7 @@
 
 import {
   ChangeSetBody,
+  FILES_PER_CHANGE,
   FileQuery,
   HistoryQuery,
   looksLikeText,
@@ -13,19 +14,22 @@ import {
   SyncQuery,
   TreeQuery,
   type ChangeSetResult,
+  type Commit,
+  type HistoryResponse,
+  type LastChange,
   type SyncResponse,
   type TreeResponse,
 } from "@fontego/core";
+import { byOf, FILE_LINES, lastChangeOf, present, WHO } from "../activity/changes.ts";
 import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { reply } from "../http/respond.ts";
 import { answer, operation } from "../http/operation.ts";
+import { isOn } from "../http/query.ts";
 import { writeChanges } from "./write.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
-
-const isOn = (v: string | undefined) => v === "1" || v === "true";
 
 function asPath(raw: string): string {
   try {
@@ -61,7 +65,7 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/tree",
-    summary: "The files and folders in a folder (recursive=1 for everything below it)",
+    summary: "The files and folders in a folder (recursive=1 for everything below it; last=1 with when each last changed)",
     access: { workspace: "reader" },
     query: TreeQuery,
     cli: {
@@ -73,6 +77,7 @@ export const fileOperations = [
         flags: [
           { name: "recursive", short: "r", type: "boolean", to: "query.recursive", description: "Every file below the folder" },
           { name: "rev", type: "string", to: "query.rev", value: "REV", description: "As it was at this commit" },
+          { name: "last", type: "boolean", to: "query.last", description: "When each one last changed, who changed it and why" },
         ],
         output: {
           kind: "table",
@@ -80,8 +85,12 @@ export const fileOperations = [
           columns: [
             { header: "PATH", value: "{path}{type|map:tree=/}" },
             { header: "SIZE", value: "{size|bytes}" },
-            { header: "DESCRIPTION", value: "{description}" },
+            { header: "DESCRIPTION", value: "{description}", optional: true },
+            { header: "LAST CHANGE", value: "{last.date|datetime}", optional: true },
+            { header: "BY", value: "{last.by.user.name|or:last.author.name|or:last.author.email}", optional: true },
+            { header: "MESSAGE", value: "{last.subject}", optional: true },
           ],
+          footer: ["{lastComplete|map:false=Some entries have no last change yet: the history is longer than one call reads. Ask again to read on.}"],
           empty: "(empty)",
         },
       },
@@ -90,7 +99,7 @@ export const fileOperations = [
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       const r = await revision(ctx, slug, query.rev);
-      if (!r) return { rev: null, entries: [] };
+      if (!r) return { rev: null, entries: [], ...(isOn(query.last) ? { last: null, lastComplete: true } : {}) };
       const prefix = asPrefix(query.path);
       const entries = await ctx.repos.tree(slug, r, prefix, isOn(query.recursive));
       // A listing that reaches the top says what goes in each top-level folder that has a line (workspaces/folders.ts).
@@ -101,7 +110,15 @@ export const fileOperations = [
           if (description) e.description = description;
         }
       }
-      return { rev: r, entries };
+      if (!isOn(query.last)) return { rev: r, entries };
+      // One walk for the folder and all its entries; the head's is kept for the next call.
+      const { of, complete } = await ctx.lastChanges.find(slug, r, [prefix, ...entries.map((e) => e.path)], { keep: !query.rev });
+      const by = byOf(ctx.db, slug, [...new Set(of.values())]);
+      const last = (path: string): LastChange | null => {
+        const c = of.get(path);
+        return c ? lastChangeOf(c, by.get(c.commit)!) : null;
+      };
+      return { rev: r, entries: entries.map((e) => ({ ...e, last: last(e.path) })), last: last(prefix), lastComplete: complete };
     },
   }),
 
@@ -148,7 +165,7 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/history",
-    summary: "Commits, newest first, of the workspace or of one path",
+    summary: "Commits, newest first, of the workspace or of one path, with who made each (files=1: and their files)",
     access: { workspace: "reader" },
     query: HistoryQuery,
     cli: {
@@ -157,26 +174,33 @@ export const fileOperations = [
         summary: "History, newest first",
         group: "Explore",
         args: [WORKSPACE, { name: "PATH", to: "query.path", optional: true, description: "Only changes to this file or folder" }],
-        flags: [{ name: "limit", type: "number", to: "query.limit", value: "N", default: 20, description: "How many commits (default 20)" }],
+        flags: [
+          { name: "limit", type: "number", to: "query.limit", value: "N", default: 20, description: "How many commits (default 20)" },
+          { name: "files", type: "boolean", to: "query.files", description: "The files each commit changed" },
+        ],
         output: {
           kind: "table",
           rows: "commits",
           columns: [
             { header: "COMMIT", value: "{commit|short}" },
             { header: "DATE", value: "{date|datetime}" },
-            { header: "AUTHOR", value: "{author.name|or:author.email}" },
+            { header: "WHO", value: WHO },
+            { header: "AGENT", value: "{by.agent}", optional: true },
             { header: "MESSAGE", value: "{message|firstLine}" },
           ],
+          details: FILE_LINES,
           empty: "(no history yet)",
         },
       },
     },
+    answers: answer<HistoryResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       const r = await revision(ctx, slug, query.rev);
       if (!r) return { commits: [] };
       const path = asPrefix(query.path) || undefined;
-      return { commits: await ctx.repos.log(slug, { rev: r, path, limit: limit(query.limit, 50, 500) }) };
+      const commits: Commit[] = await ctx.repos.log(slug, { rev: r, path, limit: limit(query.limit, 50, 500), ...(isOn(query.files) ? { files: FILES_PER_CHANGE } : {}) });
+      return { commits: present(ctx.db, slug, commits, ctx.pathRules.hidden(workspace.row)) };
     },
   }),
 

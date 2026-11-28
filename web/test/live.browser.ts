@@ -71,19 +71,19 @@ async function waitFor(cond: () => boolean | Promise<boolean>, what: string, ms 
 test("a change on Activity comes in on top, marked New; the filters and the scroll stay", async () => {
   const { context, page } = await signedIn(ana.token, "#/activity");
   try {
-    await page.locator(".commits li").first().waitFor();
+    await page.locator(".commits > li").first().waitFor();
     await page.locator("#f-kind").selectOption("people");
     await page.locator("#f-kind").focus();
-    const before = await page.locator(".commits li").count();
+    const before = await page.locator(".commits > li").count();
     await write(bea.token, "team", "notes/live.md", "now\n", "Add the live notes");
-    const row = page.locator(".commits li.fresh", { hasText: "Add the live notes" });
+    const row = page.locator(".commits > li.fresh", { hasText: "Add the live notes" });
     await row.waitFor();
     expect(await row.locator(".badge.new").textContent()).toBe("New");
-    expect(await page.locator(".commits li").count()).toBe(before + 1);
+    expect(await page.locator(".commits > li").count()).toBe(before + 1);
     expect(await page.locator("#f-kind").inputValue()).toBe("people");
     expect(String(await page.evaluate("document.activeElement && document.activeElement.id"))).toBe("f-kind");
     // What was there before isn't new
-    expect(await page.locator(".commits li.fresh").count()).toBe(1);
+    expect(await page.locator(".commits > li.fresh").count()).toBe(1);
   } finally {
     await context.close();
   }
@@ -218,11 +218,11 @@ test("one connection per browser, however many tabs; when its tab closes, anothe
     expect(server.ctx.live.streams.count(ana.id, "person")).toBe(1);
     // Every tab hears, from the one that listens
     await write(bea.token, "team", "notes/tabs.md", "tabs\n", "For every tab");
-    await second.locator(".commits li.fresh", { hasText: "For every tab" }).waitFor();
+    await second.locator(".commits > li.fresh", { hasText: "For every tab" }).waitFor();
     await page.close(); // the one that had the connection
     await waitFor(() => server.ctx.live.streams.count(ana.id, "person") === 1, "another tab to take over");
     await write(bea.token, "team", "notes/tabs2.md", "tabs\n", "After the first tab closed");
-    await second.locator(".commits li.fresh", { hasText: "After the first tab closed" }).waitFor();
+    await second.locator(".commits > li.fresh", { hasText: "After the first tab closed" }).waitFor();
   } finally {
     await context.close();
   }
@@ -231,10 +231,10 @@ test("one connection per browser, however many tabs; when its tab closes, anothe
 test("after a cut, what happened meanwhile comes in, marked New", async () => {
   const { context, page } = await signedIn(ana.token, "#/activity");
   try {
-    await page.locator(".commits li").first().waitFor();
+    await page.locator(".commits > li").first().waitFor();
     server.ctx.live.streams.end(ana.id);
     await write(bea.token, "team", "notes/cut.md", "while cut\n", "Written during the cut");
-    await page.locator(".commits li.fresh", { hasText: "Written during the cut" }).waitFor();
+    await page.locator(".commits > li.fresh", { hasText: "Written during the cut" }).waitFor();
     await waitFor(() => server.ctx.live.streams.count(ana.id, "person") === 1, "the page to listen again");
   } finally {
     await context.close();
@@ -244,7 +244,7 @@ test("after a cut, what happened meanwhile comes in, marked New", async () => {
 test("a hidden tab doesn't draw; seen again, it catches up", async () => {
   const { context, page } = await signedIn(ana.token, "#/activity");
   try {
-    await page.locator(".commits li").first().waitFor();
+    await page.locator(".commits > li").first().waitFor();
     // As when the person switches to another tab, and back
     const setHidden = (hidden: boolean) =>
       page.evaluate(`
@@ -255,9 +255,9 @@ test("a hidden tab doesn't draw; seen again, it catches up", async () => {
     await setHidden(true);
     await write(bea.token, "team", "notes/hidden.md", "x\n", "While nobody looked");
     await Bun.sleep(800);
-    expect(await page.locator(".commits li", { hasText: "While nobody looked" }).count()).toBe(0);
+    expect(await page.locator(".commits > li", { hasText: "While nobody looked" }).count()).toBe(0);
     await setHidden(false);
-    await page.locator(".commits li.fresh", { hasText: "While nobody looked" }).waitFor();
+    await page.locator(".commits > li.fresh", { hasText: "While nobody looked" }).waitFor();
   } finally {
     await context.close();
   }

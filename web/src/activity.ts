@@ -1,50 +1,37 @@
-// Activity, in the sidebar: every change in the workspaces someone sees, newest first and by day, by people and by
-// their agents. It is each workspace's history, put together.
+// Activity, in the sidebar: every change in the workspaces someone reads, newest first and by day, by people and by
+// their agents, a page at a time: GET /v1/activity, as `fontego activity`.
 
+import { api } from "./api.ts";
 import { append, clear, h } from "./dom.ts";
-import { changesIn, feed, freshOnes, type FeedFilter } from "./feed.ts";
+import { activityQuery, feed, fileHrefIn, type FeedFilter } from "./feed.ts";
 import { hereMark } from "./here.ts";
 import { setLiveView } from "./live.ts";
-import { button, takeNotice, type Page } from "./ui.ts";
+import { loadPeople } from "./people.ts";
+import { takeNotice, type Page } from "./ui.ts";
 
 /** Kept while moving around, as in a workspace's Activity tab */
 const filter: FeedFilter = { kind: "all", who: "", ws: "" };
-/** How many changes each workspace gives; Show older changes asks for more, up to the 500 the API gives at most */
-let limit = 30;
-const MAX = 500;
+const PAGE = 30;
 
 export async function renderActivity(page: Page) {
   const { main, signal } = page;
   document.title = `Activity · ${page.appName}`;
-  const workspaces = await page.workspaces();
-  const { events, more } = await changesIn(workspaces, limit, signal);
-  if (signal.aborted) return;
-  const { form, list, update } = feed(events, filter, { workspaces, empty: "Changes show here as people and their agents make them." });
-  // Changes that come in while the page is open go on top, marked New; the filters and the scroll stay.
-  let shown = events;
-  const fresh = new Set<string>();
-  let queue = Promise.resolve();
-  setLiveView(() => {
-    queue = queue.then(async () => {
-      const now = await changesIn(await page.workspaces(), limit, signal).catch(() => null);
-      if (!now || signal.aborted) return;
-      freshOnes(shown, now.events, fresh);
-      shown = now.events;
-      update(now.events, fresh);
-    });
+  const [workspaces, people] = await Promise.all([page.workspaces(), loadPeople(signal)]);
+  const { form, list, refresh } = await feed(filter, {
+    load: (f, cursor, s) => api.activity({ ...activityQuery(f, cursor), files: "1", limit: String(PAGE) }, s),
+    people: people.map((p): [string, string] => [String(p.id), p.name || p.email]),
+    workspaces,
+    fileHref: (c, path) => (c.workspace ? fileHrefIn(c.workspace)(path) : null),
+    empty: "Changes show here as people and their agents make them.",
+    signal,
+    command: (f) =>
+      ["fontego activity", f.kind !== "all" ? `--${f.kind}` : "", f.who ? `--person ${people.find((p) => String(p.id) === f.who)?.email ?? f.who}` : "", f.ws ? `--workspace ${f.ws}` : "", "--files"]
+        .filter(Boolean)
+        .join(" "),
   });
-  const older =
-    more && limit < MAX
-    ? h(
-        "p",
-        { class: "more-changes" },
-        button("Show older changes", async (b) => {
-          b.disabled = true;
-          limit = Math.min(MAX, limit * 2);
-          await page.redraw();
-        }),
-      )
-    : null;
+  if (signal.aborted) return;
+  // Changes that come in while the page is open go on top, marked New; the filters, what was loaded and the scroll stay.
+  setLiveView(() => void refresh());
   clear(main);
   append(main, [
     h(
@@ -58,6 +45,6 @@ export async function renderActivity(page: Page) {
       ),
     ),
     takeNotice(),
-    h("div", { class: "history" }, hereMark("all"), form, list, older),
+    h("div", { class: "history" }, hereMark("all"), form, list),
   ]);
 }

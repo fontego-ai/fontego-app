@@ -7,11 +7,13 @@
 // creating the workspace again takes it over and starts afresh, and a server admin can delete it.
 
 import type { Database } from "bun:sqlite";
-import { WORKSPACE_SLUG, type Role, type WorkspaceInfo } from "@fontego/core";
+import { WORKSPACE_SLUG, type Commit, type Role, type WorkspaceInfo } from "@fontego/core";
+import { gateWriters, lastChangeOf, whoMade, type GateWriter } from "../activity/changes.ts";
+import { commitOf, writerOfRow } from "../activity/history.ts";
+import type { Context } from "../context.ts";
 import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
 import { notFound } from "../errors.ts";
-import type { RepoStore } from "../storage/types.ts";
 
 export interface WorkspaceRow {
   id: number;
@@ -181,6 +183,19 @@ export class Workspaces {
     return this.db.query("SELECT * FROM workspaces WHERE creating IS NULL ORDER BY archived, category, slug").all() as WorkspaceRow[];
   }
 
+  /**
+   * The workspaces someone can read, in one query: a server admin, every one; anyone else, those they are a member of.
+   * Archived ones only when asked for, and then a member's too: they can still read it (the activity's archived=1),
+   * although no list but a server admin's shows it (visibleTo).
+   */
+  readableBy(user: { id: number; isAdmin: boolean }, archived: boolean): WorkspaceRow[] {
+    const live = archived ? "" : " AND w.archived = 0";
+    if (user.isAdmin) return this.db.query(`SELECT * FROM workspaces w WHERE w.creating IS NULL${live} ORDER BY w.slug`).all() as WorkspaceRow[];
+    return this.db
+      .query(`SELECT w.* FROM workspaces w JOIN members m ON m.workspace_id = w.id WHERE m.user_id = ? AND w.creating IS NULL${live} ORDER BY w.slug`)
+      .all(user.id) as WorkspaceRow[];
+  }
+
   setArchived(id: number, archived: boolean) {
     this.db.query("UPDATE workspaces SET archived = ?, archived_at = ? WHERE id = ?").run(archived ? 1 : 0, archived ? now() : null, id);
   }
@@ -228,20 +243,48 @@ export class Workspaces {
   }
 }
 
-/** A workspace as the API shows it, with its head and last change. */
-export async function workspaceInfo(repos: RepoStore, row: WorkspaceRow, role: Role | null): Promise<WorkspaceInfo> {
-  const head = await repos.head(row.slug);
-  const last = head ? (await repos.log(row.slug, { rev: head, limit: 1 }))[0] : undefined;
-  return {
-    slug: row.slug,
-    name: row.name,
-    description: row.description,
-    category: row.category,
-    createdAt: row.created_at,
-    head,
-    role,
-    updatedAt: last?.date ?? null,
-    updatedBy: last ? last.author.name || last.author.email : null,
-    ...(row.archived && row.archived_at ? { archivedAt: row.archived_at } : {}),
-  };
+/**
+ * Workspaces as the API shows them, with their head and last change: from the commit index, in a few queries for the
+ * whole list, and from Git only for one the index hasn't caught up with yet (activity/history.ts).
+ */
+export async function workspaceInfos(ctx: Context, items: Array<{ row: WorkspaceRow; role: Role | null }>): Promise<WorkspaceInfo[]> {
+  const indexed = ctx.history.heads(items.map((i) => i.row));
+  const ends: Array<{ head: string | null; last: Commit | null; writer: GateWriter | null }> = [];
+  for (const { row } of items) {
+    const known = indexed.get(row.id);
+    if (known) {
+      ends.push({ head: known.head, last: known.last && commitOf(known.last, false), writer: known.last && writerOfRow(known.last) });
+      continue;
+    }
+    // One at a time: right after a start, before the catch-up has checked them, that may be many of them
+    const head = await ctx.repos.head(row.slug);
+    const last = head ? ((await ctx.repos.log(row.slug, { rev: head, limit: 1 }))[0] ?? null) : null;
+    ends.push({ head, last, writer: last ? (gateWriters(ctx.db, row.slug, [last]).get(last.commit) ?? null) : null });
+  }
+  const changed = ends.filter((e) => e.last);
+  const by = whoMade(ctx.db, changed.map((e) => ({ writer: e.writer, authorEmail: e.last!.author.email })));
+  const byCommit = new Map(changed.map((e, i) => [e, by[i]!]));
+  return items.map(({ row, role }, i) => {
+    const { head, last } = ends[i]!;
+    const lastChange = last ? lastChangeOf(last, byCommit.get(ends[i]!)!) : null;
+    const who = lastChange?.by.user;
+    return {
+      slug: row.slug,
+      name: row.name,
+      description: row.description,
+      category: row.category,
+      createdAt: row.created_at,
+      head,
+      role,
+      updatedAt: last?.date ?? null,
+      updatedBy: last ? (who ? who.name || who.email : last.author.name || last.author.email) : null,
+      lastChange,
+      ...(row.archived && row.archived_at ? { archivedAt: row.archived_at } : {}),
+    };
+  });
+}
+
+/** One workspace as the API shows it, with its head and last change. */
+export async function workspaceInfo(ctx: Context, row: WorkspaceRow, role: Role | null): Promise<WorkspaceInfo> {
+  return (await workspaceInfos(ctx, [{ row, role }]))[0]!;
 }

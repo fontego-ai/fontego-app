@@ -5,12 +5,12 @@ import type { Role } from "../../../core/src/schemas.ts";
 import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { h, relativeTime } from "../dom.ts";
-import { feed, freshOnes, type FeedEvent, type FeedFilter } from "../feed.ts";
+import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedList } from "../feed.ts";
 import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
 import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { fileCount } from "./explorer.ts";
-import { agentMark, manages, type WorkspaceContext } from "./views.ts";
+import { manages, type WorkspaceContext } from "./views.ts";
 
 export interface PanelData {
   members: Member[];
@@ -23,7 +23,6 @@ export interface PanelData {
 /** As long as core's MAX_FOLDER_DESCRIPTION (the server checks it too) */
 const MAX_FOLDER_DESCRIPTION = 300;
 
-const firstLine = (m: string) => m.split("\n")[0] || "(no message)";
 const ROLES: Role[] = ["reader", "editor", "admin"];
 
 function roleSelect(attrs: Record<string, string>, selected: Role): HTMLSelectElement {
@@ -88,20 +87,41 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
 // --- Activity: every change, newest first, by day; or only the open file's ---
 
 const filters = new Map<string, FeedFilter>();
+/** A file's history comes whole: its last changes, filtered here */
+const FILE_HISTORY = 100;
+const PAGE = 30;
 
 /** The Activity tab drawn now, so changes that come in go on top of it (refreshPanel) */
-let shownActivity: { slug: string; only: string | null; events: FeedEvent[]; fresh: Set<string>; update: (e: FeedEvent[], fresh: ReadonlySet<string>) => void } | null = null;
+let shownActivity: { slug: string; feed: FeedList } | null = null;
 
-const HISTORY = 100;
-
-async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (href: string) => void): Promise<Node[]> {
+async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, navigate: (href: string) => void): Promise<Node[]> {
+  const slug = c.w.slug;
   const only = c.loc.only && c.loc.path ? c.loc.path : null;
-  const commits = await api.history(c.w.slug, only, signal, HISTORY);
-  const f = filters.get(c.w.slug) ?? { kind: "all", who: "", ws: "" };
-  filters.set(c.w.slug, f);
-  const events = commits.map((x) => ({ x }));
-  const { form, list, update } = feed(events, f, { empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them." });
-  shownActivity = { slug: c.w.slug, only, events, fresh: new Set(), update };
+  const f = filters.get(slug) ?? { kind: "all", who: "", ws: "" };
+  filters.set(slug, f);
+  const shown = await feed(f, {
+    // One file's history comes from /history, whole: `fontego log` has no filters, so neither has the list
+    load: only
+      ? async (_, __, s) => ({ commits: await api.history(slug, only, s, FILE_HISTORY, true), next: null })
+      : (f, cursor, s) => api.activity({ ...activityQuery(f, cursor), workspace: slug, files: "1", limit: String(PAGE) }, s),
+    filters: !only,
+    people: d.members.map((m): [string, string] => [String(m.userId), m.name || m.email]),
+    // A file still in the workspace opens there
+    fileHref: (_, path) => (c.tree.files.some((n) => n.path === path) ? c.href({ path, search: null }) : null),
+    empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them.",
+    signal,
+    command: (f) =>
+      [
+        only ? `fontego log ${slug} ${only} --limit ${FILE_HISTORY}` : `fontego activity --workspace ${slug}`,
+        !only && f.kind !== "all" ? `--${f.kind}` : "",
+        !only && f.who ? `--person ${d.members.find((m) => String(m.userId) === f.who)?.email ?? f.who}` : "",
+        "--files",
+      ]
+        .filter(Boolean)
+        .join(" "),
+  });
+  shownActivity = { slug, feed: shown };
+  const { form, list } = shown;
   return [
     h(
       "div",
@@ -125,15 +145,11 @@ async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (hre
  * filters; About is drawn again (it has nothing to type in). Access, Security and Settings stay as they are, so
  * nothing typed there is lost. False when the tab has nothing to bring up to date.
  */
-export async function refreshPanel(c: WorkspaceContext, signal: AbortSignal): Promise<boolean> {
+export async function refreshPanel(c: WorkspaceContext): Promise<boolean> {
   const a = shownActivity;
   if (c.loc.tab !== "activity" || !a || a.slug !== c.w.slug) return c.loc.tab === "about";
-  const commits = await api.history(a.slug, a.only, signal, HISTORY);
-  if (signal.aborted || shownActivity !== a) return false;
-  const events = commits.map((x) => ({ x }));
-  freshOnes(a.events, events, a.fresh);
-  a.events = events;
-  a.update(events, a.fresh);
+  // The list stops by itself when the page goes
+  await a.feed.refresh();
   return false;
 }
 
@@ -550,7 +566,7 @@ export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]>
 export async function panel(c: WorkspaceContext, d: PanelData, signal: AbortSignal, navigate: (href: string) => void, redraw: () => void): Promise<Node[]> {
   switch (c.loc.tab) {
     case "activity":
-      return activity(c, signal, navigate);
+      return activity(c, d, signal, navigate);
     case "access":
       return access(c, d, signal);
     case "security":

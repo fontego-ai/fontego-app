@@ -110,3 +110,7 @@ the person and of their session or token (`User-Id`, `Session-Id`, `Token-Id`). 
 the commit is in (a full disk, a crash), the write still stands, and its row is rebuilt from those ids before the
 next write to that workspace and when the server starts. A workspace imported with its history counts as one change
 of whoever imported it; the commits it brought keep their own authors.
+
+Anyone can see the changes in the workspaces they read, by person too (`fontego activity --person EMAIL`): the change
+log is what tells them apart by account, so a change keeps its person when their email changes
+([History and activity](/guides/activity/)).

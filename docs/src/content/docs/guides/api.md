@@ -54,6 +54,11 @@ Errors come as:
 | 429 | too many anonymous calls or failed sign-ins from your address |
 | 503 | the server is busy checking passwords; try again |
 
+Lists that go by date come a page at a time. `GET /v1/activity` answers with `next`: pass it as `cursor` for the
+older ones, until it is `null`. A cursor only says where a page ends, so changes that come in meanwhile never move the
+pages already read; one with an older date (a history imported meanwhile) lands among them, and shows from the newest
+page again.
+
 Every answer carries a `fontego-commands` header with the version of the server's commands, so a client knows when its
 saved copy is stale.
 

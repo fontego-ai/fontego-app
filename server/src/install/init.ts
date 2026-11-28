@@ -137,7 +137,7 @@ export async function runInit(ctx: Context, plan: InitPlan): Promise<InitReport>
   if (plan.workspace && source) {
     const existing = ctx.workspaces.get(plan.workspace.slug);
     if (existing) {
-      workspace = { ...(await workspaceInfo(ctx.repos, existing, "admin")), created: false };
+      workspace = { ...(await workspaceInfo(ctx, existing, "admin")), created: false };
       notes.push(`Workspace ${existing.slug} already exists; it was left as it is.`);
     } else {
       const { row, imported } = await createWorkspace(ctx, plan.workspace.slug, plan.workspace, source, {
@@ -146,7 +146,7 @@ export async function runInit(ctx: Context, plan: InitPlan): Promise<InitReport>
         client: "fontego-server",
         agent: null,
       });
-      workspace = { ...(await workspaceInfo(ctx.repos, row, "admin")), created: true, imported };
+      workspace = { ...(await workspaceInfo(ctx, row, "admin")), created: true, imported };
     }
   }
 

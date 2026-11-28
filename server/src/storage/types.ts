@@ -48,6 +48,29 @@ export interface ImportedHistory {
   rewritten: boolean;
 }
 
+/** The newest commits from `rev`, maybe only those that change `path`. */
+export interface LogOptions {
+  rev: string;
+  /** Only commits that change this file or folder; each still brings all its files */
+  path?: string;
+  limit: number;
+  /** Each commit's files, at most this many (the rest are counted in filesTotal) */
+  files?: number;
+}
+
+/** A history read one commit at a time. */
+export interface WalkOptions {
+  rev: string;
+  /** Leave out this commit and everything it reaches: what came after it */
+  not?: string;
+  /** Only the line the head moved along: first parents */
+  firstParent?: boolean;
+  /** Oldest first */
+  reverse?: boolean;
+  /** Each commit's files, at most this many (the rest are counted in filesTotal) */
+  files?: number;
+}
+
 export interface RepoStore {
   readonly kind: string;
   create(ws: string): Promise<void>;
@@ -62,7 +85,16 @@ export interface RepoStore {
   tree(ws: string, rev: string, prefix: string, recursive: boolean): Promise<TreeEntry[]>;
   hasBlob(ws: string, hash: string): Promise<boolean>;
   readBlob(ws: string, hash: string): Promise<Uint8Array>;
-  log(ws: string, opts: { rev: string; path?: string; limit: number }): Promise<Commit[]>;
+  /**
+   * Commits, newest first. With `files`, each brings what it changed against its first parent (a merge: what it
+   * brought), in the same read: never a call per commit.
+   */
+  log(ws: string, opts: LogOptions): Promise<Commit[]>;
+  /**
+   * A whole history, one commit at a time, without holding it: for indexing it, or for finding the last change of
+   * many paths. Whoever reads stops when they have enough, and the reading stops with them.
+   */
+  walk(ws: string, opts: WalkOptions): AsyncIterable<Commit>;
   /** What changed between two commits; from=null means the full tree of "to" */
   diff(ws: string, from: string | null, to: string): Promise<SyncChange[]>;
   grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]>;

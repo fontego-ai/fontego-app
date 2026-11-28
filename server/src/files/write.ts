@@ -97,6 +97,8 @@ export async function writeChanges(
       ctx.audit.unrecorded.add(slug);
       console.error(`change log of ${slug}: ${result.commit} is written but not logged (${(e as Error).message}); its row will be rebuilt from the commit`);
     }
+    // The commit goes into the activity before anyone hears of it, so whoever gets the event finds it there
+    await indexHistory(ctx, slug);
     notifyLive(() => ctx.live.bus.publish({
       type: "commit",
       workspace: slug,
@@ -120,7 +122,7 @@ export async function writeChanges(
  * one action of the importer, at the head. If the row can't be written the import fails, and with it the workspace.
  * No live event: nobody sees the workspace until it is published, and then its people hear of it as a whole.
  */
-export function recordCommit(
+export async function recordCommit(
   ctx: Context,
   slug: string,
   commit: string,
@@ -129,6 +131,20 @@ export function recordCommit(
   who: Writer,
 ) {
   ctx.audit.recordChange({ workspace: slug, commit, parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: changes });
+  await indexHistory(ctx, slug);
+}
+
+/**
+ * Brings the workspace's commits in the activity up to what was just written, before the live event goes out, so
+ * whoever gets the event finds it there. A failure doesn't undo the write: the activity says the workspace is behind,
+ * and it is read again later (activity/history.ts).
+ */
+export async function indexHistory(ctx: Context, slug: string) {
+  try {
+    await ctx.history.catchUp(slug);
+  } catch (e) {
+    console.error(`history of ${slug}: ${(e as Error).message}; it will be read again later`);
+  }
 }
 
 /**

@@ -9,7 +9,7 @@ import { ApiError, badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
 import { everyWorkspaceChanged, workspacesChanged } from "../live/live.ts";
 import { sessionColumns } from "../sessions/operations.ts";
-import { workspaceInfo, type WorkspaceRow } from "../workspaces/workspaces.ts";
+import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
 const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's (their email or id)" } as const;
 const GROUP = "Server admin";
@@ -269,9 +269,9 @@ export const adminOperations = [
       },
     },
     handler: async ({ ctx }): Promise<{ workspaces: AdminWorkspace[] }> => {
-      const out: AdminWorkspace[] = [];
-      for (const w of ctx.workspaces.listAll()) out.push({ ...(await workspaceInfo(ctx.repos, w, "admin")), members: ctx.workspaces.members(w.id).length });
-      return { workspaces: out };
+      const all = ctx.workspaces.listAll();
+      const infos = await workspaceInfos(ctx, all.map((row) => ({ row, role: "admin" as const })));
+      return { workspaces: infos.map((info, i) => ({ ...info, members: ctx.workspaces.members(all[i]!.id).length })) };
     },
   }),
 
@@ -296,7 +296,7 @@ export const adminOperations = [
         ctx.workspaces.setArchived(row.id, true);
         workspacesChanged(ctx, row.slug);
       }
-      return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
+      return workspaceInfo(ctx, ctx.workspaces.get(row.slug)!, "admin");
     },
   }),
 
@@ -321,7 +321,7 @@ export const adminOperations = [
         ctx.workspaces.setArchived(row.id, false);
         workspacesChanged(ctx, row.slug);
       }
-      return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
+      return workspaceInfo(ctx, ctx.workspaces.get(row.slug)!, "admin");
     },
   }),
 
