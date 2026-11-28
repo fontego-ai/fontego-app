@@ -14,6 +14,7 @@ import type { Database } from "bun:sqlite";
 import { MAX_PATH_PATTERNS, matchPath, pathPatternError, patternReachesBelow, type PathRule, type Role } from "@fontego/core";
 import { ApiError, badRequest } from "../errors.ts";
 import type { Settings } from "../settings/settings.ts";
+import { instructionsOf } from "./instructions.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
 export type PathKind = PathRule["kind"];
@@ -36,11 +37,13 @@ export class PathRules {
     return { patterns: (this.settings.get(`paths.${kind}`) as string[] | null) ?? [], from: "instance" };
   }
 
+  /** Both lists, and then the files the workspace names as its instructions for agents, which are protected too. */
   list(row: WorkspaceRow): PathRule[] {
-    return (["protected", "rejected"] as const).flatMap((kind) => {
+    const lists = (["protected", "rejected"] as const).flatMap((kind) => {
       const { patterns, from } = this.of(row, kind);
       return patterns.map((pattern) => ({ kind, pattern, from }));
     });
+    return [...lists, ...instructionsOf(row).map((pattern) => ({ kind: "protected" as const, pattern, from: "instructions" as const }))];
   }
 
   /** Adds a pattern; a workspace on the instance's default gets its own list, starting from that default. */
@@ -68,11 +71,13 @@ export class PathRules {
   /**
    * The check every write to this workspace goes through, for someone with this role in it. `scoped`: the write comes
    * with a token or a connected app, which never writes a protected path, whoever its person is (its role is capped
-   * below admin).
+   * below admin). The files the workspace names as its instructions for agents are protected as well, whatever the
+   * lists say: what every agent there is told to read is written by its admins only.
    */
   guard(row: WorkspaceRow, role: Role, opts: { scoped?: "token" | "app" } = {}): PathGuard {
     const rejected = this.of(row, "rejected").patterns;
     const protectedPaths = this.of(row, "protected").patterns;
+    const instructions = instructionsOf(row);
     // A symlink also stands for every path below it on the machines that sync it.
     const hit = (patterns: string[], path: string, symlink: boolean) => patterns.find((p) => matchPath(p, path) || (symlink && patternReachesBelow(p, path)));
     const where = `fontego workspace paths ${row.slug}`;
@@ -89,15 +94,17 @@ export class PathRules {
       }
       if (role === "admin") return;
       const guarded = reject ?? hit(protectedPaths, path, symlink);
-      if (guarded) {
+      const told = guarded ? undefined : hit(instructions, path, symlink);
+      if (guarded || told) {
+        const why = guarded ? `It matches "${guarded}" (${where}).` : `It is one of the workspace's instructions for agents (fontego workspace info ${row.slug}).`;
         throw new ApiError(
           422,
           "path_protected",
           `Only an admin of "${row.slug}" can ${how === "write" ? "write" : "delete or move"} ${path}: it is a protected path.`,
           opts.scoped
-            ? `It matches "${guarded}" (${where}). ${opts.scoped === "app" ? "A connected app" : "A token"} never writes a protected path: sign in as yourself to make this change, if you are an admin of "${row.slug}".`
-            : `It matches "${guarded}" (${where}). Ask an admin of the workspace to make this change.`,
-          { path, pattern: guarded },
+            ? `${why} ${opts.scoped === "app" ? "A connected app" : "A token"} never writes a protected path: sign in as yourself to make this change, if you are an admin of "${row.slug}".`
+            : `${why} Ask an admin of the workspace to make this change.`,
+          { path, pattern: (guarded ?? told)! },
         );
       }
     };

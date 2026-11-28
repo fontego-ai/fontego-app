@@ -19,7 +19,7 @@ const rulesTable: CommandOutput = {
   columns: [
     { header: "KIND", value: "{kind}" },
     { header: "PATTERN", value: "{pattern}" },
-    { header: "FROM", value: "{from|map:workspace=this workspace,instance=instance default}" },
+    { header: "FROM", value: "{from|map:workspace=this workspace,instance=instance default,instructions=instructions for agents}" },
   ],
   empty: "(nothing protected or rejected)",
 };

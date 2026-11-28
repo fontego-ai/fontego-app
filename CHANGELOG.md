@@ -4,6 +4,17 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
+## Unreleased
+
+### Agents
+
+- **A workspace's instructions for agents.** Its admins name up to five files, such as an `AGENTS.md` or a guide for
+  the team's agents, for every agent to read before working in it (`fontego workspace edit WS --instructions`, or
+  Settings › Instructions for agents). They come with the workspace (`fontego info`, `workspace_info`), and the MCP
+  tells every agent that connects, claude.ai's too, to read them first and follow them for that workspace's work.
+  Naming a file protects it: only the workspace's admins write it.
+- The database goes to schema version 21: a 0.1.0 server won't open it again.
+
 ## 0.1.0
 
 The first public version. Made and tested with `fontego` 0.2.0.

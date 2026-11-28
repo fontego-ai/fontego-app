@@ -387,4 +387,9 @@ export const MIGRATIONS: string[] = [
   INSERT INTO ids (name, last) VALUES ('apps', 0);
   CREATE TRIGGER ids_apps AFTER INSERT ON apps BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'apps'; END;
   `,
+  `
+  -- The files a workspace names for agents to read before working in it (2026-11-28, core's instructions.ts), as a
+  -- JSON list of paths; each is protected for that alone (workspaces/paths.ts).
+  ALTER TABLE workspaces ADD COLUMN instructions TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

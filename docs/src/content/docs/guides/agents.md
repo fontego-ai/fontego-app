@@ -43,6 +43,14 @@ fontego mcp add
 connects the agents on this machine to Fontego's MCP server, with this machine's session: every command is then also
 a tool, for agents that work better with tools, or outside a terminal. See [MCP](/guides/mcp/).
 
+## Tell them the workspace's rules
+
+A workspace can name files for every agent to read before working in it, such as its `AGENTS.md` or a guide for the
+team's agents: its [instructions for agents](/admin/workspaces/#instructions-for-agents), which only its admins can
+write. `fontego info` and the MCP's `workspace_info` give them, and both the guide above and the MCP tell agents to
+read them first. So an agent that only reaches the workspace through an app, such as claude.ai, follows the same
+rules as the ones working in a synced folder.
+
 ## What an agent can rely on
 
 - **Every command accepts `--json`,** with output that can be parsed without guessing.

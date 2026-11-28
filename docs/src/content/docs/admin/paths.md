@@ -17,7 +17,8 @@ patterns to keep that safe:
 
 The full default lists are in the [settings reference](/reference/server/#settings). The server doesn't know what
 these files are: they are only patterns, which a server admin can change for the whole instance (`paths.protected`
-and `paths.rejected`) and each workspace can replace with its own.
+and `paths.rejected`) and each workspace can replace with its own. A file a workspace names as its
+[instructions for agents](/admin/workspaces/#instructions-for-agents) is protected too, for that alone.
 
 ## A workspace's lists
 
