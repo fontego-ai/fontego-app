@@ -14,6 +14,7 @@ import {
 import { PERSON_ARG } from "../accounts/operations.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import { workspacesChanged } from "../live/live.ts";
 import { checkCategory } from "./categories.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
@@ -199,6 +200,7 @@ export const workspaceOperations = [
       // A category from before the instance's list stays until someone changes it: only a new one is checked.
       const changed = body.category !== undefined && body.category.trim() !== workspace.row.category;
       ctx.workspaces.update(workspace.row.slug, { ...body, category: changed ? checkCategory(ctx.settings, body.category!) : undefined });
+      workspacesChanged(ctx, workspace.row.slug);
       return workspaceInfo(ctx.repos, ctx.workspaces.get(workspace.row.slug)!, workspace.role);
     },
   }),
@@ -241,6 +243,7 @@ export const workspaceOperations = [
       const user = ctx.users.find(params.person);
       if (!user) throw notFound(`No user ${params.person}.`, "Only people with an account can join; a server admin creates accounts.");
       ctx.workspaces.setMember(workspace.row.id, user.id, body.role);
+      workspacesChanged(ctx, workspace.row.slug, [user.id]);
       return { members: ctx.people.members(workspace.row.id) };
     },
   }),
@@ -263,6 +266,7 @@ export const workspaceOperations = [
       const user = ctx.users.find(params.person);
       if (!user) throw notFound(`No user ${params.person}.`, "`fontego members WORKSPACE` lists who is in it.");
       ctx.workspaces.removeMember(workspace.row.id, user.id);
+      workspacesChanged(ctx, workspace.row.slug, [user.id]);
       return { ok: true };
     },
   }),

@@ -17,11 +17,12 @@ export interface FeedEvent {
   w?: WorkspaceInfo;
 }
 
-export function eventRow({ x, w }: FeedEvent): HTMLElement {
+/** A change; `fresh` when it came in while the page was open, as the mockup marks it (New) */
+export function eventRow({ x, w }: FeedEvent, fresh = false): HTMLElement {
   const via = x.trailers.Client ? VIA[x.trailers.Client] ?? x.trailers.Client : null;
   return h(
     "li",
-    {},
+    { class: fresh ? "fresh" : null },
     h(
       "div",
       { class: "with-avatar" },
@@ -29,7 +30,7 @@ export function eventRow({ x, w }: FeedEvent): HTMLElement {
       h(
         "div",
         {},
-        h("div", { class: "commit-msg" }, firstLine(x.message)),
+        h("div", { class: "commit-msg" }, firstLine(x.message), fresh ? h("span", { class: "badge new" }, "New") : null),
         h(
           "div",
           { class: "commit-meta muted" },
@@ -47,7 +48,18 @@ export function eventRow({ x, w }: FeedEvent): HTMLElement {
   );
 }
 
-export const eventList = (events: FeedEvent[]) => h("ul", { class: "commits" }, events.map(eventRow));
+export const eventList = (events: FeedEvent[], fresh: ReadonlySet<string> = new Set()) => h("ul", { class: "commits" }, events.map((e) => eventRow(e, fresh.has(e.x.commit))));
+
+/**
+ * Which changes of a list read again are new: those that weren't in the one shown before, added to the ones already
+ * marked. The first list of a page marks nothing.
+ */
+export function freshOnes(before: FeedEvent[] | null, now: FeedEvent[], fresh: Set<string>): Set<string> {
+  if (!before) return fresh;
+  const known = new Set(before.map((e) => e.x.commit));
+  for (const e of now) if (!known.has(e.x.commit)) fresh.add(e.x.commit);
+  return fresh;
+}
 
 /**
  * One call per workspace, side by side. One that fails (gone meanwhile) leaves the others; if they all fail, it is the
@@ -87,12 +99,18 @@ export interface FeedFilter {
 
 /**
  * The filters, and the list under them that follows them. With `workspaces`, the list mixes them: each change says
- * which one it is in, and there is a filter for it.
+ * which one it is in, and there is a filter for it. `update` puts newer changes in without touching the filters.
  */
-export function feed(events: FeedEvent[], f: FeedFilter, o: { workspaces?: WorkspaceInfo[]; empty: string }): { form: HTMLFormElement; list: HTMLElement } {
-  const people = [...new Map(events.map(({ x }) => [x.author.email, x.author.name || x.author.email])).entries()];
+export function feed(
+  events: FeedEvent[],
+  f: FeedFilter,
+  o: { workspaces?: WorkspaceInfo[]; empty: string },
+): { form: HTMLFormElement; list: HTMLElement; update: (events: FeedEvent[], fresh: ReadonlySet<string>) => void } {
+  const peopleOf = (list: FeedEvent[]) => [...new Map(list.map(({ x }) => [x.author.email, x.author.name || x.author.email])).entries()];
+  const people = peopleOf(events);
   if (f.who && !people.some(([e]) => e === f.who)) f.who = "";
   if (f.ws && !o.workspaces?.some((w) => w.slug === f.ws)) f.ws = "";
+  let fresh: ReadonlySet<string> = new Set();
   const list = h("div", {});
   const draw = () => {
     const shown = events.filter(
@@ -116,7 +134,7 @@ export function feed(events: FeedEvent[], f: FeedFilter, o: { workspaces?: Works
       if (!groups.length || groups[groups.length - 1]![0] !== d) groups.push([d, []]);
       groups[groups.length - 1]![1].push(e);
     }
-    for (const [d, es] of groups) list.append(h("h3", { class: "day" }, d), eventList(es));
+    for (const [d, es] of groups) list.append(h("h3", { class: "day" }, d), eventList(es, fresh));
   };
   const select = (id: string, label: string, value: string, options: Array<[string, string]>, set: (v: string) => void) => {
     const s = h("select", { id }, options.map(([v, t]) => h("option", { value: v, selected: v === value }, t)));
@@ -135,5 +153,17 @@ export function feed(events: FeedEvent[], f: FeedFilter, o: { workspaces?: Works
   );
   form.addEventListener("submit", (e) => e.preventDefault());
   draw();
-  return { form, list };
+  const update = (next: FeedEvent[], marked: ReadonlySet<string>) => {
+    events = next;
+    fresh = marked;
+    // Someone new in the list can be picked too; what is picked stays
+    const who = form.querySelector<HTMLSelectElement>("#f-who");
+    if (who) {
+      for (const [email, name] of peopleOf(next)) {
+        if (![...who.options].some((op) => op.value === email)) who.append(h("option", { value: email }, name));
+      }
+    }
+    draw();
+  };
+  return { form, list, update };
 }

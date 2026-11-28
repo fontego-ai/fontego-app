@@ -26,6 +26,7 @@ import type {
   PersonDetail,
   PreferenceEntry,
   PreferencesResponse,
+  PresenceAnnouncement,
   SearchHit,
   SettingEntry,
   SettingValue,
@@ -34,6 +35,7 @@ import type {
   WorkspaceInfo,
 } from "../../core/src/types.ts";
 import type { FilesView } from "../../core/src/preferences.ts";
+import type { SetPresenceRequest } from "../../core/src/schemas.ts";
 
 /** Someone in a path: the web app names people by id, which stays when their email changes */
 type PersonRef = number;
@@ -126,6 +128,19 @@ export const api = {
   pin: (slug: string) => call<PreferenceEntry>("PUT", `/v1/me/preferences/pinned/${enc(slug)}`),
   unpin: (slug: string) => call<PreferenceEntry>("DELETE", `/v1/me/preferences/pinned/${enc(slug)}`),
   setFilesView: (view: FilesView) => call<PreferenceEntry>("PUT", "/v1/me/preferences/filesView", { value: view }),
+  /** Where this tab is, so others see it: the same route as `fontego here` */
+  presence: {
+    announce: (ws: string, body: SetPresenceRequest) => call<PresenceAnnouncement>("PUT", `/v1/workspaces/${enc(ws)}/presence`, body),
+    /** Takes it back; `keepalive` lets it go out while the page closes */
+    leave(ws: string, tab: string, keepalive = false) {
+      void fetch(`/v1/workspaces/${enc(ws)}/presence?tab=${enc(tab)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        keepalive,
+        headers: { "x-requested-with": "fontego-web" },
+      }).catch(() => {});
+    },
+  },
   search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {

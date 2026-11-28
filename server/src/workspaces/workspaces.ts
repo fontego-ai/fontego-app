@@ -205,6 +205,22 @@ export class Workspaces {
     this.db.query("DELETE FROM members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
   }
 
+  /**
+   * Who can read a workspace now: its members and the server admins, leaving out anyone disabled. Null when there is
+   * no such workspace (or it is still being created). The live streams ask at every event they deliver.
+   */
+  readerIds(slug: string): Set<number> | null {
+    const ws = this.get(slug);
+    if (!ws) return null;
+    const rows = this.db
+      .query(
+        `SELECT id FROM users WHERE is_admin = 1 AND disabled = 0
+         UNION SELECT m.user_id FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND u.disabled = 0`,
+      )
+      .all(ws.id) as Array<{ id: number }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
   members(workspaceId: number) {
     return this.db
       .query("SELECT u.id AS userId, u.email, u.name, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.email")

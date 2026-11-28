@@ -10,6 +10,8 @@ export interface Node {
   type: "file" | "folder";
   mode?: string;
   size?: number | null;
+  /** A file's Git blob hash: tells whether it changed since it was opened */
+  hash?: string;
   children: Node[];
 }
 
@@ -37,7 +39,7 @@ export function buildTree(entries: TreeEntry[]): WorkspaceTree {
     if (e.type !== "blob") continue;
     const i = e.path.lastIndexOf("/");
     const parent = folder(i < 0 ? "" : e.path.slice(0, i));
-    const node: Node = { name: e.path.slice(i + 1), path: e.path, type: "file", mode: e.mode, size: e.size, children: [] };
+    const node: Node = { name: e.path.slice(i + 1), path: e.path, type: "file", mode: e.mode, size: e.size, hash: e.hash, children: [] };
     parent.children.push(node);
     files.push(node);
   }
@@ -94,6 +96,8 @@ export interface TreePane {
   select: (path: string | null) => void;
   /** From the filter, down into the list */
   focusFirst: () => void;
+  /** New files (someone changed the workspace): drawn again where it was, with the same folders open */
+  update: (root: Node, files: Node[]) => void;
 }
 
 export function treePane(opts: TreeOptions): TreePane {
@@ -248,5 +252,14 @@ export function treePane(opts: TreeOptions): TreePane {
     current?.scrollIntoView({ block: "nearest" });
     if (hadFocus && current) focusRow(current);
   };
-  return { el, draw, select, focusFirst: () => focusRow(rows()[0]) };
+  const update = (root: Node, files: Node[]) => {
+    opts.root = root;
+    opts.files = files;
+    const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
+    const scroll = list.scrollTop;
+    draw(query);
+    list.scrollTop = scroll;
+    if (focused !== undefined) focusRow(list.querySelector<HTMLElement>(`[data-path="${CSS.escape(focused)}"]`) ?? undefined);
+  };
+  return { el, draw, select, focusFirst: () => focusRow(rows()[0]), update };
 }

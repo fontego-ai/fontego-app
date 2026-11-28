@@ -12,10 +12,10 @@ import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
-import { EventBus } from "./files/events.ts";
 import { recoverAllChanges } from "./files/write.ts";
 import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
+import { createLive } from "./live/live.ts";
 import { Mailer } from "./mail/mailer.ts";
 import { Outbox } from "./mail/outbox.ts";
 import type { TransportFactory } from "./mail/transport.ts";
@@ -45,6 +45,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const sessions = new Sessions(db, policies);
   const workspaces = new Workspaces(db);
   const repos = new GitDiskStore(join(config.dataDir, "repos"));
+  const identity = new LocalIdentity(tokens, sessions, (id) => users.byId(id));
   return {
     config,
     settings,
@@ -63,8 +64,8 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     preferences: new PreferenceStore(db, workspaces),
     audit: new Audit(db),
     repos,
-    identity: new LocalIdentity(tokens, sessions, (id) => users.byId(id)),
-    bus: new EventBus(),
+    identity,
+    live: createLive({ workspaces, users, isOpen: (p) => identity.isOpen(p) }),
     queue: new WriteQueue(),
     mailer,
     outbox,

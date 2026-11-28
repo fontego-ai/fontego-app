@@ -233,6 +233,12 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
   return { changes, conflicts, merged };
 }
 
+/** The message of a change set sent without one */
+const defaultMessage = (files: number) => `Update ${files} file(s)`;
+
+/** The first line of the message a change set's commit gets. */
+export const commitSubject = (message: string, files: number) => (message || defaultMessage(files)).split("\n")[0]!.trim();
+
 export async function applyChangeSet(
   store: RepoStore,
   queue: WriteQueue,
@@ -271,7 +277,7 @@ export async function applyChangeSet(
           parent: head,
           changes: list,
           author,
-          message: req.message || `Update ${list.length} file(s)`,
+          message: req.message || defaultMessage(list.length),
           trailers,
         });
         if (!commit) return { status: "unchanged", commit: head ?? "", parent: head, changes: [] };

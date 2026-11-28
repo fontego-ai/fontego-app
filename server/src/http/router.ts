@@ -55,8 +55,11 @@ function match(c: Compiled, parts: string[]): Record<string, string> | null {
   return parts.length === c.segments.length ? params : null;
 }
 
-/** Resolves the workspace and the caller's role. Non-members get 404, so a workspace's existence doesn't leak. */
-function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
+/**
+ * Resolves the workspace and the caller's role. Non-members get 404, so a workspace's existence doesn't leak. Also
+ * for operations that take a workspace as an option (in the query) rather than in their path.
+ */
+export function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
   const row = ctx.workspaces.get(slug);
   const role: Role | null = row ? (me.user.isAdmin ? "admin" : ctx.workspaces.roleOf(row.id, me.user.id)) : null;
   if (!row || !role) throw noWorkspace(slug);

@@ -59,5 +59,24 @@ saved copy is stale.
 
 ## Live events
 
-`GET /v1/workspaces/{workspace}/events` is a stream of server-sent events: a `ready` event first, then one event per
-commit to that workspace. `fontego watch` uses it to sync as soon as someone else changes something.
+Two streams of server-sent events:
+
+- `GET /v1/events`, yours: what the web app and `fontego events` read. First `ready`, with `heartbeat` (how often the
+  server sends something) and `presence` (who is around in the workspaces you read). Then `commit` for every change
+  in a workspace you read, `presence` with the whole list of a workspace each time it changes, and `workspaces` when
+  your list of workspaces changes (you were added or taken out, your role changed, one was renamed, archived or
+  deleted): read `GET /v1/workspaces` again.
+- `GET /v1/workspaces/{workspace}/events`, a workspace's: `ready`, then one `commit` per change. `fontego watch` uses
+  it to sync as soon as someone else changes something.
+
+Access is checked as each event goes out, not only when the stream opens: taken out of a workspace, you stop getting
+its events at that moment, and a workspace's stream ends when you can no longer read it. A stream also ends once its
+session is closed or its token revoked. There is no replay of what was missed during a cut: on every `ready`, read
+again what you show (the `head` of each workspace in `GET /v1/workspaces` says which changed). If you hear nothing for
+two and a half heartbeats, take the line as dead and connect again.
+
+Each person has at most 8 streams of their own and 32 of workspaces open; past that, their oldest one closes, so a
+connection left half open (a computer that went to sleep) never locks anyone out. The stream that goes gets a last
+`closed` event saying why: connecting again at once would close another one, so wait, or close what you don't use. A client that stops reading is let
+go before the server holds a megabyte for it. Who is in each workspace, and how to show yourself, is in
+[Who is here](/guides/live/).

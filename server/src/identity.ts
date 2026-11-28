@@ -14,6 +14,11 @@ export interface Principal {
 export interface IdentityProvider {
   readonly kind: string;
   authenticate(request: Request): Promise<Principal | null>;
+  /**
+   * Whether what someone signed in with still works: the session open, the token not revoked, the person not
+   * disabled. Answers that stay open (the event streams) ask again while they last.
+   */
+  isOpen(principal: Principal): boolean;
 }
 
 export function bearerToken(request: Request): string | null {
@@ -61,5 +66,14 @@ export class LocalIdentity implements IdentityProvider {
       };
     }
     return bearer ? this.tokens.principal(bearer) : null;
+  }
+
+  isOpen(principal: Principal): boolean {
+    const u = this.userById(principal.user.id);
+    if (!u || u.disabled) return false;
+    const c = principal.credential;
+    if (c.type === "token") return this.tokens.isActive(c.id);
+    const s = this.sessions.get(c.id);
+    return !!s && this.sessions.isActive(s);
   }
 }

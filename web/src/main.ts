@@ -8,12 +8,14 @@ import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
 import { WORDMARK } from "./brand.ts";
 import { api, ApiError } from "./api.ts";
-import { append, clear, h, icon, relativeTime } from "./dom.ts";
+import { append, clear, h, icon } from "./dom.ts";
+import { hereMark, paintHere, setHereWorkspaces } from "./here.ts";
 import { fileItems, openJump, type JumpItem } from "./jump.ts";
+import { liveChanged, setLiveView, setPlace, startLive, stopLive, type LiveHooks } from "./live.ts";
 import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } from "./people.ts";
 import { forgetPrefs, pinned, refreshPrefs, usePrefs } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
-import { button, categoryControl, cliLine, closePopover, dateTimeText, messageOf as withHint, notFound, plural, popoverOpen, roleSpan, setNotice, takeNotice, type Page } from "./ui.ts";
+import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 
@@ -60,6 +62,7 @@ const go = (href: string) => {
 };
 
 function sessionChanged(signal: AbortSignal, destination: string, replace = false) {
+  stopLive();
   state.me = null;
   state.workspaces = [];
   state.archived = [];
@@ -123,6 +126,8 @@ function shell() {
 }
 
 const listed = () => [...state.workspaces, ...state.archived];
+setHereWorkspaces(listed);
+const findListed = (slug: string) => listed().find((w) => w.slug === slug);
 
 // --- jump to: a workspace, a file of the open one, or a page ---
 
@@ -199,6 +204,7 @@ function renderSidebar(route: Route) {
               "a",
               { class: "nav-item pressable", href: hrefs.workspace(w.slug), "aria-current": active(route.name === "workspace" && route.slug === w.slug) },
               h("span", { class: "nav-name" }, w.name),
+              hereMark("pin", w.slug),
             ),
           )
         : h("p", { class: "muted small side-empty" }, "Pin a workspace to keep it here."),
@@ -261,16 +267,8 @@ function workspaceCard(w: WorkspaceInfo): HTMLElement {
     { class: `card pressable${w.archivedAt ? " is-archived" : ""}`, href: hrefs.workspace(w.slug) },
     h("div", { class: "card-top" }, h("h2", {}, w.name), w.archivedAt ? h("span", { class: "chip" }, "Archived") : w.category ? h("span", { class: "chip" }, w.category) : null),
     h("p", { class: "card-desc" }, w.description || "No description yet."),
-    h(
-      "div",
-      { class: "card-meta" },
-      h(
-        "span",
-        { title: w.updatedAt ? dateTimeText(w.updatedAt) : null },
-        w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${w.updatedBy ? ` by ${w.updatedBy}` : ""}` : "Empty",
-      ),
-      roleSpan(w.role),
-    ),
+    hereMark("card", w.slug),
+    h("div", { class: "card-meta" }, updatedLine(w, "Empty"), roleSpan(w.role)),
   );
 }
 
@@ -457,7 +455,7 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
     h(
       "div",
       { class: "page-head" },
-      h("div", {}, h("h1", {}, "Workspaces"), h("p", { class: "muted" }, plural(live.length, "workspace"))),
+      h("div", {}, h("h1", {}, "Workspaces"), h("p", { class: "muted" }, plural(live.length, "workspace"), hereMark("count"))),
       h("div", { class: "head-tools" }, live.length + archived.length > 1 ? filter : null, toggle),
     ),
     notice,
@@ -474,6 +472,11 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
         ),
   ]);
   if (admin && newOpen) document.getElementById("new-name")?.focus();
+  // Changes come in by themselves: each card's last change in its place; a new list draws the page again, as it was.
+  setLiveView((c) => {
+    if (c.list) void redraw();
+    else paintUpdated(main, findListed);
+  });
 }
 
 // --- one workspace ---
@@ -493,6 +496,7 @@ const page: PageHost = {
   appName: APP_NAME,
   me: () => state.me!,
   workspaces: () => state.workspaces,
+  find: findListed,
   categories: () => state.categories,
   navigate: go,
   render: async () => {
@@ -795,11 +799,25 @@ async function allWorkspaces(): Promise<WorkspaceInfo[]> {
   return listed();
 }
 
-/** The page again, after an action on it, where it was */
+/** The page again, after an action on it or a change that came in, where it was: the scroll, and what had the focus */
 async function redraw() {
   const y = main.scrollTop;
+  const active = document.activeElement;
+  const id = active instanceof HTMLElement && main.contains(active) ? active.id : "";
+  const range = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? [active.selectionStart, active.selectionEnd] : null;
   await render();
   main.scrollTop = y;
+  const again = id ? document.getElementById(id) : null;
+  if (again && again !== document.activeElement) {
+    again.focus({ preventScroll: true });
+    if (range && (again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement)) {
+      try {
+        again.setSelectionRange(range[0] ?? null, range[1] ?? null);
+      } catch {
+        // an input without a selection (email, number)
+      }
+    }
+  }
 }
 
 const pageFor = (signal: AbortSignal): Page => ({
@@ -831,7 +849,46 @@ async function refreshWorkspaces(signal?: AbortSignal) {
   if (shellReady) renderSidebar(parseRoute(location.hash));
 }
 
+/**
+ * After a cut, coming back to a hidden tab, or a change in the workspaces this person sees: read the list again, and
+ * tell the open page which workspaces have new commits and whether the list itself changed.
+ */
+async function catchUp() {
+  if (!state.me) return;
+  const before = state.workspaces;
+  try {
+    await refreshWorkspaces();
+    if (state.me.user.isAdmin) await allWorkspaces();
+  } catch {
+    return; // the next ready tries again
+  }
+  const old = new Map(before.map((w) => [w.slug, w]));
+  const heads = new Set(state.workspaces.filter((w) => old.get(w.slug)?.head !== w.head).map((w) => w.slug));
+  const same = (a: WorkspaceInfo, b: WorkspaceInfo) =>
+    a.name === b.name && a.description === b.description && a.category === b.category && a.role === b.role && a.archivedAt === b.archivedAt;
+  const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !same(old.get(w.slug)!, w));
+  paintHere();
+  liveChanged({ workspaces: heads, commits: [], list });
+}
+
+const liveHooks: LiveHooks = {
+  // The list keeps each workspace's last change: a new object, so pages comparing heads see it moved
+  commit: (e) => {
+    const patch = (w: WorkspaceInfo) => (w.slug === e.workspace ? { ...w, head: e.commit, updatedAt: e.at, updatedBy: e.author.name || e.author.email } : w);
+    state.workspaces = state.workspaces.map(patch);
+    state.archived = state.archived.map(patch);
+  },
+  workspaces: () => void catchUp(),
+  resync: () => void catchUp(),
+  presence: () => paintHere(),
+  signedOut: () => {
+    if (state.me) sessionChanged(navigation?.signal ?? new AbortController().signal, "#/login");
+  },
+};
+
 async function render() {
+  // The page that was open stops listening; the one drawn now says what it wants to hear
+  setLiveView(null);
   navigation?.abort();
   navigation = new AbortController();
   const { signal } = navigation;
@@ -904,6 +961,9 @@ async function render() {
     shell();
     shellReady = true;
   }
+  startLive(state.me!.user.id, liveHooks);
+  // A workspace's page says where this tab is; anywhere else, it is in none
+  if (route.name !== "workspace") setPlace(null);
   renderSidebar(route);
   try {
     if (route.name === "home") await renderHome(route, signal);
@@ -924,6 +984,7 @@ async function render() {
   } catch (e) {
     if (signal.aborted) return;
     clear(main);
+    if (route.name === "workspace") setPlace(null);
     if (route.name === "workspace" && e instanceof ApiError && e.status === 404) {
       // Someone else's workspace looks the same as one that doesn't exist
       document.title = `Not found · ${APP_NAME}`;

@@ -1,0 +1,75 @@
+// What happens now, for whoever is watching: the bus every live event goes through, the open streams that deliver
+// them, and who is in each workspace. Built once with the server (server.ts).
+
+import type { Context } from "../context.ts";
+import type { Principal } from "../identity.ts";
+import type { Users } from "../accounts/users.ts";
+import type { Workspaces } from "../workspaces/workspaces.ts";
+import { LiveBus } from "./bus.ts";
+import { Presence } from "./presence.ts";
+import { Streams } from "./streams.ts";
+
+export interface Live {
+  bus: LiveBus;
+  streams: Streams;
+  presence: Presence;
+  /** Stops the streams and the presence sweep, when the server stops */
+  close(): void;
+}
+
+export function createLive(deps: { workspaces: Workspaces; users: Users; isOpen: (p: Principal) => boolean }): Live {
+  const { workspaces, users, isOpen } = deps;
+  const bus = new LiveBus();
+  const presence = new Presence(bus, {
+    // Nobody is in an archived workspace: it is out of the lists and nobody changes it.
+    readers: (slug) => (workspaces.get(slug)?.archived === 0 ? workspaces.readerIds(slug) : null),
+    isOpen,
+    person: (id) => {
+      const u = users.byId(id);
+      return u && !u.disabled ? { id: u.id, name: u.name, email: u.email } : null;
+    },
+  });
+  const streams = new Streams(bus, { readers: (slug) => workspaces.readerIds(slug), isOpen }, (me) => ({ presence: presence.visibleTo(me.user.id) }));
+  return {
+    bus,
+    streams,
+    presence,
+    close() {
+      streams.close();
+      presence.close();
+    },
+  };
+}
+
+/**
+ * Tells people that the workspaces they see changed (GET /workspaces would say something else now), and has presence
+ * look again at who is in it. `who`: the people it changed for (someone added or taken out, or everyone who read it
+ * before it was deleted); by default, everyone who reads it now.
+ */
+export function workspacesChanged(ctx: Context, slug: string, who?: Iterable<number>) {
+  notifyLive(() => {
+    const users = [...new Set(who ?? ctx.workspaces.readerIds(slug) ?? [])];
+    if (users.length) ctx.live.bus.publish({ type: "workspaces", workspace: slug }, { users });
+    ctx.live.presence.recheck(slug);
+  });
+}
+
+/** Someone became a server admin or stopped being one: every workspace they see changed, and who reads each. */
+export function everyWorkspaceChanged(ctx: Context, userId: number) {
+  notifyLive(() => {
+    ctx.live.bus.publish({ type: "workspaces", workspace: null }, { users: [userId] });
+    ctx.live.presence.sweep();
+  });
+}
+
+/**
+ * Tells whoever is watching about something already done (a commit, a new member). It never undoes it, nor makes its
+ * answer fail: if telling fails, it is logged, and clients catch up when they read again.
+ */
+export function notifyLive(tell: () => void) {
+  try {
+    tell();
+  } catch (e) {
+    console.error(`live: ${(e as Error).message}`);
+  }
+}

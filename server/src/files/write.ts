@@ -1,6 +1,6 @@
 // Writing to a workspace, the one way every write goes: a change set (changes.ts) checked against the workspace's
-// paths, then the commit in the change log, with who wrote it, how they had signed in and from which agent, and the
-// live event that tells everyone's copies to sync.
+// paths, then the commit in the change log, with who wrote it, how they had signed in and from which agent, the live
+// event that tells everyone's copies to sync, and the writer shown as working there (live/presence.ts).
 //
 // The commit itself carries who wrote it, by id (User-Id, and Session-Id or Token-Id), in its last paragraph, which is
 // always the server's. So if the change log can't take the row once the commit is in, the write still stands and is
@@ -14,7 +14,8 @@ import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
 import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
-import { applyChangeSet } from "./changes.ts";
+import { notifyLive } from "../live/live.ts";
+import { applyChangeSet, commitSubject } from "./changes.ts";
 
 /** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: ci (agent)". */
 export const credentialTrailer = (c: Credential): Record<string, string> =>
@@ -96,7 +97,19 @@ export async function writeChanges(
       ctx.audit.unrecorded.add(slug);
       console.error(`change log of ${slug}: ${result.commit} is written but not logged (${(e as Error).message}); its row will be rebuilt from the commit`);
     }
-    publishCommit(ctx, slug, result.commit, result.parent, result.changes, who);
+    notifyLive(() => ctx.live.bus.publish({
+      type: "commit",
+      workspace: slug,
+      commit: result.commit,
+      parent: result.parent,
+      author: { name: me.user.name, email: me.user.email },
+      client: who.client,
+      agent: who.agent,
+      message: commitSubject(changeSet.message, result.changes.length),
+      changes: result.changes.map(({ status, path }) => ({ status, path })),
+      at: new Date().toISOString(),
+    }));
+    notifyLive(() => ctx.live.presence.wrote(slug, me, { agent: who.agent, client: who.client, paths: result.changes.map((c) => c.path) }));
   }
   return result;
 }
@@ -105,6 +118,7 @@ export async function writeChanges(
  * After a commit that isn't a change set's: an import into a new workspace (workspaces/import.ts), whose files went
  * through the same checks (checkWrite in changes.ts). One row however many commits a history brings: the import is
  * one action of the importer, at the head. If the row can't be written the import fails, and with it the workspace.
+ * No live event: nobody sees the workspace until it is published, and then its people hear of it as a whole.
  */
 export function recordCommit(
   ctx: Context,
@@ -115,21 +129,6 @@ export function recordCommit(
   who: Writer,
 ) {
   ctx.audit.recordChange({ workspace: slug, commit, parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: changes });
-  publishCommit(ctx, slug, commit, parent, changes, who);
-}
-
-/** The live event that tells everyone's copies to sync. */
-function publishCommit(ctx: Context, slug: string, commit: string, parent: string | null, changes: Array<{ status: "put" | "delete"; path: string }>, who: Writer) {
-  ctx.bus.publish({
-    type: "commit",
-    workspace: slug,
-    commit,
-    parent,
-    author: { name: who.user.name, email: who.user.email },
-    client: who.client,
-    changes: changes.map(({ status, path }) => ({ status, path })),
-    at: new Date().toISOString(),
-  });
 }
 
 /**

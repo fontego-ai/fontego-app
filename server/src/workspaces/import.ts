@@ -16,6 +16,7 @@ import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
 import { recordCommit, writerTrailers, type Writer } from "../files/write.ts";
+import { workspacesChanged } from "../live/live.ts";
 import { GitError } from "../git.ts";
 import type { WriteChange } from "../storage/types.ts";
 import { checkCategory } from "./categories.ts";
@@ -252,6 +253,7 @@ export async function createWorkspace(
       ctx.workspaces.setMember(row.id, who.user.id, "admin");
       const imported = await fill(ctx, row, source, git, who);
       ctx.workspaces.publish(row);
+      workspacesChanged(ctx, slug);
       return { row: ctx.workspaces.get(slug)!, imported };
     } catch (e) {
       // Nothing of it stays; if its repository can't go, it stays an interrupted creation, for the next attempt.

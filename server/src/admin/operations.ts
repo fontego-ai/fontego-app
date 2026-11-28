@@ -7,6 +7,7 @@ import { invitationOutput, PERSON_ARG } from "../accounts/operations.ts";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
+import { everyWorkspaceChanged, workspacesChanged } from "../live/live.ts";
 import { sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
@@ -83,7 +84,11 @@ export const adminOperations = [
         output: { kind: "message", text: "{email} is a server admin." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.person, true),
+    handler: ({ ctx, params }) => {
+      const user = ctx.accounts.setAdmin(params.person, true);
+      everyWorkspaceChanged(ctx, user.id);
+      return user;
+    },
   }),
 
   operation({
@@ -101,7 +106,11 @@ export const adminOperations = [
         output: { kind: "message", text: "{email} is no longer a server admin." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.person, false),
+    handler: ({ ctx, params }) => {
+      const user = ctx.accounts.setAdmin(params.person, false);
+      everyWorkspaceChanged(ctx, user.id);
+      return user;
+    },
   }),
 
   operation({
@@ -283,7 +292,10 @@ export const adminOperations = [
     },
     handler: async ({ ctx, params }) => {
       const row = anyWorkspace(ctx, params.workspace);
-      if (!row.archived) ctx.workspaces.setArchived(row.id, true);
+      if (!row.archived) {
+        ctx.workspaces.setArchived(row.id, true);
+        workspacesChanged(ctx, row.slug);
+      }
       return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
     },
   }),
@@ -305,7 +317,10 @@ export const adminOperations = [
     },
     handler: async ({ ctx, params }) => {
       const row = anyWorkspace(ctx, params.workspace);
-      if (row.archived) ctx.workspaces.setArchived(row.id, false);
+      if (row.archived) {
+        ctx.workspaces.setArchived(row.id, false);
+        workspacesChanged(ctx, row.slug);
+      }
       return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
     },
   }),
@@ -341,6 +356,8 @@ export const adminOperations = [
       if (body.confirm !== row.slug) {
         throw badRequest("confirm", `Deleting "${row.slug}" can't be undone: type its id to confirm.`, `fontego admin workspaces delete ${row.slug} --confirm ${row.slug}`);
       }
+      // Who saw it, to tell them it went
+      const readers = row.creating ? null : ctx.workspaces.readerIds(row.slug);
       // After any write still in flight; the repository goes first, so a failure leaves the workspace archived (or the
       // creation interrupted), to try again, rather than a name taken by a folder nobody can reach.
       await ctx.queue.run(row.slug, async () => {
@@ -353,6 +370,7 @@ export const adminOperations = [
           ctx.preferences.forgetWorkspace(row.slug);
         }
       });
+      if (readers) workspacesChanged(ctx, row.slug, readers);
       return { deleted: row.slug };
     },
   }),

@@ -8,8 +8,8 @@ import type { Users } from "./accounts/users.ts";
 import type { Audit } from "./audit/audit.ts";
 import type { Config } from "./config.ts";
 import type { WriteQueue } from "./files/changes.ts";
-import type { EventBus } from "./files/events.ts";
 import type { IdentityProvider } from "./identity.ts";
+import type { Live } from "./live/live.ts";
 import type { Mailer } from "./mail/mailer.ts";
 import type { Outbox } from "./mail/outbox.ts";
 import type { LoginCodes } from "./sessions/login-codes.ts";
@@ -50,7 +50,8 @@ export interface Context {
   audit: Audit;
   repos: RepoStore;
   identity: IdentityProvider;
-  bus: EventBus;
+  /** Live events, the streams that deliver them, and who is in each workspace now */
+  live: Live;
   queue: WriteQueue;
   mailer: Mailer;
   outbox: Outbox;

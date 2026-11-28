@@ -5,7 +5,8 @@ import type { Role } from "../../../core/src/schemas.ts";
 import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { h, relativeTime } from "../dom.ts";
-import { feed, type FeedFilter } from "../feed.ts";
+import { feed, freshOnes, type FeedEvent, type FeedFilter } from "../feed.ts";
+import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
 import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { fileCount } from "./explorer.ts";
@@ -42,6 +43,7 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
       h("p", {}, roleSpan(role)),
       h("p", { class: "muted small" }, c.w.archivedAt ? "Archived: everyone reads it, nobody changes it." : role ? ROLE_CAN[role] : "You are not a member."),
     ),
+    hereMark("about", c.w.slug),
     h(
       "div",
       { class: "side-block blk-recent" },
@@ -87,16 +89,19 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
 
 const filters = new Map<string, FeedFilter>();
 
+/** The Activity tab drawn now, so changes that come in go on top of it (refreshPanel) */
+let shownActivity: { slug: string; only: string | null; events: FeedEvent[]; fresh: Set<string>; update: (e: FeedEvent[], fresh: ReadonlySet<string>) => void } | null = null;
+
+const HISTORY = 100;
+
 async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (href: string) => void): Promise<Node[]> {
   const only = c.loc.only && c.loc.path ? c.loc.path : null;
-  const commits = await api.history(c.w.slug, only, signal, 100);
+  const commits = await api.history(c.w.slug, only, signal, HISTORY);
   const f = filters.get(c.w.slug) ?? { kind: "all", who: "", ws: "" };
   filters.set(c.w.slug, f);
-  const { form, list } = feed(
-    commits.map((x) => ({ x })),
-    f,
-    { empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them." },
-  );
+  const events = commits.map((x) => ({ x }));
+  const { form, list, update } = feed(events, f, { empty: only ? `Nobody has changed ${only} yet.` : "Changes show here as people and their agents make them." });
+  shownActivity = { slug: c.w.slug, only, events, fresh: new Set(), update };
   return [
     h(
       "div",
@@ -113,6 +118,23 @@ async function activity(c: WorkspaceContext, signal: AbortSignal, navigate: (hre
       list,
     ),
   ];
+}
+
+/**
+ * The workspace changed while its tab is open: Activity takes the new changes on top, marked New, and keeps its
+ * filters; About is drawn again (it has nothing to type in). Access, Security and Settings stay as they are, so
+ * nothing typed there is lost. False when the tab has nothing to bring up to date.
+ */
+export async function refreshPanel(c: WorkspaceContext, signal: AbortSignal): Promise<boolean> {
+  const a = shownActivity;
+  if (c.loc.tab !== "activity" || !a || a.slug !== c.w.slug) return c.loc.tab === "about";
+  const commits = await api.history(a.slug, a.only, signal, HISTORY);
+  if (signal.aborted || shownActivity !== a) return false;
+  const events = commits.map((x) => ({ x }));
+  freshOnes(a.events, events, a.fresh);
+  a.events = events;
+  a.update(events, a.fresh);
+  return false;
 }
 
 // --- Access: the members, their roles, and adding someone ---

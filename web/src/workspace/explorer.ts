@@ -7,7 +7,7 @@ import type { FilesView } from "../../../core/src/preferences.ts";
 import { filesView, setFilesView } from "../prefs.ts";
 import { basename, copyable, dirname, messageOf, plural } from "../ui.ts";
 import { nameMatches, treePane, type Node as TreeNode, type TreePane, type WorkspaceTree } from "./tree.ts";
-import { fileView, isMarkdown, markdownBody, searchView, whoOf, type WorkspaceContext } from "./views.ts";
+import { fileNews, fileView, isMarkdown, markdownBody, searchView, whoOf, type WorkspaceContext } from "./views.ts";
 
 const README = /^readme(\.md|\.markdown|\.txt)?$/i;
 
@@ -151,10 +151,19 @@ function crumbs(c: WorkspaceContext, path: string): HTMLElement {
   );
 }
 
+/** What a new version of the workspace means for the file open on the left (views.ts, fileNews) */
+export type FileNews = { path: string; editing: boolean; gone: boolean };
+
 export interface Explorer {
   el: HTMLElement;
   /** Draws what the address asks for: a folder, a file or a search */
   update: (c: WorkspaceContext, signal: AbortSignal) => Promise<void>;
+  /**
+   * The workspace changed (someone else's commit): draws again what is open, where it is, with the new files. A file
+   * being edited is never touched, nor one that was deleted; a search stays as it was asked. Says what happened to
+   * the open file, if anything.
+   */
+  refresh: (c: WorkspaceContext, signal: AbortSignal) => Promise<FileNews | null>;
   focusFilter: () => void;
 }
 
@@ -252,63 +261,93 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     body.appendChild(treeBody);
   };
 
-  const update = async (next: WorkspaceContext, signal: AbortSignal) => {
-    c = next;
+  /** Runs one drawing of the column; a newer one, or the page's signal, stops it */
+  const run = async <T>(signal: AbortSignal, draw: (mine: AbortSignal) => Promise<T>): Promise<T | undefined> => {
     last?.abort();
     const mine = new AbortController();
     last = mine;
     const stop = () => mine.abort();
     signal.addEventListener("abort", stop, { once: true });
-    const { sel, isFile, dir } = where();
-    const at = isFile ? sel! : dir;
-    const up = h(
-      "a",
-      {
-        class: "tool pressable",
-        href: at ? c.href({ path: dirname(at) || null, search: null }) : "#",
-        "aria-label": "Up one folder",
-        title: "Up one folder (Backspace)",
-        "aria-disabled": at ? null : "true",
-        onclick: (e: Event) => {
-          if (!at) e.preventDefault();
-        },
-      },
-      icon("up"),
-    );
-    clear(path);
-    path.append(up, crumbs(c, c.loc.search !== null ? "" : at));
-    const q = filter.value.trim();
     try {
-      if (mode === "grid") {
-        tree = null;
-        if (q) {
-          clear(body);
-          return body.append(...matchGrid(c, q, picked));
-        }
-        const view = await main(mine.signal);
-        // Someone started typing a name meanwhile: the matches stay
-        if (mine.signal.aborted || filter.value.trim()) return;
-        clear(body);
-        body.append(...view);
-        return;
-      }
-      ensureTree();
-      tree!.select(sel);
-      if (q) tree!.draw(q);
-      treeBody!.classList.toggle("has-selection", sel !== null || c.loc.search !== null);
-      const view = await main(mine.signal);
-      if (mine.signal.aborted) return;
-      clear(content!);
-      if (sel !== null || c.loc.search !== null) {
-        content!.appendChild(h("a", { class: "back-to-files pressable", href: c.href({ path: null, search: null }) }, icon("back"), "All files"));
-      }
-      content!.append(...view);
+      return await draw(mine.signal);
     } catch (e) {
       if (!mine.signal.aborted) throw e;
+      return undefined;
     } finally {
       signal.removeEventListener("abort", stop);
     }
   };
+
+  /** The column's content for what is open: the grid, or the content beside the tree */
+  const fill = async (signal: AbortSignal) => {
+    const { sel } = where();
+    if (mode === "grid") {
+      if (filter.value.trim()) {
+        clear(body);
+        body.append(...matchGrid(c, filter.value.trim(), picked));
+        return;
+      }
+      const view = await main(signal);
+      // Someone started typing a name meanwhile: the matches stay
+      if (signal.aborted || filter.value.trim()) return;
+      clear(body);
+      body.append(...view);
+      return;
+    }
+    treeBody!.classList.toggle("has-selection", sel !== null || c.loc.search !== null);
+    const view = await main(signal);
+    if (signal.aborted) return;
+    clear(content!);
+    if (sel !== null || c.loc.search !== null) {
+      content!.appendChild(h("a", { class: "back-to-files pressable", href: c.href({ path: null, search: null }) }, icon("back"), "All files"));
+    }
+    content!.append(...view);
+  };
+
+  const update = (next: WorkspaceContext, signal: AbortSignal) =>
+    run(signal, async (mine) => {
+      c = next;
+      const { sel, isFile, dir } = where();
+      const at = isFile ? sel! : dir;
+      const up = h(
+        "a",
+        {
+          class: "tool pressable",
+          href: at ? c.href({ path: dirname(at) || null, search: null }) : "#",
+          "aria-label": "Up one folder",
+          title: "Up one folder (Backspace)",
+          "aria-disabled": at ? null : "true",
+          onclick: (e: Event) => {
+            if (!at) e.preventDefault();
+          },
+        },
+        icon("up"),
+      );
+      clear(path);
+      path.append(up, crumbs(c, c.loc.search !== null ? "" : at));
+      if (mode === "grid") tree = null;
+      else {
+        ensureTree();
+        tree!.select(sel);
+        const q = filter.value.trim();
+        if (q) tree!.draw(q);
+      }
+      await fill(mine);
+    });
+
+  const refresh = (next: WorkspaceContext, signal: AbortSignal) =>
+    run(signal, async (mine): Promise<FileNews | null> => {
+      c = next;
+      const { sel, isFile } = where();
+      if (mode === "tree") tree?.update(c.tree.root, c.tree.files);
+      if (c.loc.search !== null) return null;
+      if (isFile) {
+        const news = fileNews(c.w.slug, sel!, c.tree);
+        if (!news || news.editing || news.gone) return news;
+      }
+      await fill(mine);
+      return null;
+    }).then((r) => r ?? null);
 
   const redraw = () => void update(c, new AbortController().signal).catch(() => {});
 
@@ -338,5 +377,5 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     }
   });
 
-  return { el: h("section", { class: "ws-left", "aria-label": "Files" }, bar, body), update, focusFilter: () => (filter.focus(), filter.select()) };
+  return { el: h("section", { class: "ws-left", "aria-label": "Files" }, bar, body), update, refresh, focusFilter: () => (filter.focus(), filter.select()) };
 }

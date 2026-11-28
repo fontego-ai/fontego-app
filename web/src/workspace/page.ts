@@ -1,24 +1,28 @@
 // One workspace: its header, then two columns that don't step on each other. On the left the files (explorer.ts), on
 // the right its tabs (panels.ts). Moving between files redraws only the left; changing tab, only the right.
 
-import type { CategoriesResponse, FolderInfo, Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
+import type { CategoriesResponse, CommitEvent, FolderInfo, Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { connectPopover } from "../connect.ts";
-import { clear, h, icon, relativeTime } from "../dom.ts";
+import { clear, h, icon } from "../dom.ts";
+import { hereMark } from "../here.ts";
+import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
 import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
-import { basename, button, dateText, dirname, messageOf, noticeOf, plural, roleSpan, setNotice, takeNotice, type Notice } from "../ui.ts";
-import { explorer, type Explorer } from "./explorer.ts";
-import { panel, TAB_LABELS, type PanelData } from "./panels.ts";
+import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
+import { explorer, type Explorer, type FileNews } from "./explorer.ts";
+import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
 import type { WorkspaceTree } from "./tree.ts";
-import type { WorkspaceContext } from "./views.ts";
+import { editingIn, type WorkspaceContext } from "./views.ts";
 
 export interface PageHost {
   main: HTMLElement;
   appName: string;
   me: () => Me;
   workspaces: () => WorkspaceInfo[];
+  /** A workspace this person sees, archived ones too for a server admin */
+  find: (slug: string) => WorkspaceInfo | undefined;
   /** The instance's list of categories, or the ones in use */
   categories: () => CategoriesResponse;
   navigate: (href: string) => void;
@@ -50,6 +54,8 @@ interface Frame {
   leftDraw: AbortController | null;
   rightDraw: AbortController | null;
   ctx: WorkspaceContext | null;
+  /** What someone else's change meant for the file open on the left, at the top */
+  liveNotice: HTMLElement;
 }
 
 let frame: Frame | null = null;
@@ -132,11 +138,7 @@ function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTM
     h(
       "div",
       { class: "ws-meta" },
-      h(
-        "span",
-        { class: "muted", title: w.updatedAt ? new Date(w.updatedAt).toLocaleString() : null },
-        w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${w.updatedBy ? ` by ${w.updatedBy}` : ""}` : "No changes yet",
-      ),
+      updatedLine(w, "No changes yet", "muted"),
       members.length
         ? h(
             "p",
@@ -145,6 +147,7 @@ function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTM
             members.map((m, i) => [i ? ", " : "", m.name || m.email, h("span", { class: "muted" }, ` (${m.role})`)]),
           )
         : null,
+      hereMark("head", w.slug),
     ),
   );
 }
@@ -200,11 +203,13 @@ async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Pro
     leftDraw: null,
     rightDraw: null,
     ctx: null,
+    liveNotice: h("div", {}),
   };
   const first = context(host, f, { slug: w.slug, path: null, search: null, tab: "about", only: false });
   f.explorer = explorer(first, host.navigate, host.errorPanel);
   f.root.append(
     header(host, w, members, f.notice),
+    f.liveNotice,
     f.notice,
     w.archivedAt ? archivedNotice(host, w, first.done) : "",
     h("div", { class: "ws-split" }, f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel)),
@@ -287,6 +292,9 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
   const loc: WorkspaceLocation = { slug: w.slug, path: route.path, search: route.search, tab, only: route.only };
   const c = context(host, f, loc);
   f.ctx = c;
+  // The others see this tab here (nobody is in an archived workspace), and its changes come in by themselves.
+  setPlace(w.archivedAt ? null : w.slug, editingIn(w.slug));
+  setLiveView((change) => void liveRefresh(host, change));
   document.title = `${loc.path && loc.search === null ? basename(loc.path) : w.name} · ${host.appName}`;
   clear(f.notice);
   const n = takeNotice();
@@ -313,6 +321,8 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
   const jobs: Array<Promise<void>> = [];
   if (left !== f.left || redo) {
     if (left !== f.left && keepScroll === null) host.main.scrollTop = 0;
+    // What someone else's change meant for the file that was open
+    if (left !== f.left) clear(f.liveNotice);
     f.left = left;
     f.leftDraw?.abort();
     f.leftDraw = new AbortController();
@@ -327,5 +337,78 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
   if (keepScroll !== null) {
     host.main.scrollTop = keepScroll;
     keepScroll = null;
+  }
+}
+
+/** Who made the last of these commits that touched a path, for a person: "Ana", "Ana's agent"; or "Someone" */
+function whoTouched(commits: CommitEvent[], slug: string, path: string): string {
+  const e = [...commits].reverse().find((x) => x.workspace === slug && x.changes.some((ch) => ch.path === path));
+  if (!e) return "Someone";
+  const name = e.author.name || e.author.email;
+  return e.agent ? `${firstName(name)}'s agent` : name;
+}
+
+/** At the top: what someone else's change meant for the file open on the left. Never touches the editor. */
+function fileNotice(f: Frame, news: FileNews, commits: CommitEvent[]) {
+  const who = whoTouched(commits, f.w.slug, news.path);
+  const name = basename(news.path);
+  const folder = f.ctx?.href({ path: dirname(news.path) || null, search: null, only: false }) ?? hrefs.workspace(f.w.slug);
+  const text = news.editing
+    ? news.gone
+      ? `${who} deleted ${name} while you were editing it. Your text is still here: copy it if you want to keep it.`
+      : `${who} changed ${name} while you were editing it. Save to put your text together with theirs; if you both changed the same lines, nothing is saved and you see where.`
+    : `${who} deleted ${name} just now.`;
+  clear(f.liveNotice);
+  f.liveNotice.appendChild(
+    h(
+      "div",
+      { class: "notice", role: "status" },
+      h("p", {}, text),
+      news.gone && !news.editing ? h("div", { class: "actions" }, h("a", { class: "small-button pressable", href: folder }, "Back to the folder")) : null,
+    ),
+  );
+}
+
+/**
+ * Someone changed workspaces: if the open one is among them, it comes up to date where it is. The new files go into
+ * the column on the left, which draws again what it shows (the scroll stays, the editor is never touched), and the
+ * tab on the right takes what is new.
+ */
+async function liveRefresh(host: PageHost, change: LiveChange) {
+  const f = frame;
+  if (!f?.ctx || !host.main.contains(f.root)) return;
+  const w = host.workspaces().find((x) => x.slug === f.w.slug);
+  // The workspace itself changed for this person (renamed, another role, archived or brought back, or they were taken
+  // out): the page again, unless they are in the middle of an edit, which stays (saving says what happened).
+  if (change.list && !editingIn(f.w.slug)) {
+    const now = host.find(f.w.slug);
+    // An archived workspace is in nobody's list but a server admin's: not finding it says nothing new
+    const same = now
+      ? now.name === f.w.name && now.description === f.w.description && now.category === f.w.category && now.role === f.w.role && (now.archivedAt ?? null) === (f.w.archivedAt ?? null)
+      : !!f.w.archivedAt;
+    if (!same) return host.render();
+  }
+  if (!change.workspaces.has(f.w.slug) || !w || w.head === f.w.head) return;
+  const work = new AbortController();
+  // A navigation meanwhile draws the page anew: this stops
+  const stop = () => work.abort();
+  window.addEventListener("hashchange", stop, { once: true });
+  try {
+    const tree = await host.getTree(w.slug, w.head, work.signal);
+    // A newer change came in meanwhile: its own refresh draws it, never this older one after it
+    if (frame !== f || work.signal.aborted || host.workspaces().find((x) => x.slug === w.slug)?.head !== w.head) return;
+    f.w = w;
+    f.tree = tree;
+    const c = context(host, f, f.ctx.loc);
+    f.ctx = c;
+    const y = host.main.scrollTop;
+    const news = await f.explorer.refresh(c, work.signal);
+    if (news) fileNotice(f, news, change.commits);
+    if (await refreshPanel(c, work.signal)) await drawRight(host, f, c);
+    if (frame === f) host.main.scrollTop = y;
+  } catch (e) {
+    if (!work.signal.aborted) console.warn("live refresh:", e);
+  } finally {
+    window.removeEventListener("hashchange", stop);
   }
 }

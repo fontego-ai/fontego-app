@@ -4,7 +4,7 @@
 import type { Role } from "../../core/src/schemas.ts";
 import type { CategoriesResponse, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { ApiError } from "./api.ts";
-import { h, icon } from "./dom.ts";
+import { h, icon, relativeTime } from "./dom.ts";
 
 /** What a page of the sidebar (Activity, People, a person, Your account) gets to draw itself */
 export interface Page {
@@ -133,6 +133,29 @@ export function takeNotice(): HTMLElement | null {
   const f = flash;
   flash = null;
   return f && f.content !== "" ? noticeOf(f) : null;
+}
+
+// --- a workspace's last change, kept up to date as changes come in ---
+
+/** "Updated 5 min ago by Ana": a mark that paintUpdated fills again when the workspace changes */
+export function updatedLine(w: WorkspaceInfo, empty: string, cls = ""): HTMLElement {
+  const el = h("span", { class: cls || null, "data-updated": w.slug, "data-empty": empty });
+  fillUpdated(el, w);
+  return el;
+}
+
+function fillUpdated(el: HTMLElement, w: WorkspaceInfo) {
+  el.textContent = w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${w.updatedBy ? ` by ${w.updatedBy}` : ""}` : (el.dataset.empty ?? "");
+  if (w.updatedAt) el.title = dateTimeText(w.updatedAt);
+  else el.removeAttribute("title");
+}
+
+/** Fills every last-change mark again from the workspaces as they are now */
+export function paintUpdated(root: ParentNode, find: (slug: string) => WorkspaceInfo | undefined) {
+  for (const el of root.querySelectorAll<HTMLElement>("[data-updated]")) {
+    const w = find(el.dataset.updated ?? "");
+    if (w) fillUpdated(el, w);
+  }
 }
 
 // --- dates ---

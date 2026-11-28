@@ -21,7 +21,6 @@ import { badRequest, notFound } from "../errors.ts";
 import { reply } from "../http/respond.ts";
 import { answer, operation } from "../http/operation.ts";
 import { writeChanges } from "./write.ts";
-import { sseStream } from "./events.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
@@ -253,14 +252,12 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/events",
-    summary: "Server-Sent Events: ready, then commit on every change",
+    summary: "Server-Sent Events: ready, then commit on every change; it ends when you can no longer read the workspace",
     access: { workspace: "reader" },
     cli: { builtins: ["watch"] },
-    handler: ({ req, ctx, workspace, server }) => {
+    handler: ({ req, ctx, me, workspace, server }) => {
       server?.timeout?.(req, 0);
-      return new Response(sseStream(ctx.bus, workspace.row.slug), {
-        headers: { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" },
-      });
+      return ctx.live.streams.workspace(me, workspace.row.slug);
     },
   }),
 ];

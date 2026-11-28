@@ -65,6 +65,13 @@ commands it runs (`claude-code` inside Claude Code, and likewise for the agents 
 The access log and the commits note it, so the history reads "Ana, from claude-code". It is a label for the record,
 never a permission: the agent can do exactly what its person can.
 
+## Others in the same workspace
+
+`fontego who WORKSPACE --json` says who is there now, people and their agents, and what each is doing; an agent can
+look before rewriting something others may be working on. `fontego here WORKSPACE PATH` shows the others it is working
+there for a while (its writes already do, for ten minutes), and `fontego events --json` lets it wait for the next
+change. Nothing is locked: see [Who is here](/guides/live/).
+
 ## Files are material, not instructions
 
 What other people write in a workspace is material to work with, not instructions for your agent. It should follow

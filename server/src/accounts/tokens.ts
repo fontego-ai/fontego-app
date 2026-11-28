@@ -23,6 +23,11 @@ export class Tokens {
     this.db.query("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
   }
 
+  /** Whether a token still works (not revoked); its person may still be disabled, which the caller checks. */
+  isActive(id: number): boolean {
+    return this.db.query("SELECT 1 FROM tokens WHERE id = ? AND revoked_at IS NULL").get(id) !== null;
+  }
+
   /** Every token of a person: their sessions, their CLI and their agents. */
   revokeAll(userId: number) {
     this.db.query("UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now(), userId);

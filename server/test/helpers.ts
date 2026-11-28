@@ -63,6 +63,7 @@ export function serveDir(dir: string, env: Record<string, string> = {}) {
     ctx,
     url,
     stop() {
+      ctx.live.close();
       server.stop(true);
       ctx.db.close();
     },
@@ -94,11 +95,13 @@ export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env
     dir,
     sent,
     stop() {
+      running.ctx.live.close();
       running.server.stop(true);
       running.ctx.db.close();
       rmSync(dir, { recursive: true, force: true });
     },
     restart() {
+      running.ctx.live.close();
       running.server.stop(true);
       running.ctx.db.close();
       running = boot();

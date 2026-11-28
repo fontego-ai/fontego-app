@@ -2,7 +2,9 @@
 // their agents. It is each workspace's history, put together.
 
 import { append, clear, h } from "./dom.ts";
-import { changesIn, feed, type FeedFilter } from "./feed.ts";
+import { changesIn, feed, freshOnes, type FeedFilter } from "./feed.ts";
+import { hereMark } from "./here.ts";
+import { setLiveView } from "./live.ts";
 import { button, takeNotice, type Page } from "./ui.ts";
 
 /** Kept while moving around, as in a workspace's Activity tab */
@@ -17,7 +19,20 @@ export async function renderActivity(page: Page) {
   const workspaces = await page.workspaces();
   const { events, more } = await changesIn(workspaces, limit, signal);
   if (signal.aborted) return;
-  const { form, list } = feed(events, filter, { workspaces, empty: "Changes show here as people and their agents make them." });
+  const { form, list, update } = feed(events, filter, { workspaces, empty: "Changes show here as people and their agents make them." });
+  // Changes that come in while the page is open go on top, marked New; the filters and the scroll stay.
+  let shown = events;
+  const fresh = new Set<string>();
+  let queue = Promise.resolve();
+  setLiveView(() => {
+    queue = queue.then(async () => {
+      const now = await changesIn(await page.workspaces(), limit, signal).catch(() => null);
+      if (!now || signal.aborted) return;
+      freshOnes(shown, now.events, fresh);
+      shown = now.events;
+      update(now.events, fresh);
+    });
+  });
   const older =
     more && limit < MAX
     ? h(
@@ -43,6 +58,6 @@ export async function renderActivity(page: Page) {
       ),
     ),
     takeNotice(),
-    h("div", { class: "history" }, form, list, older),
+    h("div", { class: "history" }, hereMark("all"), form, list, older),
   ]);
 }

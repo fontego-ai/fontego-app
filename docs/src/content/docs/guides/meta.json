@@ -4,6 +4,7 @@
     "cli",
     "sync",
     "files",
+    "live",
     "agents",
     "api"
   ]

@@ -8,6 +8,7 @@ import { formatSize, h, icon, relativeTime } from "../dom.ts";
 import { renderMarkdown } from "../markdown.ts";
 import type { WorkspaceLocation } from "../routes.ts";
 import { basename, button, dirname, firstName, messageOf, plural, type Notice } from "../ui.ts";
+import { setEditing } from "../live.ts";
 import type { PathRules } from "./rules.ts";
 import type { WorkspaceTree } from "./tree.ts";
 
@@ -67,8 +68,42 @@ const firstLine = (m: string) => m.split("\n")[0] || "(no message)";
 /** Markdown shows as a page, or as its source; the choice stays while moving between files */
 let showSource = false;
 
+type Editing = { slug: string; path: string; draft: string; baseHash: string; message: string };
 /** The file open in the editor, with what has been typed so far */
-let editing: { slug: string; path: string; draft: string; baseHash: string; message: string } | null = null;
+let editing: Editing | null = null;
+/** While a save is on its way: its own commit isn't someone else's change */
+let saving = false;
+/** The file shown on the left (not in the editor), and the version shown */
+let shown: { slug: string; path: string; hash: string } | null = null;
+
+/** Opens or closes the editor; the others see which file this tab is editing (live.ts). */
+function edit(next: Editing | null) {
+  const before = editing;
+  editing = next;
+  if (before && (!next || before.slug !== next.slug)) setEditing(before.slug, null);
+  if (next) setEditing(next.slug, next.path);
+}
+
+/** The file being edited in this workspace, if any */
+export const editingIn = (slug: string): string | null => (editing?.slug === slug ? editing.path : null);
+
+/**
+ * What a new version of the workspace means for the file open on the left: null if that file didn't change, or
+ * whether it was being edited and whether it is gone. Its hash in the new tree tells, so it works after a cut too.
+ */
+export function fileNews(slug: string, path: string, tree: WorkspaceTree): { path: string; editing: boolean; gone: boolean } | null {
+  if (saving) return null;
+  const open =
+    editing?.slug === slug && editing.path === path
+      ? { hash: editing.baseHash, editing: true }
+      : shown?.slug === slug && shown.path === path
+        ? { hash: shown.hash, editing: false }
+        : null;
+  if (!open) return null;
+  const now = tree.files.find((f) => f.path === path);
+  if (now && now.hash === open.hash) return null;
+  return { path, editing: open.editing, gone: !now };
+}
 
 export function markdownBody(c: WorkspaceContext, path: string, text: string): HTMLElement {
   return renderMarkdown(text, {
@@ -125,13 +160,14 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
   const save = async () => {
     if (saveButton.disabled) return;
     if (e.draft === original) {
-      editing = null;
+      edit(null);
       return c.done({ ok: true, content: "Nothing changed." });
     }
     saveButton.disabled = true;
+    saving = true;
     try {
       const r = await api.writeFile(c.w.slug, path, e.draft, e.baseHash, e.message.trim() || `Update ${basename(path)}`);
-      editing = null;
+      edit(null);
       const merged = r.changes.some((x) => x.merged);
       c.done(
         {
@@ -145,6 +181,8 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
       );
     } catch (err) {
       c.done({ ok: false, content: writeProblem(err, path) });
+    } finally {
+      saving = false;
     }
   };
   const form = h(
@@ -152,7 +190,7 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
     { class: "inline-form" },
     h("label", { for: "edit-msg" }, "What changed (optional)", msg),
     button("Cancel", () => {
-      editing = null;
+      edit(null);
       c.redraw();
     }),
     saveButton,
@@ -187,7 +225,7 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
 
 export async function fileView(c: WorkspaceContext, path: string, signal: AbortSignal): Promise<HTMLElement> {
   const slug = c.w.slug;
-  if (editing && (editing.slug !== slug || editing.path !== path)) editing = null;
+  if (editing && (editing.slug !== slug || editing.path !== path)) edit(null);
   const [f, last] = await Promise.all([api.file(slug, path, signal), api.history(slug, path, signal, 1).then((l) => l[0] ?? null, () => null)]);
   const link = f.mode === "120000";
   const text = !link && looksLikeText(f.bytes) ? new TextDecoder().decode(f.bytes) : null;
@@ -195,6 +233,7 @@ export async function fileView(c: WorkspaceContext, path: string, signal: AbortS
   const prot = c.rules.isProtected(path, link);
   const rejected = c.rules.isRejected(path, link);
   const isEditing = editing !== null && text !== null;
+  shown = isEditing ? null : { slug, path, hash: f.hash };
 
   const tools: HTMLElement[] = [];
   if (!isEditing) {
@@ -228,7 +267,7 @@ export async function fileView(c: WorkspaceContext, path: string, signal: AbortS
                 title: "Edit",
                 "aria-label": "Edit",
                 onclick: () => {
-                  editing = { slug, path, draft: text, baseHash: f.hash, message: "" };
+                  edit({ slug, path, draft: text, baseHash: f.hash, message: "" });
                   c.redraw();
                 },
               },
