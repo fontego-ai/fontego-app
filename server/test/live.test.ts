@@ -236,6 +236,11 @@ describe("who is here", () => {
     await bad({ minutes: 121 }, "invalid_body");
     await bad({ minutes: 0 }, "invalid_body");
     await bad({ activity: "sleeping" }, "invalid_body");
+    // What it takes, in the words of fontego here: --doing is a word of a list, not free text
+    const doing = await s.call(ana.token, "PUT", "/v1/workspaces/team/presence", { activity: "reviewing the contract" });
+    expect(doing.data.error.hint).toBe("--doing takes reading, editing or working (fontego help here).");
+    const minutes = await s.call(ana.token, "PUT", "/v1/workspaces/team/presence", { minutes: 121 });
+    expect(minutes.data.error.hint).toBe("fontego help here says what --minutes takes.");
     expect((await s.call(s.adminToken, "PUT", "/v1/admin/workspaces/solo/archived")).status).toBe(200);
     const r = await s.call(s.adminToken, "PUT", "/v1/workspaces/solo/presence", {});
     expect(r.status).toBe(409);

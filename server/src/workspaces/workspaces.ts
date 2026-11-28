@@ -14,7 +14,7 @@ import type { Context } from "../context.ts";
 import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
 import { nextId } from "../db/ids.ts";
-import { notFound } from "../errors.ts";
+import { ApiError, notFound } from "../errors.ts";
 import { iconOf } from "./icons.ts";
 import { tagsOf } from "./tags.ts";
 
@@ -316,14 +316,49 @@ export class Workspaces {
     return r?.role ?? null;
   }
 
+  /** Gives someone a role in a workspace; never leaves it without an admin (keepsAnAdmin). */
   setMember(workspaceId: number, userId: number, role: Role) {
     this.db
-      .query("INSERT INTO members (workspace_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role")
-      .run(workspaceId, userId, role);
+      .transaction(() => {
+        this.keepsAnAdmin(workspaceId, userId, role);
+        this.db
+          .query("INSERT INTO members (workspace_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role")
+          .run(workspaceId, userId, role);
+      })
+      .immediate();
   }
 
+  /** Takes someone out of a workspace; never its last admin (keepsAnAdmin). */
   removeMember(workspaceId: number, userId: number) {
-    this.db.query("DELETE FROM members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+    this.db
+      .transaction(() => {
+        this.keepsAnAdmin(workspaceId, userId, null);
+        this.db.query("DELETE FROM members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+      })
+      .immediate();
+  }
+
+  /**
+   * A workspace always keeps an admin who can sign in, as the server keeps its last admin: the only one can't be
+   * taken out (`role` null) nor given a lower role, until someone else is an admin too. An admin whose account is
+   * disabled counts for nothing, either way: they couldn't manage it anyway. Removing or disabling an account is a
+   * server admin's, who manages every workspace, so it is not held back by this.
+   */
+  private keepsAnAdmin(workspaceId: number, userId: number, role: Role | null) {
+    if (role === "admin") return;
+    const admins = this.db
+      .query("SELECT m.user_id AS id FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.role = 'admin' AND u.disabled = 0")
+      .all(workspaceId) as Array<{ id: number }>;
+    if (admins.length !== 1 || admins[0]!.id !== userId) return;
+    const { slug, email } = this.db
+      .query("SELECT w.slug, u.email FROM workspaces w, users u WHERE w.id = ? AND u.id = ?")
+      .get(workspaceId, userId) as { slug: string; email: string };
+    throw new ApiError(
+      409,
+      "last_admin",
+      `${email} is the only admin of ${slug}.`,
+      `Make someone else its admin first: fontego members set ${slug} EMAIL admin. To close it instead, a server admin archives it: fontego admin workspaces archive ${slug}`,
+    );
   }
 
   /**

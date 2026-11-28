@@ -177,9 +177,13 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
   const manage = manages(c);
   // Admins first, then editors, then readers
   const members = [...d.members].sort((a, b) => ROLES.indexOf(b.role) - ROLES.indexOf(a.role) || (a.name || a.email).localeCompare(b.name || b.email));
+  // A workspace always keeps an admin who can sign in (the API refuses otherwise): the only one isn't offered a change
+  const admins = members.filter((m) => m.role === "admin" && m.status !== "disabled");
+  const onlyAdmin = admins.length === 1 ? admins[0]! : null;
   const items = members.map((m) => {
+    const fixed = m === onlyAdmin;
     let roleCell: HTMLElement = h("span", { class: "muted" }, m.role);
-    if (manage) {
+    if (manage && !fixed) {
       const sel = roleSelect({ "aria-label": `Role of ${m.email}` }, m.role);
       sel.addEventListener("change", async () => {
         sel.disabled = true;
@@ -208,7 +212,7 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
         ),
       ),
       roleCell,
-      manage
+      manage && !fixed
         ? button(
             "Remove",
             async (b) => {
@@ -255,6 +259,13 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
       "Members",
       h("p", { class: "muted small" }, "Readers read it and keep a synced copy. Editors also change files. Admins also manage members and settings."),
       h("ul", { class: "member-list" }, items),
+      manage && onlyAdmin
+        ? h(
+            "p",
+            { class: "muted small only-admin" },
+            `${onlyAdmin.name || onlyAdmin.email} is its only admin: to change their role or take them out, make someone else an admin first. A workspace always keeps one.`,
+          )
+        : null,
     ),
     add,
     !manage && !c.serverAdmin ? h("p", { class: "muted small" }, "Only the admins of this workspace add people, and only a server admin invites someone new.") : null,

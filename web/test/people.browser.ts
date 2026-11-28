@@ -130,6 +130,18 @@ test("Access says whether each member can sign in yet and when they last came; i
     await admin.locator("#add-email").waitFor();
     const offered = await admin.locator("#add-people option").evaluateAll((os) => os.map((o) => (o as unknown as { value: string }).value));
     expect(offered).toEqual(["bo@example.org"]);
+    // The server admin made alpha, so they are its only admin: nothing offers them a change that would be refused
+    const mine = admin.locator(".member-list li").filter({ hasText: "(you)" });
+    await expect(mine.locator("select").count()).resolves.toBe(0);
+    await expect(mine.getByRole("button", { name: "Remove" }).count()).resolves.toBe(0);
+    await expect(admin.locator(".only-admin").innerText()).resolves.toContain("Admin is its only admin");
+    const anaRow = admin.locator(".member-list li").filter({ hasText: "Ana Ruiz" });
+    await expect(anaRow.getByRole("button", { name: "Remove" }).count()).resolves.toBe(1);
+    // Once Ana is an admin too, either can be changed
+    await anaRow.locator("select").selectOption("admin");
+    await admin.locator(".notice").filter({ hasText: "ana@example.org is admin in alpha." }).waitFor();
+    await admin.locator(".member-list li").filter({ hasText: "(you)" }).locator("select").waitFor();
+    await expect(admin.locator(".only-admin").count()).resolves.toBe(0);
     await admin.close();
   } finally {
     if (!page.isClosed()) await page.close();

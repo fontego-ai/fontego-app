@@ -98,12 +98,39 @@ function agentOf(req: Request): string | null {
   return /^[a-z0-9][a-z0-9-]{0,39}$/.test(v) ? v : null;
 }
 
-function validate(schema: z.ZodType, value: unknown, code: string, where: string): unknown {
+/** "reading, editing or working" */
+const orList = (values: string[]) => (values.length < 2 ? values.join("") : `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`);
+
+/** The argument or option of the operation's declared command that fills a field of the request (`body.activity` → --doing). */
+function commandPart(op: Operation, target: string): { command: string; part: string } | null {
+  if (!("command" in op.cli)) return null;
+  const c = op.cli.command;
+  const flag = c.flags?.find((f) => f.to === target);
+  if (flag) return { command: c.name, part: `--${flag.name}` };
+  const arg = c.args?.find((a) => a.to === target);
+  return arg ? { command: c.name, part: arg.name } : null;
+}
+
+/**
+ * Checks a query or a body against its schema. What is wrong says what to do: when the field comes from an argument
+ * or an option of the operation's command, in the command's words, and when it takes one of a list, which.
+ */
+function validate(op: Operation, schema: z.ZodType, value: unknown, code: string, where: "query" | "body"): unknown {
   const r = schema.safeParse(value);
   if (r.success) return r.data;
   const issues = r.error.issues.map((i: z.core.$ZodIssue) => ({ path: i.path.join("."), message: i.message }));
   const first = issues[0]!;
-  throw badRequest(code, `${first.path ? `${where} ${first.path}` : where}: ${first.message}.`, "GET /v1 shows what each endpoint takes.", { issues });
+  const raw = r.error.issues[0]!;
+  const values = raw.code === "invalid_value" && raw.values.length ? raw.values.map(String) : null;
+  const cli = first.path ? commandPart(op, `${where}.${first.path}`) : null;
+  const hint = cli
+    ? values
+      ? `${cli.part} takes ${orList(values)} (fontego help ${cli.command}).`
+      : `fontego help ${cli.command} says what ${cli.part} takes.`
+    : values
+      ? `${first.path || where} takes ${orList(values)}. GET /v1 shows what each endpoint takes.`
+      : "GET /v1 shows what each endpoint takes.";
+  throw badRequest(code, `${first.path ? `${where} ${first.path}` : where}: ${first.message}.`, hint, { issues });
 }
 
 /**
@@ -187,8 +214,8 @@ export function createApi(ctx: Context, operations: Operation[]) {
           `A server admin can bring it back: \`fontego admin workspaces unarchive ${workspace.row.slug}\`.`,
         );
       }
-      const query = r.query ? validate(r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
-      const body = r.body ? validate(r.body, await readJson(req), "invalid_body", "body") : undefined;
+      const query = r.query ? validate(r, r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
+      const body = r.body ? validate(r, r.body, await readJson(req), "invalid_body", "body") : undefined;
 
       const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, logAs } as never);
       const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status, out.headers) : json(out, r.status ?? 200);

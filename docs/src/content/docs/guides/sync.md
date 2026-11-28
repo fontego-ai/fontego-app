@@ -37,12 +37,16 @@ If someone changed the same file meanwhile, the server merges the text when the 
 
 ## Conflict copies
 
-When two edits change the same lines, the file keeps the server's version and yours is saved next to it:
+When two edits change the same lines, the file keeps the server's version and yours is saved next to it, with your
+name (as your account had it when you cloned, or the part of your email before the `@` if it has none) and the time:
 
 ```text
 plan.md
-plan (conflict ana@example.org 2026-11-19 10.42.07).md
+plan (conflict Ana Ruiz 2026-11-19 10.42.07).md
 ```
+
+The copy syncs to everyone in the workspace, so the name says whose version it is; if two people share a name, the
+time and `fontego log` say which one it was.
 
 `fontego conflicts` lists the copies waiting. Merge each one into its file by hand (or ask your agent to), delete the
 copy and sync.

@@ -187,3 +187,37 @@ test("a person's recent changes follow their account when their email changes", 
     await page.close();
   }
 }, 20_000);
+
+test("each file of a change says whether it came in, changed or went, as the CLI's A, M and D do", async () => {
+  const page = await browser.newPage();
+  try {
+    const meta = await server.call(bo.token, "GET", "/v1/workspaces/notes/files/day-1.md?meta=1");
+    const gone = await server.call(bo.token, "POST", "/v1/workspaces/notes/changes", {
+      baseCommit: null,
+      message: "Day 1 goes, day 2 changes, day 33 comes",
+      ops: [
+        { op: "delete", path: "day-1.md", baseHash: meta.data.hash },
+        { op: "put", path: "day-2.md", content: "2, again\n", baseHash: (await server.call(bo.token, "GET", "/v1/workspaces/notes/files/day-2.md?meta=1")).data.hash },
+        { op: "put", path: "day-33.md", content: "33\n", baseHash: null },
+      ],
+    });
+    expect(gone.status).toBe(201);
+    await signIn(page, bo.token);
+    await page.goto(`${server.url}/#/w/notes?tab=activity`);
+    const row = page.locator(".ws-panel .commits > li", { hasText: "Day 1 goes" });
+    await row.waitFor();
+    const marks = await row.locator(".commit-files li").evaluateAll((lis) =>
+      lis.map((li) => {
+        const op = (li as unknown as { querySelector(s: string): { textContent: string; getAttribute(a: string): string } }).querySelector(".op");
+        return [op.textContent, op.getAttribute("aria-label"), op.getAttribute("title"), (li as unknown as { textContent: string }).textContent.slice(1)];
+      }),
+    );
+    expect(marks).toEqual([
+      ["−", "deleted", "deleted", "day-1.md"],
+      ["•", "changed", "changed", "day-2.md"],
+      ["+", "added", "added", "day-33.md"],
+    ]);
+  } finally {
+    await page.close();
+  }
+}, 20_000);

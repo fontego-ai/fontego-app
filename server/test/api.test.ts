@@ -211,3 +211,51 @@ describe("API", () => {
     expect(changes.n).toBe(4);
   });
 });
+
+describe("a workspace always keeps an admin", () => {
+  // The server admin made "keep", so they are its admin; Ana is made its admin and the server admin leaves
+  const lastAdmin = (r: { status: number; data: any }) => {
+    expect(r.status).toBe(409);
+    expect(r.data.error).toMatchObject({ code: "last_admin", message: "ana@example.org is the only admin of keep." });
+    expect(r.data.error.hint).toContain("fontego members set keep EMAIL admin");
+    expect(r.data.error.hint).toContain("fontego admin workspaces archive keep");
+  };
+  const roles = async () => Object.fromEntries((await s.call(s.adminToken, "GET", "/v1/workspaces/keep/members")).data.members.map((m: any) => [m.email, m.role]));
+
+  test("the only admin can't be given a lower role nor taken out, by themselves or by a server admin", async () => {
+    expect((await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "keep" })).status).toBe(201);
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/keep/members/ana@example.org", { role: "admin" })).status).toBe(200);
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/keep/members/bea@example.org", { role: "editor" })).status).toBe(200);
+    // With two admins, one of them may go
+    expect((await s.call(ana.token, "DELETE", "/v1/workspaces/keep/members/admin@example.org")).status).toBe(200);
+    expect(await roles()).toEqual({ "ana@example.org": "admin", "bea@example.org": "editor" });
+
+    lastAdmin(await s.call(ana.token, "PUT", `/v1/workspaces/keep/members/${ana.id}`, { role: "editor" }));
+    lastAdmin(await s.call(ana.token, "DELETE", `/v1/workspaces/keep/members/${ana.id}`));
+    // A server admin who isn't a member manages it, under the same rule
+    lastAdmin(await s.call(s.adminToken, "PUT", "/v1/workspaces/keep/members/ana@example.org", { role: "reader" }));
+    lastAdmin(await s.call(s.adminToken, "DELETE", "/v1/workspaces/keep/members/ana@example.org"));
+    expect(await roles()).toEqual({ "ana@example.org": "admin", "bea@example.org": "editor" });
+    // Saying again that she is admin changes nothing, and is fine
+    expect((await s.call(ana.token, "PUT", `/v1/workspaces/keep/members/${ana.id}`, { role: "admin" })).status).toBe(200);
+  });
+
+  test("once someone else is an admin, the first one can step down or leave", async () => {
+    expect((await s.call(ana.token, "PUT", "/v1/workspaces/keep/members/bea@example.org", { role: "admin" })).status).toBe(200);
+    expect((await s.call(ana.token, "PUT", `/v1/workspaces/keep/members/${ana.id}`, { role: "reader" })).status).toBe(200);
+    expect(await roles()).toEqual({ "ana@example.org": "reader", "bea@example.org": "admin" });
+    expect((await s.call(bea.token, "PUT", `/v1/workspaces/keep/members/${ana.id}`, { role: "admin" })).status).toBe(200);
+  });
+
+  test("an admin whose account is disabled doesn't count: they can go, and don't make another one removable", async () => {
+    s.ctx.users.setDisabled(bea.id, true);
+    try {
+      // Bea can't sign in: Ana is the only admin who can, so she stays
+      lastAdmin(await s.call(ana.token, "DELETE", `/v1/workspaces/keep/members/${ana.id}`));
+      expect((await s.call(ana.token, "DELETE", `/v1/workspaces/keep/members/${bea.id}`)).status).toBe(200);
+      expect(await roles()).toEqual({ "ana@example.org": "admin" });
+    } finally {
+      s.ctx.users.setDisabled(bea.id, false);
+    }
+  });
+});

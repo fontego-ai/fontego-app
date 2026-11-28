@@ -37,6 +37,12 @@ fontego members remove notes ana@example.org
 The person needs an account first ([People and accounts](/admin/people/)). A workspace's admins manage its members, its details (`fontego workspace edit`) and its
 [protected paths](/admin/paths/).
 
+A workspace always keeps an admin who can sign in, as the server keeps its last server admin: its only one can't be
+given another role or taken out (409 `last_admin`, also for a server admin). Make someone else its admin first; to
+close the workspace instead, a server admin archives it ([below](#archive-and-delete)). An admin whose account is
+disabled doesn't count. Deleting or disabling an account isn't held back by this: a server admin does that, and
+server admins manage every workspace, so they can give it a new admin.
+
 ## What goes in each folder
 
 A workspace's admins write one line for each top-level folder, to say what goes in it. It shows on the folder's tile in

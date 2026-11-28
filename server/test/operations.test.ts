@@ -156,5 +156,11 @@ describe("the API describes itself", () => {
     expect(r.status).toBe(400);
     expect(r.data.error).toMatchObject({ code: "invalid_body" });
     expect(r.data.error.message).toContain("role");
+    // An argument of the command: in its words, with the values it takes
+    expect(r.data.error.hint).toBe("ROLE takes reader, editor or admin (fontego help members set).");
+    // A field no argument fills: the values, and where to read the rest
+    const deep = await s.call(s.adminToken, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "rename", path: "a.md" }] });
+    expect(deep.status).toBe(400);
+    expect(deep.data.error.hint).toContain("GET /v1 shows what each endpoint takes.");
   });
 });

@@ -43,4 +43,17 @@ describe("fontego-server", () => {
     const r = JSON.parse(run("doctor", "--json").out);
     expect(r.checks.find((c: any) => c.check === "mail").detail).toContain("no SMTP");
   });
+
+  test("member keeps every workspace with an admin, as the API does", () => {
+    expect(run("workspace", "create", "solo").code).toBe(0); // admin@example.org is its admin
+    expect(run("user", "add", "bo@example.org").code).toBe(0);
+    expect(run("member", "set", "solo", "bo@example.org", "editor").code).toBe(0);
+    const refused = run("member", "remove", "solo", "admin@example.org", "--json");
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.out).error).toMatchObject({ code: "last_admin", hint: expect.stringContaining("fontego members set solo EMAIL admin") });
+    expect(run("member", "set", "solo", "admin@example.org", "reader").code).toBe(1);
+    // With another admin it goes
+    expect(run("member", "set", "solo", "bo@example.org", "admin").code).toBe(0);
+    expect(run("member", "remove", "solo", "admin@example.org").code).toBe(0);
+  });
 });

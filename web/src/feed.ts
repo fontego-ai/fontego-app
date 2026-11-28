@@ -22,6 +22,13 @@ export function agentMark(c: MadeBy): HTMLElement | string {
 const REJECTED_TITLE = "Files like this run commands on members’ computers, so they are not synced";
 const SHOWN_FILES = 3;
 
+/** How a file of a change is marked, as GitHub's lists do; the CLI says the same with A, M and D */
+const FILE_MARK: Record<CommitFile["status"], { mark: string; label: string }> = {
+  added: { mark: "+", label: "added" },
+  modified: { mark: "•", label: "changed" },
+  deleted: { mark: "−", label: "deleted" },
+};
+
 /** Under a change, its files: the first three, and the rest on asking; a link while the file is still there */
 function fileList(c: Commit, href: (path: string) => string | null): HTMLElement {
   const files = c.files ?? [];
@@ -29,10 +36,11 @@ function fileList(c: Commit, href: (path: string) => string | null): HTMLElement
   const item = (f: CommitFile) => {
     const deleted = f.status === "deleted";
     const link = deleted ? null : href(f.path);
+    const { mark, label } = FILE_MARK[f.status] ?? FILE_MARK.modified;
     return h(
       "li",
       {},
-      h("span", { class: "op", "aria-label": deleted ? "deleted" : f.status === "added" ? "added" : "changed" }, deleted ? "−" : "+"),
+      h("span", { class: "op", "aria-label": label, title: label }, mark),
       deleted ? h("del", {}, f.path) : link ? h("a", { href: link, title: f.path }, f.path) : h("span", { class: "p", title: f.path }, f.path),
     );
   };

@@ -30,7 +30,7 @@ to it, it catches up.
 |---|---|---|
 | A tab of the web app open in a workspace | reading in the web, or editing a file in the web | while the tab is open and seen (two minutes after it is closed or hidden, at most) |
 | Someone, or their agent, who writes to it | working in what they touched: the file, or the folder the files share | ten minutes after their last write |
-| Someone who says so with `fontego here` | working (or what `--doing` says) in a file or folder | the minutes they give (15 by default) |
+| Someone who says so with `fontego here` | working, or editing or reading with `--doing`, in a file or folder | the minutes they give (15 by default) |
 
 A synced folder kept by `fontego watch` doesn't count by being open: nobody may be at that computer. What it uploads
 does, as writes. Each person shows once, with what they do most (editing, then working, then reading), and each of
@@ -44,7 +44,7 @@ Only people who can read a workspace see who is in it. Someone taken out of a wo
 fontego who                       # who is in your workspaces now, and what they are doing
 fontego who notes                 # only in one workspace
 fontego here notes clients/acme/  # show the others you are working there, for 15 minutes
-fontego here notes plan.md --doing editing --minutes 30
+fontego here notes plan.md --doing editing --minutes 30   # --doing: working, editing or reading
 fontego here clear notes          # you are done
 fontego events                    # what happens in your workspaces, as it happens
 ```

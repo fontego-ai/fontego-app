@@ -41,9 +41,9 @@ fontego log notes --files             # a workspace's history, each commit with 
 fontego log notes docs/plan.md --files # the history of one file or folder
 ```
 
-Each change lists what it added (`A`), changed (`M`) or deleted (`D`), the first 100 and how many there are in all. A
-move is a deletion and an addition, as in a sync. A merge, in a history imported from Git, lists what it brought to
-the line it merged into.
+Each change lists what it added (`A`), changed (`M`) or deleted (`D`), the first 100 and how many there are in all; the
+web app marks them `+`, `•` and `−`, with the word on hover. A move is a deletion and an addition, as in a sync. A
+merge, in a history imported from Git, lists what it brought to the line it merged into.
 
 A file the workspace rejects today is marked: sync leaves its changes out of everyone's copies
 ([Protected and rejected paths](/admin/paths/)). The web app says **Rejected path** next to such a change.
