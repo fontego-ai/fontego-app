@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: "How an agent uses Fontego: JSON output, errors that say what to do, signing in without a password, and tokens of its own."
+description: "How an agent uses Fontego: JSON output, errors that say what to do, signing in without a password on any machine, and tokens for what runs on its own."
 ---
 
 Fontego is made for people who work with an agent. The agent runs on the person's machine, with their account, and
@@ -48,15 +48,23 @@ When an agent runs `fontego` and gets a command wrong, the error's `hint` points
 
 An agent never handles a password. `fontego login URL` opens the browser for the person and waits; with `--json` it
 first prints `{"status": "waiting", "url": ...}`, so the agent can ask the person to open that link if the browser
-didn't open. On a machine without a browser, `--device` prints a code for the person to type on another device.
+didn't open.
 
-For an agent that runs on its own (a server, CI), an admin can create a token for the person's agent:
+**Every machine signs in like this, as its person**, also one without a browser: on a server, in a container or over
+SSH, `fontego login` shows a short code instead (and `--json` prints it, as `user_code`), which the person types in a
+browser anywhere, where they are already signed in. Nobody has to know the code exists or ask for it (`--device` does,
+by hand). The machine is then one of the person's sessions, under its name, in Your account and in
+`fontego account sessions`, where it can be signed out alone. An agent that works on a VPS, or a `fontego watch` that
+runs as a service there, uses that session: it renews by itself while it is used, until the instance's maximum (90
+days by default), when `fontego login` asks for a code again.
 
-```sh
-fontego admin tokens create ana@example.org --agent --label "nightly report"
-```
+## Tokens, for what runs on its own
 
-It is shown once. Use it with `fontego login URL --token TOKEN`, or with `FONTEGO_URL` and `FONTEGO_TOKEN`.
+A CI job or a scheduled script, where nobody can approve anything, uses a token instead. The person makes it, signed in
+(`fontego account tokens create`, or Your account in the web app), and it reaches only the workspaces they choose,
+only reads unless it also writes, and always ends. An agent can't make one with a token, and a token can't manage a
+workspace, write its protected paths, administer the server or open the web app: see [Tokens](/guides/tokens/).
+Use it with `FONTEGO_URL` and `FONTEGO_TOKEN`, or `fontego login URL --token -` (read from stdin).
 
 ## Who did it
 

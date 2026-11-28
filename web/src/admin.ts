@@ -6,7 +6,8 @@ import type { AdminSession, Me, SettingEntry, SettingValue } from "../../core/sr
 import { api } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
 import { ADMIN_TABS, hrefs, type AdminTab } from "./routes.ts";
-import { act, copyable, dateText, messageOf, section, table, takeNotice } from "./ui.ts";
+import { tokensTable } from "./tokens.ts";
+import { act, cliLine, copyable, dateText, messageOf, section, table, takeNotice } from "./ui.ts";
 
 export interface AdminHost {
   main: HTMLElement;
@@ -96,19 +97,15 @@ async function sessions(page: AdminHost): Promise<HTMLElement> {
     ),
     section(
       "Tokens",
-      h("p", { class: "muted small" }, "Tokens don't expire. They are made with fontego admin tokens create."),
-      table(
-        ["Person", "Kind", "Label", "Created", "Last used", ""],
-        tokens.map((t) => [
-          t.user.email,
-          t.kind === "agent" ? "Agent" : "Person",
-          t.label || "—",
-          dateText(t.createdAt),
-          t.lastUsedAt ? relativeTime(t.lastUsedAt) : "never",
-          button("Revoke", async () => (await api.admin.revokeToken(t.id), `Revoked the token "${t.label || t.id}" of ${t.user.email}.`), true),
-        ]),
-        "No tokens.",
+      h(
+        "p",
+        { class: "muted small" },
+        "For CI and scripts. Each one ends, a year at most after it was made, and does only what it says. People make their own in Your account; you can make one for someone with ",
+        h("code", {}, "fontego admin tokens create"),
+        ".",
       ),
+      tokensTable(tokens, { whose: true, run: (action) => act(page.signal, page.redraw, action), revoke: (t) => api.admin.revokeToken(t.id) }),
+      cliLine("fontego admin tokens revoke ID"),
     ),
   );
 }

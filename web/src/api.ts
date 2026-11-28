@@ -1,6 +1,6 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { ActivityRequest, CreateWorkspaceRequest, UpdateMeRequest, UpdateUserRequest, UpdateWorkspaceRequest } from "../../core/src/schemas.ts";
+import type { ActivityRequest, CreateTokenRequest, CreateWorkspaceRequest, UpdateMeRequest, UpdateUserRequest, UpdateWorkspaceRequest } from "../../core/src/schemas.ts";
 import type {
   AccessEntry,
   AccountEdit,
@@ -21,6 +21,7 @@ import type {
   Me,
   MembersResponse,
   MySessionsResponse,
+  NewToken,
   OutboxMessage,
   PathRule,
   PeopleResponse,
@@ -28,10 +29,12 @@ import type {
   PreferenceEntry,
   PreferencesResponse,
   PresenceAnnouncement,
+  RevokedToken,
   SearchHit,
   SettingEntry,
   SettingValue,
   TemplatesResponse,
+  TokensResponse,
   TreeResponse,
   UserSummary,
   WorkspaceInfo,
@@ -90,10 +93,15 @@ export const api = {
   /** Where you are signed in, the one this browser uses marked */
   mySessions: (signal?: AbortSignal) => get<MySessionsResponse>("/v1/me/sessions", signal).then((r) => r.sessions),
   closeMySession: (id: number) => call<ClosedSession>("DELETE", `/v1/me/sessions/${id}`),
+  /** Your tokens that still work, for CI and scripts; never their secrets */
+  myTokens: (signal?: AbortSignal) => get<TokensResponse>("/v1/me/tokens", signal).then((r) => r.tokens),
+  /** A new token: the only answer with its secret */
+  createToken: (body: CreateTokenRequest) => call<NewToken>("POST", "/v1/me/tokens", body),
+  revokeMyToken: (id: number) => call<RevokedToken>("DELETE", `/v1/me/tokens/${id}`),
   /** Everyone with an account, with the workspaces each shares with you (for a server admin: all, and their account) */
   people: (signal?: AbortSignal) => get<PeopleResponse>("/v1/people", signal).then((r) => r.people),
   person: (id: PersonRef, signal?: AbortSignal) => get<PersonDetail>(`/v1/people/${id}`, signal),
-  signIn: (body: { email: string; password: string } | { token: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
+  signIn: (body: { email: string; password: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
   /** What a one-time link is for; the secret goes in the path to the API, never in a page's URL query */
   link: (token: string, signal?: AbortSignal) => get<LinkInfo>(`/v1/links/${enc(token)}`, signal),
   useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),
@@ -167,7 +175,7 @@ export const api = {
     sessions: (signal?: AbortSignal) => get<{ sessions: AdminSession[] }>("/v1/admin/sessions", signal).then((r) => r.sessions),
     closeSession: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/sessions/${id}`),
     tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
-    revokeToken: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/tokens/${id}`),
+    revokeToken: (id: number) => call<RevokedToken>("DELETE", `/v1/admin/tokens/${id}`),
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
     createWorkspace: (body: Omit<CreateWorkspaceRequest, "git" | "branch" | "history">) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
     /** The templates a new workspace can start from, with what each brings besides its files */

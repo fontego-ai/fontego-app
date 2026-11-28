@@ -267,7 +267,8 @@ test("a session closed elsewhere: the page goes to sign in", async () => {
   const { context, page } = await signedIn(ana.token, "#/activity");
   try {
     const sessions = await server.call(server.adminToken, "GET", "/v1/admin/sessions?user=ana@example.org");
-    for (const s of sessions.data.sessions) await server.call(server.adminToken, "DELETE", `/v1/admin/sessions/${s.id}`);
+    // Her browsers' sessions; her CLI's stays, for the tests that follow
+    for (const s of sessions.data.sessions.filter((x: any) => x.kind === "web")) await server.call(server.adminToken, "DELETE", `/v1/admin/sessions/${s.id}`);
     server.ctx.live.streams.heartbeat(); // what the next beat does by itself
     await page.getByRole("heading", { name: "Sign in", exact: true }).waitFor();
   } finally {

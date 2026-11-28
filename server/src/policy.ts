@@ -26,6 +26,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bsk-ant-[A-Za-z0-9_-]{20,}/, "an Anthropic API key"],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, "a Slack token"],
   [/\bxkeysib-[a-f0-9]{20,}/, "a Brevo API key"],
+  [/\bfontego_pat_[A-Za-z0-9_-]{43}/, "a Fontego token"],
 ];
 
 function isEnvFile(path: string): boolean {

@@ -273,4 +273,56 @@ export const MIGRATIONS: string[] = [
     created_at  TEXT NOT NULL
   );
   `,
+  `
+  -- Each person's own tokens, for CI and scripts (2026-11-21). A token always ends, a year after it is made at the
+  -- latest; it reaches every workspace of its person (all_workspaces, now and later) or those in token_workspaces; and
+  -- it only reads unless its access is write. The ones from before become their person's for a year from now, reaching
+  -- everything and writing, as they did. From now on each keeps its first characters (hint, not secret) and who made
+  -- it when that wasn't its person (a server admin). Its kind (person or agent) goes: the activity tells people from
+  -- agents by the agent that signs a change, not by the token.
+  ALTER TABLE tokens ADD COLUMN expires_at TEXT;
+  ALTER TABLE tokens ADD COLUMN access TEXT NOT NULL DEFAULT 'write' CHECK (access IN ('read', 'write'));
+  ALTER TABLE tokens ADD COLUMN all_workspaces INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE tokens ADD COLUMN hint TEXT;
+  ALTER TABLE tokens ADD COLUMN created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  ALTER TABLE tokens ADD COLUMN notice_at TEXT;      -- when its person was told it ends in a week
+  UPDATE tokens SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+365 days');
+  ALTER TABLE tokens DROP COLUMN kind;
+  CREATE INDEX tokens_user ON tokens(user_id);
+  CREATE TABLE token_workspaces (                    -- the workspaces a token reaches, when not all of them
+    token_id     INTEGER NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    PRIMARY KEY (token_id, workspace_id)
+  );
+  CREATE INDEX token_workspaces_workspace ON token_workspaces(workspace_id);
+  ALTER TABLE access_log ADD COLUMN target TEXT;     -- what a call acted on, when its operation says: "token 12"
+  -- No id is given twice (db/ids.ts): commits, the logs, the web's links and a token's workspaces name things by id,
+  -- and SQLite gives the highest one again once its row is gone. One row per table with the highest id it has ever
+  -- given, also those the logs still name, kept up by a trigger on each. It takes over from user_ids.
+  CREATE TABLE ids (name TEXT PRIMARY KEY, last INTEGER NOT NULL);
+  INSERT INTO ids (name, last) VALUES
+    ('users', MAX(
+      (SELECT last FROM user_ids),
+      COALESCE((SELECT MAX(id) FROM users), 0),
+      COALESCE((SELECT MAX(user_id) FROM changes), 0),
+      COALESCE((SELECT MAX(user_id) FROM access_log), 0),
+      COALESCE((SELECT MAX(user_id) FROM commits), 0))),
+    ('sessions', MAX(
+      COALESCE((SELECT MAX(id) FROM sessions), 0),
+      COALESCE((SELECT MAX(session_id) FROM changes), 0),
+      COALESCE((SELECT MAX(session_id) FROM access_log), 0),
+      COALESCE((SELECT MAX(session_id) FROM commits), 0))),
+    ('tokens', MAX(
+      COALESCE((SELECT MAX(id) FROM tokens), 0),
+      COALESCE((SELECT MAX(token_id) FROM changes), 0),
+      COALESCE((SELECT MAX(token_id) FROM access_log), 0),
+      COALESCE((SELECT MAX(token_id) FROM commits), 0))),
+    ('workspaces', COALESCE((SELECT MAX(id) FROM workspaces), 0));
+  DROP TRIGGER user_ids_last;
+  DROP TABLE user_ids;
+  CREATE TRIGGER ids_users AFTER INSERT ON users BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'users'; END;
+  CREATE TRIGGER ids_sessions AFTER INSERT ON sessions BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'sessions'; END;
+  CREATE TRIGGER ids_tokens AFTER INSERT ON tokens BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'tokens'; END;
+  CREATE TRIGGER ids_workspaces AFTER INSERT ON workspaces BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'workspaces'; END;
+  `,
 ];

@@ -6,6 +6,9 @@
 // stops getting its events at that very event, and a workspace's stream of someone who can no longer read it closes.
 // The credential is checked too (the session still open, the token not revoked, the person not disabled), at each
 // delivery and at each heartbeat, so a closed session loses its stream within a heartbeat and gets nothing meanwhile.
+// A token's stream gets nothing of a workspace it doesn't reach: no commit, no presence, and not its name when the
+// workspaces someone sees change (it hears only that something changed, as `workspace: null`, and reads its lists
+// again).
 //
 // Each person has a ceiling of open streams of each kind. Past it, their oldest one closes, not the new one: a line
 // left half open (a laptop that went to sleep) never locks anyone out, and nobody can push anyone else's out. The one
@@ -33,6 +36,11 @@ export interface StreamAccess {
   readers(slug: string): Set<number> | null;
   /** Whether a principal's credential still works */
   isOpen(principal: Principal): boolean;
+  /**
+   * Whether a principal's credential reaches a workspace: a session, always (who reads it is `readers`); a token, only
+   * one its person is a member of and its scope names
+   */
+  reaches(principal: Principal, slug: string): boolean;
 }
 
 interface Stream {
@@ -224,15 +232,26 @@ export class Streams {
     if (this.all.size === 0) this.stopTimer();
   }
 
-  /** Sends to the streams that may have it now: their person reads the workspace, and their credential still works. */
+  /**
+   * Sends to the streams that may have it now: their person reads the workspace, their credential still works, and
+   * it reaches the workspace (a token's scope).
+   */
   private deliver(event: LiveEvent, to: Audience) {
     const open = this.credentialCheck();
     const frame = sseFrame(event.type, event);
+    const slug = "workspace" in to ? to.workspace : event.workspace;
+    const reaches = this.scopeCheck(slug);
     if ("users" in to) {
+      // "Your workspaces changed", for a token that doesn't reach that one (it was taken out, or the workspace is gone,
+      // or it never could): that something changed, without the name
+      const anonymous = event.type === "workspaces" && event.workspace !== null ? sseFrame("workspaces", { type: "workspaces", workspace: null }) : null;
       for (const userId of new Set(to.users)) {
         for (const s of [...(this.byUser.get(userId) ?? [])]) {
           if (!open(s)) s.close();
-          else if (s.kind === "person") s.send(frame);
+          else if (s.kind === "person") {
+            if (reaches(s)) s.send(frame);
+            else if (anonymous) s.send(anonymous);
+          }
           // Their workspaces changed: the stream of one they can no longer read ends.
           else if (!this.access.readers(s.workspace!)?.has(userId)) s.close();
         }
@@ -243,7 +262,7 @@ export class Streams {
     // A workspace's own streams only carry its commits.
     if (event.type === "commit") {
       for (const s of [...(this.byWorkspace.get(to.workspace) ?? [])]) {
-        if (!readers.has(s.me.user.id) || !open(s)) s.close();
+        if (!readers.has(s.me.user.id) || !open(s) || !reaches(s)) s.close();
         else s.send(frame);
       }
     }
@@ -252,9 +271,27 @@ export class Streams {
       for (const s of [...(this.byUser.get(userId) ?? [])]) {
         if (s.kind !== "person") continue;
         if (!open(s)) s.close();
-        else s.send(frame);
+        else if (reaches(s)) s.send(frame);
       }
     }
+  }
+
+  /**
+   * Whether a stream's credential reaches the workspace of one delivery (null: an event of no workspace, for all of
+   * them). Only tokens are asked, once per credential.
+   */
+  private scopeCheck(slug: string | null): (s: Stream) => boolean {
+    const seen = new Map<string, boolean>();
+    return (s) => {
+      if (s.me.scope === null || slug === null) return true;
+      const key = credentialKey(s.me);
+      let ok = seen.get(key);
+      if (ok === undefined) {
+        ok = this.access.reaches(s.me, slug);
+        seen.set(key, ok);
+      }
+      return ok;
+    };
   }
 
   /** Whether a stream's credential still works, asked once per credential for the length of one delivery. */
@@ -282,7 +319,7 @@ export class Streams {
       }
       if (s.workspace !== null) {
         if (!readers.has(s.workspace)) readers.set(s.workspace, this.access.readers(s.workspace));
-        if (!readers.get(s.workspace)?.has(s.me.user.id)) {
+        if (!readers.get(s.workspace)?.has(s.me.user.id) || (s.me.scope !== null && !this.access.reaches(s.me, s.workspace))) {
           s.close();
           continue;
         }

@@ -8,7 +8,7 @@ import type { Principal } from "../src/identity.ts";
 import { LiveBus } from "../src/live/bus.ts";
 import { cleanPlace, doingText, MAX_SPOTS_PER_PERSON, placeOf, Presence, WORKING_MS } from "../src/live/presence.ts";
 import { STREAM_LIMITS } from "../src/live/streams.ts";
-import { startTestServer, type TestServer } from "./helpers.ts";
+import { openStream, startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
 let ana: { token: string; id: number }; // editor of team
@@ -30,73 +30,8 @@ beforeAll(async () => {
 });
 afterAll(() => s.stop());
 
-interface Got {
-  type: string;
-  data: any;
-}
-
-/** An open stream, its events as they come, and whether it ended. */
-async function open(token: string, path = "/v1/events", headers: Record<string, string> = {}) {
-  const ac = new AbortController();
-  const res = await fetch(s.url + path, { headers: { authorization: `Bearer ${token}`, ...headers }, signal: ac.signal });
-  const got: Got[] = [];
-  let pings = 0;
-  let ended = false;
-  if (res.ok) {
-    const reader = res.body!.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    void (async () => {
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let i: number;
-          while ((i = buf.indexOf("\n\n")) >= 0) {
-            const block = buf.slice(0, i);
-            buf = buf.slice(i + 2);
-            if (block.startsWith(":")) pings++;
-            const type = /^event: (.*)$/m.exec(block)?.[1];
-            const data = /^data: (.*)$/m.exec(block)?.[1];
-            if (type && data) got.push({ type, data: JSON.parse(data) });
-          }
-        }
-      } catch {
-        // aborted
-      }
-      ended = true;
-    })();
-  } else ended = true;
-  const wait = async (cond: () => boolean, what: string, ms = 3000) => {
-    const end = Date.now() + ms;
-    while (!cond()) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}; got ${JSON.stringify(got.map((g) => g.type))}`);
-      await Bun.sleep(10);
-    }
-  };
-  let seen = 0;
-  return {
-    res,
-    got,
-    pings: () => pings,
-    ended: () => ended,
-    /** The next event of this type after the ones already taken */
-    async next(type: string, match: (d: any) => boolean = () => true): Promise<any> {
-      let found: Got | undefined;
-      await wait(() => {
-        const i = got.findIndex((g, k) => k >= seen && g.type === type && match(g.data));
-        if (i < 0) return false;
-        found = got[i];
-        seen = i + 1;
-        return true;
-      }, type);
-      return found!.data;
-    },
-    waitEnded: () => wait(() => ended, "the stream to end"),
-    close: () => ac.abort(),
-  };
-}
+/** An open stream of the test server, its events as they come, and whether it ended. */
+const open = (token: string, path = "/v1/events", headers: Record<string, string> = {}) => openStream(s.url, token, path, headers);
 
 let n = 0;
 const write = (token: string, ws: string, path: string, headers: Record<string, string> = {}) =>
@@ -168,7 +103,7 @@ describe("each person's stream", () => {
   });
 
   test("a revoked credential gets nothing more, and its stream ends", async () => {
-    const extra = s.ctx.tokens.create(ana.id, "for a while");
+    const extra = s.ctx.tokens.issue(ana.id, { name: "for a while", all: true }, ana.id);
     const a = await open(extra.token);
     await a.next("ready");
     expect((await s.call(s.adminToken, "DELETE", `/v1/admin/tokens/${extra.id}`)).status).toBe(200);
@@ -438,7 +373,8 @@ describe("changes in the workspaces someone sees", () => {
 describe("presence, inside", () => {
   const principal = (id: number, cred = id): Principal => ({
     user: { id, email: `p${id}@example.org`, name: `P${id}`, isAdmin: false },
-    credential: { type: "token", id: cred, kind: "person", label: "", expiresAt: null },
+    credential: { type: "session", id: cred, kind: "cli", label: "", expiresAt: "2099-01-01T00:00:00.000Z" },
+    scope: null,
   });
 
   function store(readers = new Set([1, 2, 3])) {
@@ -453,6 +389,7 @@ describe("presence, inside", () => {
         readers: () => readers,
         isOpen: (x) => !closed.has(x.credential.id),
         person: (id) => ({ id, name: `P${id}`, email: `p${id}@example.org`, photoUrl: null }),
+        reaches: () => true,
       },
       () => now,
     );
@@ -485,7 +422,7 @@ describe("presence, inside", () => {
     tick(2 * 60_000 + 1);
     // Someone asks (GET /presence, a new stream's ready) before the sweep: gone for them...
     expect(p.in("w")).toEqual([]);
-    expect(p.visibleTo(1)).toEqual([]);
+    expect(p.visibleTo(principal(1))).toEqual([]);
     // ...and the sweep still tells everyone who saw the entry
     p.sweep();
     expect(events.at(-1)).toEqual({ type: "presence", workspace: "w", here: [] });

@@ -120,7 +120,7 @@ describe("who made each change", () => {
       user: { id: ana.id, name: "Ana", email: "ana@example.org", photoUrl: null },
       agent: "claude-code",
       client: "fontego",
-      credential: { type: "token", id: expect.any(Number), kind: "person", label: "test" },
+      credential: { type: "session", id: expect.any(Number), kind: "cli", label: "test-machine" },
     });
   });
 

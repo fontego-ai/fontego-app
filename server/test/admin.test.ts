@@ -45,9 +45,15 @@ describe("server admins", () => {
   });
 
   test("tokens that still work, and revoking one", async () => {
-    const t = (await s.call(s.adminToken, "POST", "/v1/admin/users/ana@example.org/tokens", { label: "ci", kind: "agent" })).data;
+    const t = (await s.call(s.adminToken, "POST", "/v1/admin/users/ana@example.org/tokens", { name: "ci", all: true, access: "write" })).data;
     const list = (await s.call(s.adminToken, "GET", "/v1/admin/tokens?user=ana@example.org")).data.tokens;
-    expect(list.map((x: any) => [x.label, x.kind])).toContainEqual(["ci", "agent"]);
+    expect(list.find((x: any) => x.id === t.id)).toMatchObject({
+      name: "ci",
+      user: { email: "ana@example.org" },
+      scope: { workspaces: "all", access: "write" },
+      createdBy: { email: "admin@example.org" },
+      expiresAt: t.expiresAt,
+    });
     expect((await s.call(s.adminToken, "DELETE", `/v1/admin/tokens/${t.id}`)).status).toBe(200);
     expect((await s.call(t.token, "GET", "/v1/me")).status).toBe(401);
     expect((await s.call(s.adminToken, "GET", "/v1/admin/tokens?user=ana@example.org")).data.tokens.some((x: any) => x.id === t.id)).toBe(false);
@@ -142,7 +148,7 @@ describe("server admins", () => {
   test("the activity: who called what, how they had signed in, from which agent", async () => {
     await fetch(`${s.url}/v1/workspaces/team/tree`, { headers: { authorization: `Bearer ${ana.token}`, "fontego-agent": "claude-code" } });
     const mine = (await s.call(s.adminToken, "GET", "/v1/admin/audit?user=ana@example.org&workspace=team&limit=5")).data.entries;
-    expect(mine[0]).toMatchObject({ user: "ana@example.org", credential: "token test (person)", agent: "claude-code", method: "GET", route: "workspaces/{workspace}/tree", status: 200 });
+    expect(mine[0]).toMatchObject({ user: "ana@example.org", credential: "cli test-machine", agent: "claude-code", method: "GET", route: "workspaces/{workspace}/tree", status: 200 });
     const changes = (await s.call(s.adminToken, "GET", "/v1/admin/audit/changes?workspace=team")).data.changes;
     expect(changes[0]).toMatchObject({ workspace: "team", files: 1 });
     expect(changes[0].user).toBeNull(); // Cai's account is gone; the commit itself still names Cai

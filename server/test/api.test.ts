@@ -24,17 +24,20 @@ describe("API", () => {
     const r = await fetch(`${s.url}/v1/me`);
     expect(r.status).toBe(401);
     const body = (await r.json()) as any;
+    expect(body.error.hint).toContain("fontego login");
     expect(body.error.hint).toContain("Bearer");
     expect((await s.call("fontego_wrong", "GET", "/v1/me")).status).toBe(401);
   });
 
-  test("me: who you are, and with which token", async () => {
+  test("me: who you are, and with which session or token", async () => {
     const me = await s.call(ana.token, "GET", "/v1/me");
     expect(me.status).toBe(200);
     expect(me.data).toEqual({
       user: { id: ana.id, email: "ana@example.org", name: "Ana", isAdmin: false, photoUrl: null },
-      credential: { type: "token", id: expect.any(Number), kind: "person", label: "test", expiresAt: null },
+      credential: { type: "session", id: expect.any(Number), kind: "cli", label: "test-machine", expiresAt: expect.any(String) },
     });
+    const token = await s.call(s.token(ana.id, { name: "CI", access: "read" }), "GET", "/v1/me");
+    expect(token.data.credential).toEqual({ type: "token", id: expect.any(Number), label: "CI", expiresAt: expect.any(String), scope: { workspaces: "all", access: "read" } });
   });
 
   test("only a server admin creates workspaces; the creator becomes its admin", async () => {
@@ -179,10 +182,10 @@ describe("API", () => {
     expect((await s.call(ana.token, "GET", "/v1/admin/users")).status).toBe(403);
     const u = await s.call(s.adminToken, "POST", "/v1/admin/users", { email: "dan@example.org", name: "Dan" });
     expect(u.status).toBe(201);
-    const t = await s.call(s.adminToken, "POST", "/v1/admin/users/dan@example.org/tokens", { label: "Dan's agent", kind: "agent" });
+    const t = await s.call(s.adminToken, "POST", "/v1/admin/users/dan@example.org/tokens", { name: "Dan's CI", all: true });
     expect(t.status).toBe(201);
     const me = await s.call(t.data.token, "GET", "/v1/me");
-    expect(me.data.credential).toMatchObject({ type: "token", kind: "agent", label: "Dan's agent" });
+    expect(me.data.credential).toMatchObject({ type: "token", label: "Dan's CI", scope: { workspaces: "all", access: "read" } });
   });
 
   test("the agent a client says it runs under goes in the log and in the commit", async () => {
@@ -193,7 +196,7 @@ describe("API", () => {
     });
     expect(res.status).toBe(201);
     const commit = (await s.call(ana.token, "GET", "/v1/workspaces/team/history?path=notes/agent.md")).data.commits[0];
-    expect(commit.trailers).toMatchObject({ Agent: "claude-code", Token: "test (person)" });
+    expect(commit.trailers).toMatchObject({ Agent: "claude-code", Session: "cli test-machine" });
     const logged = s.ctx.db.query("SELECT agent FROM access_log WHERE route = 'workspaces/{workspace}/changes' ORDER BY id DESC LIMIT 1").get() as { agent: string };
     expect(logged.agent).toBe("claude-code");
     // Anything that isn't a short label is ignored, not stored.

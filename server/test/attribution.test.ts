@@ -12,7 +12,7 @@ import { makeGitRepo, startTestServer, tempDir, type TestServer } from "./helper
 
 let s: TestServer;
 let bea: { id: number };
-/** Two tokens of Bea's with the same label: the trailers people read can't tell them apart. */
+/** Two tokens of Bea's with the same name: the trailers people read can't tell them apart. */
 let first: { id: number; token: string };
 let second: { id: number; token: string };
 let src: string;
@@ -21,8 +21,8 @@ beforeAll(async () => {
   s = startTestServer();
   src = tempDir("fontego-attribution-src-");
   bea = s.ctx.users.create("bea@example.org", "Bea");
-  first = s.ctx.tokens.create(bea.id, "ci", "agent");
-  second = s.ctx.tokens.create(bea.id, "ci", "agent");
+  first = s.ctx.tokens.issue(bea.id, { name: "ci", all: true, access: "write" }, bea.id);
+  second = s.ctx.tokens.issue(bea.id, { name: "ci", all: true, access: "write" }, bea.id);
 });
 afterAll(() => {
   s.stop();
@@ -50,7 +50,7 @@ describe("a change whose row fails after the commit", () => {
     expect(w.data).toMatchObject({ status: "committed", commit: expect.any(String), changes: [{ status: "put", path: "plan.md" }] });
     expect(logged("notes")).toEqual([]);
     const commit = (await s.call(s.adminToken, "GET", "/v1/workspaces/notes/history")).data.commits[0];
-    expect(commit.trailers).toMatchObject({ Token: "ci (agent)", "User-Id": String(bea.id), "Token-Id": String(first.id) });
+    expect(commit.trailers).toMatchObject({ Token: "ci", "User-Id": String(bea.id), "Token-Id": String(first.id) });
 
     s.restart(); // the trigger lived in the old connection
     const again = await put(second.token, "notes", "plan.md", "plan\n");
@@ -59,7 +59,7 @@ describe("a change whose row fails after the commit", () => {
     expect((await s.call(s.adminToken, "GET", "/v1/workspaces/notes/history")).data.commits).toHaveLength(1);
     expect(logged("notes")).toEqual([{ commit: w.data.commit, user: bea.id, token: first.id, session: null }]);
     const [entry] = (await s.call(s.adminToken, "GET", "/v1/admin/audit/changes?workspace=notes")).data.changes;
-    expect(entry).toMatchObject({ commit: w.data.commit, user: "bea@example.org", credential: "token ci (agent)", client: "api", files: 1 });
+    expect(entry).toMatchObject({ commit: w.data.commit, user: "bea@example.org", credential: "token ci", client: "api", files: 1 });
   });
 
   test("without a restart, the next write logs it first, in order; while the log can't take it, nothing is written", async () => {
@@ -111,8 +111,8 @@ describe("an import with history", () => {
       { message: `Three\n\nUser-Id: ${bea.id}\nToken-Id: ${first.id}`, files: { "a.md": "3\n" } },
     ]);
     const admin = s.ctx.users.byEmail("admin@example.org")!;
-    const t = s.ctx.tokens.create(admin.id, "importer", "person");
-    const by: Credential = { type: "token", id: t.id, kind: "person", label: "importer", expiresAt: null };
+    const t = s.ctx.tokens.issue(admin.id, { name: "importer", all: true, access: "write" }, admin.id);
+    const by: Credential = { type: "token", id: t.id, label: "importer", expiresAt: t.expiresAt, scope: t.scope };
     const { imported } = await createWorkspace(s.ctx, "imported", {}, sourceFrom({ git: join(src, "repo") }), { user: { id: admin.id, name: admin.name, email: admin.email }, by, client: "api", agent: null });
     expect(imported).toMatchObject({ commits: 3, head, history: true });
     expect(logged("imported")).toEqual([{ commit: head, user: admin.id, token: t.id, session: null }]);

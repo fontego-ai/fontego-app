@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import { EMAIL } from "@fontego/core";
 import { now } from "../db/database.ts";
+import { nextId } from "../db/ids.ts";
 
 export interface UserRow {
   id: number;
@@ -29,12 +30,9 @@ export class Users {
   create(email: string, name: string, isAdmin = false): UserRow {
     const clean = email.trim();
     if (!EMAIL.test(clean)) throw new Error(`"${email}" is not an email address.`);
-    // Never an id someone had before, even one removed since (user_ids, kept by a trigger)
+    // Never an id someone had before, even one removed since (db/ids.ts)
     this.db
-      .query(
-        `INSERT INTO users (id, email, name, is_admin, created_at)
-         VALUES ((SELECT MAX(last, COALESCE((SELECT MAX(id) FROM users), 0)) + 1 FROM user_ids), ?, ?, ?, ?)`,
-      )
+      .query(`INSERT INTO users (id, email, name, is_admin, created_at) VALUES (${nextId("users")}, ?, ?, ?, ?)`)
       .run(clean, name, isAdmin ? 1 : 0, now());
     return this.byEmail(clean)!;
   }

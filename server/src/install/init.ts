@@ -19,7 +19,10 @@ export interface InitPlan {
   admin?: string;
   adminName?: string;
   displayName?: string;
-  /** Also a token for the CLI, shown once, when the admin is created */
+  /**
+   * Also a token, shown once, when the admin is created: for scripts and CI (every workspace of the admin, reading and
+   * writing, for the default days). It can't administer: that takes signing in (fontego login).
+   */
   token?: boolean;
   workspace?: WorkspacePlan;
 }
@@ -48,6 +51,8 @@ export interface InitReport {
   setupLink?: string;
   expiresAt?: string;
   token?: string;
+  /** When that token stops working */
+  tokenExpiresAt?: string;
   displayName: { value: string; from: string };
   publicUrl: string;
   storage: string;
@@ -134,9 +139,9 @@ export async function runInit(ctx: Context, plan: InitPlan): Promise<InitReport>
     throw new ApiError(409, "not_admin", `${email} has an account here but isn't a server admin.`, "Make them one with `fontego admin users grant-admin`, or run init with an admin's address.");
   }
   const link = user.password_hash ? null : ctx.accounts.manualLink(user.email);
-  let token: string | undefined;
+  let token: { token: string; expiresAt: string } | undefined;
   if (plan.token) {
-    if (created) token = ctx.tokens.create(user.id, "first admin token", "person").token;
+    if (created) token = ctx.tokens.issue(user.id, { name: "made by fontego-server init", all: true, access: "write" }, null);
     else notes.push(`No new token: ${email} was already the admin. Make one with fontego-server token create ${email}.`);
   }
 
@@ -170,14 +175,15 @@ export async function runInit(ctx: Context, plan: InitPlan): Promise<InitReport>
   const url = config.publicUrl.replace(/\/+$/, "");
   const next = [
     ...(link ? [`Open the link above to choose ${email}'s password.`] : []),
-    token ? `On your machine: fontego login ${url} --token <the token above>` : `On your machine: fontego login ${url}`,
+    `On your machine: fontego login ${url} (it opens the browser, or shows a code to type in one)`,
+    ...(token ? [`In scripts and CI: FONTEGO_URL=${url} FONTEGO_TOKEN=<the token above> fontego ...`] : []),
     ...(workspace ? [`Then: fontego clone ${workspace.slug}`] : [`Then: fontego workspace create SLUG --template demo`]),
     "Check what production still needs: fontego-server doctor",
   ];
   return {
     admin: { id: user.id, email: user.email, created, hasPassword: !!user.password_hash },
     ...(link ? { setupLink: link.link, expiresAt: link.expiresAt } : {}),
-    ...(token ? { token } : {}),
+    ...(token ? { token: token.token, tokenExpiresAt: token.expiresAt } : {}),
     displayName: { value: String(nameEntry.value), from: nameEntry.source },
     publicUrl: config.publicUrl,
     storage: ctx.repos.kind,
@@ -193,7 +199,13 @@ export function initText(r: InitReport): string {
   const lines: string[] = [];
   lines.push(r.admin.created ? `Admin ${r.admin.email} created.` : `${r.admin.email} is already the admin.`);
   if (r.setupLink) lines.push(`Open this link to choose the password (it works once, until ${r.expiresAt!.slice(0, 16).replace("T", " ")} UTC):`, `  ${r.setupLink}`);
-  if (r.token) lines.push("", "Token for the CLI (shown once, store it now):", `  ${r.token}`);
+  if (r.token) {
+    lines.push(
+      "",
+      `Token for scripts and CI (shown once, store it now). It reads and writes in every workspace of the admin until ${r.tokenExpiresAt!.slice(0, 10)}, and can't administer: for that, sign in with fontego login.`,
+      `  ${r.token}`,
+    );
+  }
   lines.push("", `Name: ${r.displayName.value} (${r.displayName.from}) · public URL: ${r.publicUrl} · storage: ${r.storage} · identity: ${r.identity}`);
   if (r.workspace) {
     const w = r.workspace;

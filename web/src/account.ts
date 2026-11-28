@@ -1,5 +1,6 @@
 // Your account, from the foot of the sidebar: your photo and your name (yours to change) and your email (a server admin
-// changes it), a link to set a new password, where you are signed in, and how to connect another computer.
+// changes it), a link to set a new password, where you are signed in, your tokens for CI and scripts, and how to
+// connect another computer.
 
 import { PHOTO_LIMITS } from "../../core/src/photo.ts";
 import { sessionsTable } from "./admin.ts";
@@ -7,6 +8,7 @@ import { api } from "./api.ts";
 import { append, clear, h } from "./dom.ts";
 import { firstTimeSteps } from "./connect.ts";
 import { forgetPeople } from "./people.ts";
+import { tokensSection } from "./tokens.ts";
 import { act, avatar, button, cliLine, section, setNotice, takeNotice, type Page } from "./ui.ts";
 
 /** What the web uploads of a photo: the square in the middle, at twice the side the server keeps */
@@ -160,7 +162,13 @@ function profile(page: Page): HTMLElement {
 export async function renderAccount(page: Page) {
   const { main, me, signal } = page;
   const admin = me.user.isAdmin;
-  const [sessions, mail] = await Promise.all([api.mySessions(signal), admin ? api.admin.mail(signal).catch(() => null) : Promise.resolve(null)]);
+  // The workspaces a token of yours can reach: the ones you are a member of (your own row in People), not archived
+  const [sessions, mail, tokens, self] = await Promise.all([
+    api.mySessions(signal),
+    admin ? api.admin.mail(signal).catch(() => null) : Promise.resolve(null),
+    api.myTokens(signal),
+    api.person(me.user.id, signal),
+  ]);
   if (signal.aborted) return;
   document.title = `Your account · ${page.appName}`;
   const email = me.user.email;
@@ -184,13 +192,32 @@ export async function renderAccount(page: Page) {
       section("Password", h("p", { class: "muted small" }, "We send you a link to set a new one."), h("div", { class: "actions" }, sendLink), cliLine(`fontego password-reset ${email}`)),
       section(
         "Where you are signed in",
-        h("p", { class: "muted small" }, "Signing one out closes it at once. Your agents work through the fontego on each computer."),
+        h(
+          "p",
+          { class: "muted small" },
+          "Signing one out closes it at once. Each computer, server or container signs in as you with ",
+          h("code", {}, "fontego login"),
+          ", and its agents work through it.",
+        ),
         sessionsTable(mine, me, (action) => act(signal, page.redraw, action), (s) => api.closeMySession(s.id)),
         cliLine("fontego account sessions close ID"),
       ),
+      tokensSection({
+        tokens,
+        mine: self.workspaces.filter((w) => !w.archivedAt).map((w) => ({ slug: w.slug, name: w.name })),
+        run: (action) => act(signal, page.redraw, action),
+      }),
       section(
         "Connect another computer",
-        h("p", { class: "muted small" }, "On a machine without a browser, add ", h("code", {}, "--device"), " to the sign-in and type the code ", h("a", { href: "#/device" }, "here"), "."),
+        h(
+          "p",
+          { class: "muted small" },
+          "Run ",
+          h("code", {}, "fontego login"),
+          " there. Where there is no browser (a server, a container, over SSH) it shows a code: type it ",
+          h("a", { href: "#/device" }, "here"),
+          ".",
+        ),
         firstTimeSteps(),
       ),
     ),

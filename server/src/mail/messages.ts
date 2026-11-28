@@ -1,5 +1,6 @@
 // What the server writes. Plain text, signed with the server's visible name and no one else's brand.
 
+import type { TokenScope } from "@fontego/core";
 import type { Message } from "./mailer.ts";
 
 const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
@@ -100,6 +101,61 @@ export function addressNowMail(o: { instance: string; to: string; hasPassword: b
         : `it. Your account has no password yet: a server admin of ${o.instance} can send you an invitation to set one.`,
       "",
       `If you weren't expecting this, tell an admin of ${o.instance}.`,
+      "",
+      `— ${o.instance}`,
+    ].join("\n"),
+  };
+}
+
+/** What a token may do, in words: "only reads in all your workspaces", "reads and writes in web, docs". */
+const scopeWords = (scope: TokenScope) =>
+  `${scope.access === "write" ? "reads and writes" : "only reads"} in ${scope.workspaces === "all" ? "all your workspaces" : scope.workspaces.join(", ")}`;
+
+const accountPage = (url: string) => `${url.replace(/\/+$/, "")}/#/account`;
+
+/**
+ * A week before a token ends, to its person: what uses it (a CI job, a script) runs where nobody looks, and would
+ * otherwise only show its end by failing.
+ */
+export function tokenEndingMail(o: { instance: string; url: string; to: string; name: string; scope: TokenScope; expiresAt: string }): Message {
+  const which = o.scope.workspaces === "all" ? "--all" : `--workspaces ${o.scope.workspaces.join(",")}`;
+  return {
+    kind: "token-ending",
+    to: o.to,
+    subject: `Your token "${o.name}" on ${o.instance} ends on ${o.expiresAt.slice(0, 10)}`,
+    text: [
+      `Your token "${o.name}" on ${o.instance} stops working on ${when(o.expiresAt)}. It ${scopeWords(o.scope)}, and whatever`,
+      "uses it (a CI job, a script) will fail from then on.",
+      "",
+      "To keep it going, make another and put it where this one is: in Your account,",
+      accountPage(o.url),
+      "",
+      "or from a computer where you are signed in:",
+      "",
+      `  fontego account tokens create "${o.name}" ${which}${o.scope.access === "write" ? " --write" : ""} --days 90`,
+      "",
+      "Then revoke this one there.",
+      "",
+      `— ${o.instance}`,
+    ].join("\n"),
+  };
+}
+
+/**
+ * To someone a server admin made a token for: whoever holds it works as them in those workspaces, without their
+ * password, so they should know.
+ */
+export function tokenMadeForYouMail(o: { instance: string; url: string; to: string; admin: string; id: number; name: string; scope: TokenScope; expiresAt: string }): Message {
+  return {
+    kind: "token-made",
+    to: o.to,
+    subject: `A server admin made a token for you on ${o.instance}`,
+    text: [
+      `${o.admin}, a server admin of ${o.instance}, made a token for your account: "${o.name}". It ${scopeWords(o.scope)}`,
+      `until ${when(o.expiresAt)}, and whoever holds it works as you there.`,
+      "",
+      `If you didn't ask for it, revoke it in Your account (${accountPage(o.url)}), or with`,
+      `fontego account tokens revoke ${o.id}, and tell an admin of ${o.instance}.`,
       "",
       `— ${o.instance}`,
     ].join("\n"),

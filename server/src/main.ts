@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // fontego-server: run and administer the server. Every command works without questions, so an agent can drive it.
 
-import { ROLES, TagList, type Role } from "@fontego/core";
+import { CreateTokenBody, ROLES, TagList, type Role } from "@fontego/core";
 import { loadConfig, VERSION } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
@@ -20,7 +20,8 @@ Usage: fontego-server <command> [options]
                                           [init] of the config file instead; running it again changes nothing that is there
       --admin-name NAME                   The admin's name
       --display-name NAME                 The name the web app shows (an admin can change it later)
-      --token                             Also a token for the CLI, shown once
+      --token                             Also a token for scripts, shown once: every workspace of the admin, reading
+                                          and writing, for 90 days. It can't administer: for that, fontego login
       --workspace SLUG                    The first workspace, with the admin as its admin, filled from one of:
         (nothing)                           empty
         --template NAME                     a template (fontego-server templates)
@@ -32,8 +33,11 @@ Usage: fontego-server <command> [options]
                                           no mail (it resets the password of an account that has one)
   user add EMAIL [--name NAME] [--admin]  Create an account without a password (to invite people: fontego admin users invite)
   user list
-  token create EMAIL [--label L] [--agent]  Print a new token for that person (or for their agent)
-  token list EMAIL
+  token create EMAIL [--name N] [--workspaces A,B | --all] [--write] [--days N]
+                                          A token for that person, shown once, with the rules of their own: it ends
+                                          (default 90 days, at most 365), reaches their workspaces (default all of
+                                          them) and only reads unless --write
+  token list EMAIL                        Their tokens that still work
   token revoke ID
   workspace create SLUG [--name N] [--description D] [--category C] [--icon ICON] [--tags "TAG, TAG"]
                    [--owner EMAIL] [--template NAME | --from PATH | --git URL|PATH [--branch B] [--no-history]]
@@ -49,7 +53,7 @@ Usage: fontego-server <command> [options]
 
 Add --json to get machine-readable output.`;
 
-const BOOLEAN_FLAGS = ["admin", "agent", "json", "token", "no-history", "strict", "help"];
+const BOOLEAN_FLAGS = ["admin", "all", "write", "json", "token", "no-history", "strict", "help"];
 
 interface Args {
   positional: string[];
@@ -168,18 +172,32 @@ async function main() {
 
   if (cmd === "token" && sub === "create") {
     const user = ctx.users.byEmail(rest[0] ?? fail("token create EMAIL")) ?? fail(`no user ${rest[0]}`);
-    const kind = flags.agent === true ? "agent" : "person";
-    const t = ctx.tokens.create(user.id, str("label") ?? "", kind);
-    return out({ id: t.id, token: t.token, kind }, `Token for ${user.email} (${kind}), shown once:\n  ${t.token}`);
+    // The rules of the API's (CreateTokenBody); on the server's own machine, all of their workspaces unless it says
+    for (const k of ["workspaces", "days", "name"]) if (flags[k] === true) fail(`--${k} needs a value`);
+    const days = str("days");
+    // Every workspace of theirs when neither says; both is refused, as in the API
+    const some = str("workspaces");
+    const parsed = CreateTokenBody.safeParse({
+      name: str("name") ?? "made with fontego-server",
+      ...(some !== undefined ? { workspaces: some } : {}),
+      ...(flags.all === true || some === undefined ? { all: true } : {}),
+      access: flags.write === true ? "write" : "read",
+      ...(days !== undefined ? { expiresInDays: Number(days) } : {}),
+    });
+    if (!parsed.success) fail(`${parsed.error.issues[0]!.path.join(".")}: ${parsed.error.issues[0]!.message}`);
+    const t = ctx.tokens.issue(user.id, parsed.data, null);
+    const reach = `${t.scope.access === "write" ? "reads and writes" : "only reads"} in ${t.scope.workspaces === "all" ? "all their workspaces" : t.scope.workspaces.join(", ")}`;
+    return out(t, `Token ${t.id} "${t.name}" for ${user.email}, shown once. It ${reach} until ${t.expiresAt.slice(0, 10)}:\n  ${t.token}`);
   }
   if (cmd === "token" && sub === "list") {
     const user = ctx.users.byEmail(rest[0] ?? fail("token list EMAIL")) ?? fail(`no user ${rest[0]}`);
-    const tokens = ctx.tokens.list(user.id);
-    return out(tokens, tokens.map((t) => `${t.id}  ${t.kind}  ${t.label || "-"}  ${t.revoked_at ? "revoked" : `last used ${t.last_used_at ?? "never"}`}`).join("\n") || "(no tokens)");
+    const tokens = ctx.tokens.list(user.id).map(({ user: _, ...t }) => t);
+    const line = (t: (typeof tokens)[number]) =>
+      `${t.id}  ${t.name}  ${t.hint ?? "-"}  ${t.scope.workspaces === "all" ? "all" : t.scope.workspaces.join(",")}  ${t.scope.access}  ends ${t.expiresAt.slice(0, 10)}  last used ${t.lastUsedAt?.slice(0, 16).replace("T", " ") ?? "never"}`;
+    return out(tokens, tokens.map(line).join("\n") || "(no tokens that still work)");
   }
   if (cmd === "token" && sub === "revoke") {
-    const id = Number(rest[0] ?? fail("token revoke ID"));
-    ctx.tokens.revoke(id);
+    const id = ctx.tokens.revoke(rest[0] ?? fail("token revoke ID"));
     return out({ revoked: id }, `Token ${id} revoked.`);
   }
 

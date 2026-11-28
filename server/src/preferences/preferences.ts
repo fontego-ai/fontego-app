@@ -53,7 +53,7 @@ export class PreferenceStore {
   /** Back to the default. */
   reset(viewer: Viewer, key: string): PreferenceEntry {
     const k = this.key(key);
-    this.db.query("DELETE FROM preferences WHERE user_id = ? AND key = ?").run(viewer.id, k);
+    this.db.query("DELETE FROM preferences WHERE user_id = ? AND key = ?").run(viewer.user.id, k);
     return this.get(viewer, k);
   }
 
@@ -89,7 +89,7 @@ export class PreferenceStore {
   }
 
   private stored(viewer: Viewer): Map<PreferenceKey, Stored> {
-    const rows = this.db.query("SELECT key, value, updated_at FROM preferences WHERE user_id = ?").all(viewer.id) as Array<{ key: string; value: string; updated_at: string }>;
+    const rows = this.db.query("SELECT key, value, updated_at FROM preferences WHERE user_id = ?").all(viewer.user.id) as Array<{ key: string; value: string; updated_at: string }>;
     const out = new Map<PreferenceKey, Stored>();
     for (const r of rows) {
       if (!isPreferenceKey(r.key)) continue; // one this version no longer has
@@ -101,7 +101,7 @@ export class PreferenceStore {
   private write(viewer: Viewer, key: PreferenceKey, value: unknown) {
     this.db
       .query("INSERT INTO preferences (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-      .run(viewer.id, key, JSON.stringify(value), now());
+      .run(viewer.user.id, key, JSON.stringify(value), now());
   }
 
   /** What someone sees of a stored value: their pins, without the workspaces they don't see. */
@@ -121,7 +121,7 @@ export class PreferenceStore {
       if (seen.has(slug)) continue;
       const row = this.workspaces.get(slug);
       // A member of an archived workspace still reads it, so saying it is archived tells them nothing new.
-      if (row?.archived && this.workspaces.roleOf(row.id, viewer.id)) {
+      if (row?.archived && this.workspaces.roleOf(row.id, viewer.user.id)) {
         throw new ApiError(
           409,
           "archived",

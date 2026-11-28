@@ -28,14 +28,14 @@ It listens on `http://localhost:8740`, only on this machine. The data lives in a
 
 ## 3. Set it up
 
-`fontego-server init` creates the server admin, the first workspace and, with `--token`, a token for the CLI:
+`fontego-server init` creates the server admin and the first workspace:
 
 ```sh
-docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
+docker compose exec server fontego-server init you@example.org --workspace notes --template demo
 ```
 
-It prints a link to choose your password (open it to use the web app) and the token, which is shown only once. Running
-it again changes nothing that is already there.
+It prints a link to choose your password: open it, and you are in the web app. Running it again changes nothing that
+is already there. With `--token` it also prints a token for scripts and CI ([Tokens](/guides/tokens/)).
 
 ## 4. Install the CLI
 
@@ -50,10 +50,12 @@ fontego version
 ## 5. Sign in and sync
 
 ```sh
-fontego login http://localhost:8740 --token <the token>
+fontego login http://localhost:8740
 fontego clone notes
 cd notes
 ```
+
+`fontego login` opens the browser, where you are already signed in: approve this computer there.
 
 `notes` is now an ordinary folder. Change a file, then:
 
@@ -63,8 +65,6 @@ fontego sync     # send it up and bring down everyone else's changes
 ```
 
 Or leave `fontego watch` running, and it syncs seconds after every edit.
-
-Instead of a token you can sign in through the browser: `fontego login http://localhost:8740` opens it and waits.
 
 ## Next
 

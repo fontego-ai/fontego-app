@@ -27,7 +27,8 @@ export const apiPath = (r: Operation) => `/v1${r.path === "/" ? "" : r.path}`;
 
 export function describeAccess(a: Access): string {
   if (a === "public") return "anyone";
-  if (a === "user") return "anyone signed in";
+  if (a === "user") return "anyone signed in, or a token (within its scope)";
+  if (a === "session") return "anyone signed in (a browser or a CLI), not a token";
   if (a === "serverAdmin") return "server admins";
   return `${a.workspace}s of the workspace`;
 }

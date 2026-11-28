@@ -12,8 +12,16 @@ import type { Reply } from "./respond.ts";
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** Who may call an operation. `{ workspace: role }` needs a {workspace} in the path and at least that role in it. */
-export type Access = "public" | "user" | "serverAdmin" | { workspace: Role };
+/**
+ * Who may call an operation:
+ * - `public`: anyone;
+ * - `user`: someone signed in, or one of their tokens (what it shows is narrowed to the token's scope);
+ * - `session`: someone signed in (a browser or a CLI), never a token: their own account, opening the web app;
+ * - `serverAdmin`: a server admin, signed in (a token never acts as one);
+ * - `{ workspace: role }`: needs a {workspace} in the path and at least that role in it, which for a token is its
+ *   person's role up to what the token may do (workspaces.ts, reach).
+ */
+export type Access = "public" | "user" | "session" | "serverAdmin" | { workspace: Role };
 
 /**
  * How the CLI reaches an operation, because anything the web app can do the CLI can do too:
@@ -48,8 +56,18 @@ export interface Call<P extends string, Q, B, A extends Access> {
   server?: ServerHandle;
   /** The agent the client says it runs under ("claude-code"), from the fontego-agent header. For the log, not trust. */
   agent: string | null;
-  /** A public operation can say who the caller turned out to be, for the access log */
-  logAs: { userId?: number; by?: { type: "session" | "token"; id: number } };
+  /**
+   * What the access log notes beyond the call: who the caller turned out to be, for a public operation; and what any
+   * operation acted on, when the route alone doesn't say it ("token 12")
+   */
+  logAs: LogAs;
+}
+
+/** What an operation adds to its row of the access log (Call.logAs). */
+export interface LogAs {
+  userId?: number;
+  by?: { type: "session" | "token"; id: number };
+  target?: string;
 }
 
 /** The type of the data an operation answers with, as `core` declares it: `answers: answer<SyncResponse>()`. */

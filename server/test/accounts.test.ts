@@ -113,7 +113,7 @@ describe("without SMTP", () => {
   test("disabling closes every session and token at once; enabling lets them back in", async () => {
     const link = (await s.call(s.adminToken, "POST", "/v1/admin/users/invitations", { email: "eve@example.org" })).data.delivery.link;
     const session = await post(s, `/v1/links/${linkToken(link)}`, { password: GOOD });
-    const token = (await s.call(s.adminToken, "POST", "/v1/admin/users/eve@example.org/tokens", { kind: "agent" })).data.token;
+    const token = (await s.call(s.adminToken, "POST", "/v1/admin/users/eve@example.org/tokens", { name: "Eve's CI", all: true })).data.token;
     expect((await s.call(token, "GET", "/v1/me")).status).toBe(200);
 
     const off = await s.call(s.adminToken, "POST", "/v1/admin/users/eve@example.org/disable");
@@ -151,7 +151,7 @@ describe("with SMTP", () => {
   test("a new password: a link by mail, the other browser sessions close, and a notice", async () => {
     await post(s, `/v1/links/${linkToken(s.sent.at(-1)!.text)}`, { password: GOOD });
     const before = await signIn(s, "ana@example.org", GOOD);
-    const cli = s.ctx.tokens.create(s.ctx.users.byEmail("ana@example.org")!.id, "laptop", "person").token;
+    const ci = s.token(s.ctx.users.byEmail("ana@example.org")!.id, { name: "CI" });
 
     expect((await post(s, "/v1/password-reset", { email: "ana@example.org" })).status).toBe(202);
     const reset = await until(() => s.sent.find((m) => m.subject.startsWith("Set a new password")));
@@ -160,7 +160,7 @@ describe("with SMTP", () => {
 
     expect((await fetch(`${s.url}/v1/me`, { headers: { cookie: cookieOf(before.res) } })).status).toBe(401);
     expect((await fetch(`${s.url}/v1/me`, { headers: { cookie: cookieOf(changed.res) } })).status).toBe(200);
-    expect((await s.call(cli, "GET", "/v1/me")).status).toBe(200); // the CLI and agents keep working
+    expect((await s.call(ci, "GET", "/v1/me")).status).toBe(200); // a token keeps working: it is for CI, not a sign-in
     expect((await signIn(s, "ana@example.org", GOOD)).status).toBe(401);
     await until(() => s.sent.find((m) => m.subject.includes("password was changed")));
   });

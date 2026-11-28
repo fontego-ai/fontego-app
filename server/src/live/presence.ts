@@ -38,6 +38,8 @@ export interface PresenceAccess {
   isOpen(principal: Principal): boolean;
   /** An account as it is now, with its photo; null when it is gone or disabled */
   person(id: number): PresenceEntry["user"] | null;
+  /** Whether a principal's credential reaches a workspace: a session, always; a token, within its scope */
+  reaches(principal: Principal, slug: string): boolean;
 }
 
 type Via = PresenceEntry["via"];
@@ -181,12 +183,12 @@ export class Presence {
     return this.view(workspace);
   }
 
-  /** Who is around in every workspace someone reads. */
-  visibleTo(userId: number): PresenceEntry[] {
+  /** Who is around in every workspace someone reads through this credential (a token: within its scope). */
+  visibleTo(me: Principal): PresenceEntry[] {
     const workspaces = [...new Set([...this.spots.values()].map((s) => s.workspace))].sort();
     return workspaces.flatMap((w) => {
       const readers = this.access.readers(w);
-      return readers?.has(userId) ? this.view(w, readers) : [];
+      return readers?.has(me.user.id) && this.access.reaches(me, w) ? this.view(w, readers) : [];
     });
   }
 

@@ -22,7 +22,10 @@ Send a token in the `Authorization` header:
 curl -H "Authorization: Bearer $FONTEGO_TOKEN" https://fontego.example.org/v1/workspaces
 ```
 
-- **Tokens an admin creates** (`fontego admin tokens create`) don't expire; they are revoked by hand.
+- **Your tokens** ([Tokens](/guides/tokens/)), for CI and scripts, are made from a session (`POST /v1/me/tokens`).
+  Each reaches some workspaces or all of yours, only reads unless it also writes, and ends; every answer to one carries
+  `fontego-token-expires`, its end. A token works only inside workspaces: the routes of your account, of the web app
+  and of server admins answer it 403 `token_not_allowed`.
 - **A CLI's session** signs in with OAuth for native apps (an authorization code with PKCE, or the device flow) and gets
   an access token that lasts an hour, plus a refresh token that is swapped for a new one on every use. A refresh token
   used twice closes the session.
@@ -45,9 +48,9 @@ Errors come as:
 
 | Status | When |
 |---|---|
-| 401 | no token, or a token that isn't valid any more |
-| 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route) |
-| 404 | not found, also for a workspace you aren't a member of |
+| 401 | no token, or one that isn't valid any more; `token_expired` when a token ended, with how to make another |
+| 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route); with a token, `token_scope` (it only reads) or `token_not_allowed` (only a session does that) |
+| 404 | not found, also for a workspace you aren't a member of, or that your token doesn't reach |
 | 409 | a conflict: the file changed meanwhile, or the workspace is archived |
 | 413 | a photo over its limits (`photo_too_large`) |
 | 415 | a body without `Content-Type: application/json`, or a photo that isn't a PNG, JPEG or WebP (`unsupported_photo`) |

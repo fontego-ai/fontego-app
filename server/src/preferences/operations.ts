@@ -18,7 +18,7 @@ export const preferenceOperations = [
     method: "GET",
     path: "/me/preferences",
     summary: "Your preferences: the workspaces you pinned and how you see a workspace's files, or their defaults",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "preferences",
@@ -35,24 +35,24 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferencesResponse>(),
-    handler: ({ ctx, me }) => ({ preferences: ctx.preferences.list(me.user) }),
+    handler: ({ ctx, me }) => ({ preferences: ctx.preferences.list(me) }),
   }),
 
   operation({
     method: "GET",
     path: "/me/preferences/{key}",
     summary: "One of your preferences: its value, what it is for, and whether you set it",
-    access: "user",
+    access: "session",
     cli: { command: { name: "preferences get", summary: "One of your preferences, and what it takes", group: GROUP, args: [KEY], output: entryOutput } },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.get(me.user, params.key),
+    handler: ({ ctx, me, params }) => ctx.preferences.get(me, params.key),
   }),
 
   operation({
     method: "PUT",
     path: "/me/preferences/{key}",
     summary: "Change one of your preferences. The pinned workspaces go as a whole list, in their order (also to reorder them)",
-    access: "user",
+    access: "session",
     body: PreferenceValueBody,
     cli: {
       command: {
@@ -64,14 +64,14 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params, body }) => ctx.preferences.set(me.user, params.key, body.value),
+    handler: ({ ctx, me, params, body }) => ctx.preferences.set(me, params.key, body.value),
   }),
 
   operation({
     method: "DELETE",
     path: "/me/preferences/{key}",
     summary: "Put one of your preferences back to its default",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "preferences reset",
@@ -82,14 +82,14 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.reset(me.user, params.key),
+    handler: ({ ctx, me, params }) => ctx.preferences.reset(me, params.key),
   }),
 
   operation({
     method: "PUT",
     path: "/me/preferences/pinned/{workspace}",
     summary: "Pin a workspace you see, at the end of your pinned ones; pinned already, nothing changes",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "pin",
@@ -100,14 +100,14 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.pin(me.user, params.workspace),
+    handler: ({ ctx, me, params }) => ctx.preferences.pin(me, params.workspace),
   }),
 
   operation({
     method: "DELETE",
     path: "/me/preferences/pinned/{workspace}",
     summary: "Unpin a workspace; the answer is the same whether it was pinned or not",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "unpin",
@@ -118,6 +118,6 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.unpin(me.user, params.workspace),
+    handler: ({ ctx, me, params }) => ctx.preferences.unpin(me, params.workspace),
   }),
 ];

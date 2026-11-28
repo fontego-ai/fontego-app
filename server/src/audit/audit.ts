@@ -60,13 +60,23 @@ export class Audit {
    * it never means reading the whole log, and several processes agree without keeping anything in memory. Both go in
    * one transaction: one write per call, as before.
    */
-  logAccess(a: { userId?: number; by?: Credential | AuditCredential; agent?: string | null; method: string; route: string; workspace?: string; status: number }) {
+  logAccess(a: {
+    userId?: number;
+    by?: Credential | AuditCredential;
+    agent?: string | null;
+    method: string;
+    route: string;
+    workspace?: string;
+    /** What the call acted on, when its operation says ("token 12") */
+    target?: string;
+    status: number;
+  }) {
     const at = now();
     const due = new Date(Date.parse(at) - ACTIVITY_EVERY_MS).toISOString();
     this.db.transaction(() => {
       this.db
-        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.status);
+        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, target, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.target ?? null, a.status);
       if (a.userId !== undefined) {
         this.db.query("UPDATE users SET last_active_at = ?1 WHERE id = ?2 AND (last_active_at IS NULL OR last_active_at <= ?3)").run(at, a.userId, due);
       }
@@ -82,8 +92,8 @@ export class Audit {
     if (f.since) (where.push("a.at >= ?"), args.push(f.since));
     const rows = this.db
       .query(
-        `SELECT a.at, u.email, a.method, a.route, a.workspace, a.status, a.agent,
-                s.kind AS s_kind, s.label AS s_label, t.kind AS t_kind, t.label AS t_label
+        `SELECT a.at, u.email, a.method, a.route, a.workspace, a.target, a.status, a.agent,
+                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label
          FROM access_log a
          LEFT JOIN users u ON u.id = a.user_id
          LEFT JOIN sessions s ON s.id = a.session_id
@@ -100,6 +110,7 @@ export class Audit {
       method: r.method as string,
       route: r.route as string,
       workspace: (r.workspace as string | null) ?? null,
+      target: (r.target as string | null) ?? null,
       status: r.status as number,
     }));
   }
@@ -113,7 +124,7 @@ export class Audit {
     const rows = this.db
       .query(
         `SELECT c.created_at AS at, c.workspace, c.commit_id, u.email, c.agent, c.client, c.paths,
-                s.kind AS s_kind, s.label AS s_label, t.kind AS t_kind, t.label AS t_label
+                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label
          FROM changes c
          LEFT JOIN users u ON u.id = c.user_id
          LEFT JOIN sessions s ON s.id = c.session_id
@@ -135,9 +146,9 @@ export class Audit {
   }
 }
 
-/** "cli joel-laptop", "web Firefox on Linux" or "token ci (agent)", from the joined columns. */
+/** "cli joel-laptop", "web Firefox on Linux" or "token CI of the website", from the joined columns. */
 function describe(r: Record<string, string | number | null>): string | null {
   if (r.s_kind) return `${r.s_kind} ${r.s_label ?? ""}`.trim();
-  if (r.t_kind) return `token ${r.t_label || "unnamed"} (${r.t_kind})`;
+  if (r.t_id !== null && r.t_id !== undefined) return `token ${r.t_label || "unnamed"}`;
   return null;
 }

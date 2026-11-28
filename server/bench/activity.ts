@@ -57,10 +57,11 @@ try {
   const ctx = buildContext(config);
   const server = startServer(ctx);
   const url = `http://127.0.0.1:${server.port}`;
+  // Both signed in from a CLI, as people are: a token never acts as a server admin. Their sessions outlast the bench.
   const admin = ctx.users.create("admin@example.org", "Admin", true);
-  const token = ctx.tokens.create(admin.id, "bench", "person").token;
+  const token = ctx.sessions.openCli(admin.id, "bench").tokens.accessToken;
   const ana = ctx.users.create("ana@example.org", "Ana");
-  const anaToken = ctx.tokens.create(ana.id, "bench", "person").token;
+  const anaToken = ctx.sessions.openCli(ana.id, "bench").tokens.accessToken;
   const who = { user: { id: admin.id, name: admin.name, email: admin.email }, by: null, client: "bench", agent: null };
 
   await time(`make ${WORKSPACES} histories of ${COMMITS} commits`, async () => {

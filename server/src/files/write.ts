@@ -17,9 +17,9 @@ import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { notifyLive } from "../live/live.ts";
 import { applyChangeSet, commitSubject } from "./changes.ts";
 
-/** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: ci (agent)". */
+/** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: CI of the website". */
 export const credentialTrailer = (c: Credential): Record<string, string> =>
-  c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: `${c.label || c.id} (${c.kind})` };
+  c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: c.label || String(c.id) };
 
 /** Who writes, for the change log: the person, how they signed in (null on the server itself) and from where. */
 export interface Writer {
@@ -87,7 +87,7 @@ export async function writeChanges(
     { name: me.user.name || me.user.email, email: me.user.email },
     writerTrailers(who),
     ctx.config.policy,
-    ctx.pathRules.guard(workspace.row, workspace.role),
+    ctx.pathRules.guard(workspace.row, workspace.role, { token: me.credential.type === "token" }),
   );
   if (result.status === "committed") {
     // The commit is in: whatever happens to its row, it was written, and the answer says so.

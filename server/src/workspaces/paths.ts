@@ -62,8 +62,11 @@ export class PathRules {
     for (const k of kind ? [kind] : (["protected", "rejected"] as const)) this.db.query(`UPDATE workspaces SET ${COLUMN[k]} = NULL WHERE id = ?`).run(row.id);
   }
 
-  /** The check every write to this workspace goes through, for someone with this role in it. */
-  guard(row: WorkspaceRow, role: Role): PathGuard {
+  /**
+   * The check every write to this workspace goes through, for someone with this role in it. `token`: the write comes
+   * with a token, which never writes a protected path, whoever its person is (its role is capped below admin).
+   */
+  guard(row: WorkspaceRow, role: Role, opts: { token?: boolean } = {}): PathGuard {
     const rejected = this.of(row, "rejected").patterns;
     const protectedPaths = this.of(row, "protected").patterns;
     // A symlink also stands for every path below it on the machines that sync it.
@@ -87,7 +90,9 @@ export class PathRules {
           422,
           "path_protected",
           `Only an admin of "${row.slug}" can ${how === "write" ? "write" : "delete or move"} ${path}: it is a protected path.`,
-          `It matches "${guarded}" (${where}). Ask an admin of the workspace to make this change.`,
+          opts.token
+            ? `It matches "${guarded}" (${where}). A token never writes a protected path: sign in as yourself to make this change, if you are an admin of "${row.slug}".`
+            : `It matches "${guarded}" (${where}). Ask an admin of the workspace to make this change.`,
           { path, pattern: guarded },
         );
       }

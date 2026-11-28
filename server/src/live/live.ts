@@ -20,17 +20,26 @@ export interface Live {
 
 export function createLive(deps: { workspaces: Workspaces; users: Users; isOpen: (p: Principal) => boolean }): Live {
   const { workspaces, users, isOpen } = deps;
+  // A session reaches every workspace its person reads (who reads one is asked apart, readerIds). A token reaches
+  // only the ones its person is a member of and its scope names: the rule of every list (Workspaces.roleIn), because
+  // readerIds counts a server admin in every workspace, and a server admin's token is no server admin.
+  const reaches = (p: Principal, slug: string) => {
+    if (p.scope === null) return true;
+    const row = workspaces.get(slug);
+    return row !== null && workspaces.roleIn(p, row) !== null;
+  };
   const bus = new LiveBus();
   const presence = new Presence(bus, {
     // Nobody is in an archived workspace: it is out of the lists and nobody changes it.
     readers: (slug) => (workspaces.get(slug)?.archived === 0 ? workspaces.readerIds(slug) : null),
     isOpen,
+    reaches,
     person: (id) => {
       const u = users.byId(id);
       return u && !u.disabled ? { id: u.id, name: u.name, email: u.email, photoUrl: photoUrl(u.id, u.photo) } : null;
     },
   });
-  const streams = new Streams(bus, { readers: (slug) => workspaces.readerIds(slug), isOpen }, (me) => ({ presence: presence.visibleTo(me.user.id) }));
+  const streams = new Streams(bus, { readers: (slug) => workspaces.readerIds(slug), isOpen, reaches }, (me) => ({ presence: presence.visibleTo(me) }));
   return {
     bus,
     streams,

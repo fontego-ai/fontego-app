@@ -3,7 +3,7 @@
 // in a dialog.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright";
-import { startTestServer, type TestServer } from "../../server/test/helpers.ts";
+import { browserSession, startTestServer, type TestServer } from "../../server/test/helpers.ts";
 
 let server: TestServer;
 let browser: Browser;
@@ -34,11 +34,11 @@ async function open(token: string): Promise<Page> {
   return page;
 }
 
-/** Another browser of someone's, signed in with their token */
-async function elsewhere(token: string, userAgent: string) {
-  const res = await fetch(`${server.url}/v1/session`, { method: "POST", headers: { "content-type": "application/json", "user-agent": userAgent }, body: JSON.stringify({ token }) });
+/** Another browser of someone's, signed in from their CLI with `fontego open` */
+async function elsewhere(credential: string, userAgent: string) {
+  const { res, cookie } = await browserSession(server.url, credential, userAgent);
   expect(res.status).toBe(200);
-  return (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+  return cookie;
 }
 
 test("Your account: your name, saved in place; the email, for a server admin to change", async () => {
@@ -75,9 +75,9 @@ test("Where you are signed in, for everyone: this browser marked, and any other 
     await page.goto(`${server.url}/#/account`);
     const sessions = page.locator("section", { has: page.getByRole("heading", { name: "Where you are signed in" }) }).locator("tbody tr");
     await sessions.first().waitFor();
-    // Only hers, each open one: this browser, the earlier test's and the Firefox; Bo's Edge isn't there
+    // Only hers, each open one: this browser, the earlier test's, the Firefox and her CLI; Bo's Edge isn't there
     const open = (await server.call(ana.token, "GET", "/v1/me/sessions")).data.sessions.length as number;
-    expect(open).toBe(3);
+    expect(open).toBe(4);
     await expect(sessions.count()).resolves.toBe(open);
     await expect(page.locator("main").innerText()).resolves.not.toContain("Edge");
     await expect(sessions.filter({ hasText: "(this browser)" }).getByRole("button").count()).resolves.toBe(0);

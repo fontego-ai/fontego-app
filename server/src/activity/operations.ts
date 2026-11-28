@@ -35,7 +35,7 @@ function personFilter(ctx: Context, raw: string): PersonFilter {
 /** The workspaces to read: the one named (the same 404 as any of its routes, archived or not), or every one they can read. */
 function scope(ctx: Context, me: Principal, workspace: string | undefined, archived: boolean): WorkspaceRow[] {
   if (workspace) return [workspaceAccess(ctx, me, workspace, "reader").row];
-  return ctx.workspaces.readableBy(me.user, archived);
+  return ctx.workspaces.readableBy(me, archived);
 }
 
 export const activityOperations = [

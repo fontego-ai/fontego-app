@@ -102,17 +102,25 @@ Everyone sees and closes their own with `fontego account sessions`, and in Your 
 
 ## Tokens
 
-Tokens are for scripts and agents that run on their own. They don't expire.
+Tokens are for CI and scripts; machines and their agents sign in as their person instead. Each person makes their own
+([Tokens](/guides/tokens/)): each ends, a year after it is made at the latest, reaches some of their workspaces or all
+of them, and only reads unless it also writes. A token is never more than its person, and never acts as a server
+admin, even a server admin's. **Admin › Sessions and tokens** lists everyone's that still work, with what each
+reaches, when it ends, when it was last used and who made it.
 
 ```sh
-fontego admin tokens create ana@example.org --label "backup job"      # for Ana
-fontego admin tokens create ana@example.org --agent --label "nightly"  # for Ana's agent
 fontego admin tokens --user ana@example.org
 fontego admin tokens revoke ID
+fontego admin tokens create ana@example.org "Backup job" --workspaces notes --days 30   # for Ana, who gets an email
 ```
 
-A token is shown once, and the server keeps only its hash. `fontego admin users add EMAIL` creates an account without a
-password, for tokens only.
+A token made for someone follows the rules of their own: only workspaces they are members of, an end, and the same
+limit of 50. They are told by email, since it works as them without their password, and their list says who made it.
+A token is shown once, and the server keeps only its hash and its first characters. Making and revoking one stay in
+the access log, with which token (`fontego admin audit`).
+
+Tokens from before tokens had an end became their person's, reaching everything and writing, for a year from the
+upgrade. `fontego admin users add EMAIL` creates an account without a password, whose tokens a server admin makes.
 
 ## Who did what
 

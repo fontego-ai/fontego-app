@@ -13,6 +13,7 @@ import { commitOf, writerOfRow } from "../activity/history.ts";
 import type { Context } from "../context.ts";
 import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
+import { nextId } from "../db/ids.ts";
 import { notFound } from "../errors.ts";
 import { iconOf } from "./icons.ts";
 import { tagsOf } from "./tags.ts";
@@ -45,10 +46,50 @@ export interface Reservation {
   interrupted: WorkspaceRow | null;
 }
 
-/** Who asks to see workspaces: a server admin sees every one, anyone else the ones they are a member of. */
+/**
+ * What a token is limited to (a session has no scope: it reaches what its person does). Its workspaces by id, or null
+ * for every one of its person's, now and later; and whether it also writes files or only reads.
+ */
+export interface Scope {
+  workspaceIds: number[] | null;
+  write: boolean;
+}
+
+/**
+ * Who asks, as far as workspaces go: a person through one of their credentials (a Principal is one). A server admin's
+ * session reaches every workspace, as admin; a token never acts as a server admin (`isAdmin` is false for it) and
+ * reaches only its scope.
+ */
 export interface Viewer {
-  id: number;
-  isAdmin: boolean;
+  user: { id: number; isAdmin: boolean };
+  scope: Scope | null;
+}
+
+/** The most a token can do in a workspace: read, or also write files. Never manage it (members, paths, settings). */
+export const tokenCeiling = (scope: Scope): Role => (scope.write ? "editor" : "reader");
+
+/**
+ * The one rule for what someone may do in each workspace through a credential, as SQL over `workspaces w`: the
+ * person's role (admin in every one for a server admin), and for a token only within its scope and up to its ceiling,
+ * never above its person. `person` is the person's role, `role` what this credential may do, and `reaches` whether it
+ * reaches the workspace at all. Every list, one workspace (roleIn, also for the live streams and presence) and the
+ * directory (accounts/people.ts) use it.
+ */
+export function reach(viewer: Viewer) {
+  const person = "(CASE WHEN $reach_admin THEN 'admin' ELSE m.role END)";
+  return {
+    join: "LEFT JOIN members m ON m.workspace_id = w.id AND m.user_id = $reach_viewer",
+    person,
+    role: `(CASE WHEN $reach_ceiling IS NULL OR ${person} IS NULL THEN ${person} WHEN $reach_ceiling = 'reader' THEN 'reader'
+                 WHEN ${person} = 'admin' THEN 'editor' ELSE ${person} END)`,
+    reaches: "(($reach_admin OR m.role IS NOT NULL) AND ($reach_scope IS NULL OR w.id IN (SELECT value FROM json_each($reach_scope))))",
+    args: {
+      $reach_viewer: viewer.user.id,
+      $reach_admin: viewer.user.isAdmin ? 1 : 0,
+      $reach_scope: viewer.scope?.workspaceIds ? JSON.stringify(viewer.scope.workspaceIds) : null,
+      $reach_ceiling: viewer.scope ? tokenCeiling(viewer.scope) : null,
+    },
+  };
 }
 
 /**
@@ -88,7 +129,11 @@ export class Workspaces {
     const reserved = this.db
       .transaction((): Reservation | null => {
         const added = this.db
-          .query("INSERT INTO workspaces (slug, name, description, category, icon, tags, created_at, creating) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING")
+          // Never an id another workspace had (db/ids.ts): a token's list of workspaces names them by id
+          .query(
+            `INSERT INTO workspaces (id, slug, name, description, category, icon, tags, created_at, creating)
+             VALUES (${nextId("workspaces")}, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING`,
+          )
           .run(slug, ...values);
         if (added.changes) return { row: this.find(slug)!, interrupted: null };
         const held = this.find(slug);
@@ -211,21 +256,33 @@ export class Workspaces {
   }
 
   /**
-   * The workspaces in someone's lists, in one query, with their role in each: the ones they are a member of, or every
-   * one for a server admin (as admin). Archived ones only with `archived` and only for a server admin, the one who
-   * still lists them. `slugs` keeps only those.
+   * The workspaces in someone's lists, in one query, with what they may do in each (reach): the ones they are a member
+   * of, or every one for a server admin (as admin), and for a token only those in its scope. Archived ones only with
+   * `archived` and only for a server admin, the one who still lists them. `slugs` keeps only those.
    */
   visibleTo(viewer: Viewer, opts: { archived?: boolean; slugs?: string[] } = {}): Array<WorkspaceRow & { role: Role }> {
-    const admin = viewer.isAdmin ? 1 : 0;
+    const r = reach(viewer);
     return this.db
       .query(
-        `SELECT w.*, CASE WHEN ?1 THEN 'admin' ELSE m.role END AS role
-           FROM workspaces w LEFT JOIN members m ON m.workspace_id = w.id AND m.user_id = ?2
-          WHERE w.creating IS NULL AND (?1 OR m.role IS NOT NULL) AND (w.archived = 0 OR (?1 AND ?3))
-            AND (?4 IS NULL OR w.slug IN (SELECT value FROM json_each(?4)))
+        `SELECT w.*, ${r.role} AS role FROM workspaces w ${r.join}
+          WHERE w.creating IS NULL AND ${r.reaches} AND (w.archived = 0 OR ($reach_admin AND $archived))
+            AND ($slugs IS NULL OR w.slug IN (SELECT value FROM json_each($slugs)))
           ORDER BY w.archived, w.category, w.slug`,
       )
-      .all(admin, viewer.id, opts.archived ? 1 : 0, opts.slugs ? JSON.stringify(opts.slugs) : null) as Array<WorkspaceRow & { role: Role }>;
+      .all({ ...r.args, $archived: opts.archived ? 1 : 0, $slugs: opts.slugs ? JSON.stringify(opts.slugs) : null }) as Array<WorkspaceRow & { role: Role }>;
+  }
+
+  /**
+   * What someone may do in one workspace through a credential (reach): `role`, capped for a token; `person`, their
+   * own role, to tell "you can't" from "this token can't". Null when it doesn't reach it: not a member, or out of a
+   * token's scope; to them it doesn't exist. Archived ones too: members still read them.
+   */
+  roleIn(viewer: Viewer, row: WorkspaceRow): { role: Role; person: Role } | null {
+    const r = reach(viewer);
+    const found = this.db
+      .query(`SELECT ${r.person} AS person, ${r.role} AS role FROM workspaces w ${r.join} WHERE w.id = $id AND ${r.reaches}`)
+      .get({ ...r.args, $id: row.id }) as { person: Role; role: Role } | null;
+    return found ?? null;
   }
 
   /** Every workspace, archived ones too, for server admins. */
@@ -234,16 +291,15 @@ export class Workspaces {
   }
 
   /**
-   * The workspaces someone can read, in one query: a server admin, every one; anyone else, those they are a member of.
-   * Archived ones only when asked for, and then a member's too: they can still read it (the activity's archived=1),
-   * although no list but a server admin's shows it (visibleTo).
+   * The workspaces someone can read, in one query (reach): a server admin, every one; anyone else, those they are a
+   * member of; a token, those in its scope. Archived ones only when asked for, and then a member's too: they can still
+   * read it (the activity's archived=1), although no list but a server admin's shows it (visibleTo).
    */
-  readableBy(user: { id: number; isAdmin: boolean }, archived: boolean): WorkspaceRow[] {
-    const live = archived ? "" : " AND w.archived = 0";
-    if (user.isAdmin) return this.db.query(`SELECT * FROM workspaces w WHERE w.creating IS NULL${live} ORDER BY w.slug`).all() as WorkspaceRow[];
+  readableBy(viewer: Viewer, archived: boolean): WorkspaceRow[] {
+    const r = reach(viewer);
     return this.db
-      .query(`SELECT w.* FROM workspaces w JOIN members m ON m.workspace_id = w.id WHERE m.user_id = ? AND w.creating IS NULL${live} ORDER BY w.slug`)
-      .all(user.id) as WorkspaceRow[];
+      .query(`SELECT w.* FROM workspaces w ${r.join} WHERE w.creating IS NULL AND ${r.reaches}${archived ? "" : " AND w.archived = 0"} ORDER BY w.slug`)
+      .all(r.args) as WorkspaceRow[];
   }
 
   setArchived(id: number, archived: boolean) {

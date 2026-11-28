@@ -28,6 +28,6 @@ export const categoryOperations = [
       },
     },
     answers: answer<CategoriesResponse>(),
-    handler: ({ ctx, me }) => categoriesFor(ctx.settings, ctx.workspaces, me.user),
+    handler: ({ ctx, me }) => categoriesFor(ctx.settings, ctx.workspaces, me),
   }),
 ];

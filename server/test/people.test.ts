@@ -8,15 +8,15 @@ import { join } from "node:path";
 import { Users } from "../src/accounts/users.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { MIGRATIONS } from "../src/db/migrations.ts";
-import { startTestServer, tempDir, type TestServer } from "./helpers.ts";
+import { browserSession, signedIn, startTestServer, tempDir, type TestServer } from "./helpers.ts";
 
 const GOOD = "correct horse battery staple";
 const linkToken = (text: string) => /#\/link\/([A-Za-z0-9_-]+)/.exec(text)?.[1] ?? null;
 const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0]!;
 
-/** A browser session for someone with a token, as `fontego open` gives one: its cookie */
-async function browser(s: TestServer, token: string): Promise<string> {
-  const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0" }, body: JSON.stringify({ token }) });
+/** A browser session for someone signed in, as `fontego open` gives one: its cookie */
+async function browser(s: TestServer, credential: string): Promise<string> {
+  const { res } = await browserSession(s.url, credential);
   expect(res.status).toBe(200);
   return cookieOf(res);
 }
@@ -37,7 +37,7 @@ async function withPassword(s: TestServer, email: string, name: string) {
   const link = invited.data.delivery.link ?? s.sent.at(-1)!.text;
   const used = await fetch(`${s.url}/v1/links/${linkToken(link)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: GOOD }) });
   expect(used.status).toBe(200);
-  return { id: invited.data.user.id as number, token: s.ctx.tokens.create(invited.data.user.id, "test").token };
+  return { id: invited.data.user.id as number, token: signedIn(s.ctx, invited.data.user.id) };
 }
 
 const signIn = (s: TestServer, email: string, password = GOOD) =>
@@ -153,7 +153,10 @@ describe("who sees whom", () => {
   test("a server admin sees where someone is signed in; nobody else does", async () => {
     await browser(s, cy.token);
     const forAdmin = await s.call(s.adminToken, "GET", `/v1/people/${cy.id}`);
-    expect(forAdmin.data.sessions).toEqual([expect.objectContaining({ kind: "web", label: "Firefox on Linux", current: false })]);
+    expect(forAdmin.data.sessions).toEqual([
+      expect.objectContaining({ kind: "web", label: "Firefox on Linux", current: false }),
+      expect.objectContaining({ kind: "cli", label: "test-machine", current: false }),
+    ]);
     expect((await s.call(ana.token, "GET", `/v1/people/${cy.id}`)).data).not.toHaveProperty("sessions");
   });
 
@@ -176,7 +179,7 @@ describe("who sees whom", () => {
     expect((await s.call(bo.token, "DELETE", "/v1/workspaces/beta/members/eve@example.org")).status).toBe(200);
     expect((await s.call(bo.token, "PUT", "/v1/workspaces/beta/members/424242", { role: "reader" })).status).toBe(404);
     // Admin routes take either too
-    expect((await s.call(s.adminToken, "GET", `/v1/admin/sessions?user=${cy.id}`)).data.sessions.length).toBe(1);
+    expect((await s.call(s.adminToken, "GET", `/v1/admin/sessions?user=${cy.id}`)).data.sessions.length).toBe(2);
   });
 });
 
@@ -205,8 +208,10 @@ describe("last activity", () => {
   });
 
   test("signing in counts, though it is a call without a credential yet", async () => {
-    const bo = s.person("bo@example.org");
-    await browser(s, bo.token);
+    const bo = await withPassword(s, "bo@example.org", "Bo");
+    s.ctx.db.run("UPDATE users SET last_active_at = NULL WHERE id = ?", [bo.id]);
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "bo@example.org", password: GOOD }) });
+    expect(res.status).toBe(200);
     expect(lastActive(bo.id)).toBeString();
   });
 
@@ -272,7 +277,7 @@ describe("your account", () => {
   test("your name: trimmed, never empty, and others see it at once", async () => {
     const r = await s.call(ana.token, "PATCH", "/v1/me", { name: "  Ana Ruiz " });
     expect(r.status).toBe(200);
-    expect(r.data).toMatchObject({ user: { id: ana.id, email: "ana@example.org", name: "Ana Ruiz", isAdmin: false }, credential: { type: "token" } });
+    expect(r.data).toMatchObject({ user: { id: ana.id, email: "ana@example.org", name: "Ana Ruiz", isAdmin: false }, credential: { type: "session", kind: "cli" } });
     expect((await s.call(bo.token, "GET", `/v1/people/${ana.id}`)).data.name).toBe("Ana Ruiz");
     for (const [body, says] of [
       [{ name: "   " }, "can't be empty"],
@@ -296,12 +301,19 @@ describe("your account", () => {
     await browser(s, bo.token);
     const mine = await withCookie(s, second, "GET", "/v1/me/sessions");
     expect(mine.status).toBe(200);
-    expect(mine.data.sessions.length).toBe(2);
-    expect(mine.data.sessions.map((x: any) => x.current)).toEqual([true, false]);
+    // The two browsers, and the CLI she signed in with first
+    expect(mine.data.sessions.map((x: any) => [x.kind, x.current])).toEqual([
+      ["web", true],
+      ["web", false],
+      ["cli", false],
+    ]);
     expect(mine.data.sessions[0]).toMatchObject({ kind: "web", label: "Firefox on Linux" });
     expect(mine.data.sessions[0].id).toBeGreaterThan(mine.data.sessions[1].id);
-    // With a token, no session is the one in use
-    expect((await s.call(ana.token, "GET", "/v1/me/sessions")).data.sessions.map((x: any) => x.current)).toEqual([false, false]);
+    // From the CLI, the CLI's is the one in use
+    expect((await s.call(ana.token, "GET", "/v1/me/sessions")).data.sessions.map((x: any) => x.current)).toEqual([false, false, true]);
+    // A token sees no sessions: it isn't one, and doesn't manage the account
+    const token = s.token(ana.id);
+    expect((await s.call(token, "GET", "/v1/me/sessions")).data.error).toMatchObject({ code: "token_not_allowed" });
     expect((await withCookie(s, first, "GET", "/v1/me")).status).toBe(200);
   });
 

@@ -697,8 +697,6 @@ function renderLogin(signal: AbortSignal, message?: string, next?: string) {
   const password = h("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
   const error = h("p", { class: "form-error", role: "alert" }, message ?? "");
   const submit = h("button", { class: "primary pressable", type: "submit" }, "Sign in");
-  const token = h("input", { id: "token", type: "password", autocomplete: "off", spellcheck: "false" });
-  const useToken = h("button", { class: "secondary pressable", type: "button" }, "Sign in with the token");
   const form = card(
     h("h1", {}, "Sign in"),
     h("label", { for: "email" }, "Email"),
@@ -708,30 +706,13 @@ function renderLogin(signal: AbortSignal, message?: string, next?: string) {
     error,
     submit,
     h("p", { class: "small" }, h("a", { href: "#/forgot" }, "Forgot your password?")),
-    h(
-      "details",
-      { class: "small muted" },
-      h("summary", {}, "Use an access token instead"),
-      h("p", {}, "From your terminal, ", h("code", {}, "fontego open"), " opens this page already signed in. Or paste a token:"),
-      token,
-      useToken,
-    ),
+    h("p", { class: "small muted" }, "From a computer where you are signed in, ", h("code", {}, "fontego open"), " opens this page already signed in."),
   );
   const after = next ? `#${next}` : "#/";
   onSubmit(form, submit, error, async () => {
     await api.signIn({ email: email.value.trim(), password: password.value });
     password.value = "";
     sessionChanged(signal, after);
-  });
-  useToken.addEventListener("click", async () => {
-    error.textContent = "";
-    try {
-      await api.signIn({ token: token.value.trim() });
-      token.value = "";
-      sessionChanged(signal, after);
-    } catch (err) {
-      error.textContent = messageOf(err);
-    }
   });
   email.focus();
 }

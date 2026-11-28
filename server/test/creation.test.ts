@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { runDoctor } from "../src/install/doctor.ts";
 import { buildContext } from "../src/server.ts";
-import { serveDir, startTestServer, tempDir } from "./helpers.ts";
+import { serveDir, signedIn, startTestServer, tempDir } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "../src/main.ts");
 const FIXTURE = join(import.meta.dir, "fixtures/interrupted-create.ts");
@@ -27,7 +27,7 @@ describe("two creations of one id", () => {
     const s = startTestServer();
     try {
       const root = s.ctx.users.create("root@example.org", "Root", true);
-      const rootToken = s.ctx.tokens.create(root.id, "test", "person").token;
+      const rootToken = signedIn(s.ctx, root.id);
       for (const [slug, body] of [
         ["race", { template: "demo" }],
         ["race-empty", {}],
@@ -94,7 +94,7 @@ describe("a creation interrupted halfway", () => {
     const ctx = buildContext(loadConfig({ FONTEGO_DATA_DIR: dir }));
     const admin = ctx.users.create("admin@example.org", "Admin", true);
     const ana = ctx.users.create("ana@example.org", "Ana");
-    const tokens = { admin: ctx.tokens.create(admin.id, "test", "person").token, ana: ctx.tokens.create(ana.id, "test", "person").token };
+    const tokens = { admin: signedIn(ctx, admin.id), ana: signedIn(ctx, ana.id) };
     ctx.db.close();
     const r = Bun.spawnSync([process.execPath, FIXTURE, dir, "notes", step]);
     expect(r.signalCode).toBe("SIGKILL");

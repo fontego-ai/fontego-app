@@ -62,7 +62,7 @@ export const liveOperations = [
     },
     answers: answer<PresenceResponse>(),
     handler: ({ ctx, me, query }) => {
-      if (!query.workspace) return { here: ctx.live.presence.visibleTo(me.user.id) };
+      if (!query.workspace) return { here: ctx.live.presence.visibleTo(me) };
       const { row } = workspaceAccess(ctx, me, query.workspace, "reader");
       return { here: ctx.live.presence.in(row.slug) };
     },

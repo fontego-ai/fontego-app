@@ -9,6 +9,7 @@ import type { Database } from "bun:sqlite";
 import type { Credential, SessionInfo } from "@fontego/core";
 import { randomBytes } from "node:crypto";
 import { now, sha256 } from "../db/database.ts";
+import { nextId } from "../db/ids.ts";
 import type { PolicySource } from "./policies.ts";
 
 export type SessionKind = "web" | "cli";
@@ -96,7 +97,7 @@ export class Sessions {
     const at = now();
     const expires = new Date(Date.now() + days(this.policies.current()[kind].maxDays)).toISOString();
     const r = this.db
-      .query("INSERT INTO sessions (user_id, kind, label, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .query(`INSERT INTO sessions (id, user_id, kind, label, created_at, last_used_at, expires_at) VALUES (${nextId("sessions")}, ?, ?, ?, ?, ?, ?)`)
       .run(userId, kind, label.slice(0, 120), at, at, expires);
     return this.get(Number(r.lastInsertRowid))!;
   }

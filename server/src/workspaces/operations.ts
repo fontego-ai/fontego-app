@@ -82,7 +82,7 @@ export const workspaceOperations = [
     answers: answer<WorkspacesResponse>(),
     handler: async ({ ctx, me, query }) => {
       const tags = query.tag ?? [];
-      const rows = ctx.workspaces.visibleTo(me.user).filter((w) => (!query.category || w.category === query.category) && hasTags(w, tags));
+      const rows = ctx.workspaces.visibleTo(me).filter((w) => (!query.category || w.category === query.category) && hasTags(w, tags));
       return { workspaces: await workspaceInfos(ctx, rows.map((row) => ({ row, role: row.role }))) };
     },
   }),

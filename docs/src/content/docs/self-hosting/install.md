@@ -57,7 +57,9 @@ fontego-server init you@example.org --display-name "Our team" --workspace notes 
 ```
 
 - **The server admin:** the email given, with a link to choose a password, which `init` prints.
-- **A token** for the CLI, with `--token`, printed once.
+- **A token** for scripts and CI, with `--token`, printed once: every workspace of the admin, reading and writing, for
+  90 days. It can't administer anything: to do that from a terminal, sign in with `fontego login`, which works on a
+  server too (it shows a code to type in your browser).
 - **The visible name** of the web app, with `--display-name`. An admin can change it later.
 - **The first workspace**, with `--workspace SLUG`, and the admin as its admin. It starts empty, or filled from:
   - `--template NAME`: a template. `fontego-server templates` lists them; the server ships the ones in `examples/`,

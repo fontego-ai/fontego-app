@@ -3,7 +3,8 @@
 // in one place:
 //
 // - anyone signed in sees every account that isn't disabled: its name, email and whether it is a server admin, and
-//   the workspaces it shares with them (not archived), with its role in each. Never a workspace they aren't in.
+//   the workspaces it shares with them (not archived), with its role in each. Never a workspace they aren't in, nor,
+//   with a token, one out of its scope (a token is never a server admin).
 // - a server admin sees every account, with its status and last activity, and all its workspaces, archived ones too.
 // - whoever reads a workspace sees its members' status and last activity.
 // - a photo goes with the person: anyone who sees them sees it (photos.ts), except in a workspace's members, where a
@@ -17,6 +18,7 @@ import { now } from "../db/database.ts";
 import type { Principal } from "../identity.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import { accountStatus, userSummary } from "./accounts.ts";
+import { reach } from "../workspaces/workspaces.ts";
 import { invitationWaiting } from "./links.ts";
 import { photoUrl, sharedPhotoUrl } from "./photos.ts";
 
@@ -114,15 +116,17 @@ export class People {
 
   /**
    * Who is in which workspace, as far as the viewer may know: for a server admin, every membership; for anyone else,
-   * only in the workspaces they are in themselves, not archived. Maybe of one person only.
+   * only in the workspaces they reach themselves (reach: theirs, and for a token only its scope), not archived. Maybe
+   * of one person only.
    */
   private memberships(viewer: Principal, userId?: number): Map<number, MembershipRow[]> {
     const where = ["w.creating IS NULL"];
-    const args: Record<string, number> = {};
+    const args: Record<string, string | number | null> = {};
     if (userId !== undefined) (where.push("m.user_id = $user"), (args.$user = userId));
     if (!viewer.user.isAdmin) {
-      where.push("w.archived = 0", "m.workspace_id IN (SELECT workspace_id FROM members WHERE user_id = $viewer)");
-      args.$viewer = viewer.user.id;
+      const r = reach(viewer);
+      where.push("w.archived = 0", `m.workspace_id IN (SELECT w.id FROM workspaces w ${r.join} WHERE ${r.reaches})`);
+      Object.assign(args, r.args);
     }
     const rows = this.db
       .query(

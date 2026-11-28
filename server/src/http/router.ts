@@ -2,7 +2,7 @@
 // browser-session check, access, validation — then runs the handler and turns errors into JSON. Every call ends up
 // in the access log (unless the operation opts out), and every answer carries the version of the CLI commands.
 
-import { COMMANDS_HEADER, roleAtLeast, type Role, type z } from "@fontego/core";
+import { COMMANDS_HEADER, roleAtLeast, TOKEN_EXPIRES_HEADER, type Role, type z } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, forbidden, notFound } from "../errors.ts";
 import { AttemptLimiter } from "../accounts/limiter.ts";
@@ -11,7 +11,7 @@ import { addressKey, clientIp } from "./client-ip.ts";
 import { noWorkspace, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
 import { API_HEADERS, json, readJson, Reply } from "./respond.ts";
-import type { Operation, ServerHandle } from "./operation.ts";
+import type { LogAs, Operation, ServerHandle } from "./operation.ts";
 
 type Segment = { literal: string } | { param: string; rest: boolean };
 
@@ -55,18 +55,41 @@ function match(c: Compiled, parts: string[]): Record<string, string> | null {
   return parts.length === c.segments.length ? params : null;
 }
 
+/** How to sign in as yourself on this server, for what a token can't do. */
+const signInHint = (ctx: Context) => `Sign in as yourself: fontego login ${ctx.config.publicUrl.replace(/\/+$/, "")} (or use the web app).`;
+
 /**
- * Resolves the workspace and the caller's role. Non-members get 404, so a workspace's existence doesn't leak. Also
- * for operations that take a workspace as an option (in the query) rather than in their path.
+ * A token asked for something only a signed-in person does. Not a 401: the token works, and the person may well be
+ * allowed; it is this credential that can't.
+ */
+export const tokenNotAllowed = (ctx: Context, what: string) => new ApiError(403, "token_not_allowed", `A token can't ${what}.`, signInHint(ctx));
+
+/**
+ * Resolves the workspace and what the caller may do in it (Workspaces.roleIn: the person's role, and for a token its
+ * scope and its ceiling). Whoever it doesn't reach gets 404, so a workspace's existence doesn't leak: not a member, or
+ * a token out of its scope. Also for operations that take a workspace as an option (in the query) rather than in
+ * their path.
  */
 export function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
   const row = ctx.workspaces.get(slug);
-  const role: Role | null = row ? (me.user.isAdmin ? "admin" : ctx.workspaces.roleOf(row.id, me.user.id)) : null;
-  if (!row || !role) throw noWorkspace(slug);
-  if (!roleAtLeast(role, needed)) {
-    throw forbidden(`You are ${role} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
+  const found = row ? ctx.workspaces.roleIn(me, row) : null;
+  if (!row || !found) throw noWorkspace(slug);
+  if (!roleAtLeast(found.role, needed)) {
+    if (!roleAtLeast(found.person, needed)) {
+      throw forbidden(`You are ${found.person} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
+    }
+    // The person could; this token can't.
+    if (needed === "editor") {
+      throw new ApiError(
+        403,
+        "token_scope",
+        `This token can only read in "${slug}".`,
+        `Make one that can also write: fontego account tokens create NAME --workspaces ${slug} --write`,
+      );
+    }
+    throw tokenNotAllowed(ctx, `manage a workspace ("${slug}"): it only reads and writes files`);
   }
-  return { row, role };
+  return { row, role: found.role };
 }
 
 /** The agent a client says it runs under: a short label, or nothing. */
@@ -100,7 +123,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
     const rest = parts.slice(1); // drop "v1"
     let found: { op: Operation; params: Record<string, string> } | null = null;
     let me: Principal | null = null;
-    const logAs: { userId?: number; by?: { type: "session" | "token"; id: number } } = {};
+    const logAs: LogAs = {};
     let status = 500;
     let log = true;
     const agent = agentOf(req);
@@ -136,10 +159,21 @@ export function createApi(ctx: Context, operations: Operation[]) {
 
       if (r.access !== "public") {
         me = await ctx.identity.authenticate(req);
-        if (!me) throw new ApiError(401, "unauthenticated", "Missing or invalid token.", "Send Authorization: Bearer <token>. An admin gives you one.");
+        if (!me) {
+          throw new ApiError(
+            401,
+            "unauthenticated",
+            "Not signed in, or the session or token is no longer valid.",
+            `Sign in: fontego login ${ctx.config.publicUrl.replace(/\/+$/, "")}. For CI and scripts, make a token in Your account (fontego account tokens create) and send Authorization: Bearer <token>.`,
+          );
+        }
         // A browser session rides on a cookie, so anything that changes data needs a header other sites can't send.
         if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "fontego-web") {
           throw new ApiError(403, "csrf", "Missing X-Requested-With: fontego-web on a request made with the browser session.");
+        }
+        if (me.credential.type === "token") {
+          if (r.access === "serverAdmin") throw tokenNotAllowed(ctx, "administer the server, even a server admin's");
+          if (r.access === "session") throw tokenNotAllowed(ctx, "do this: it only reads and writes in workspaces");
         }
         if (r.access === "serverAdmin" && !me.user.isAdmin) throw forbidden("Only a server admin can do this.");
       }
@@ -160,12 +194,15 @@ export function createApi(ctx: Context, operations: Operation[]) {
       const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status, out.headers) : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
       for (const [k, v] of Object.entries(API_HEADERS)) res.headers.set(k, v);
+      if (me?.credential.type === "token") res.headers.set(TOKEN_EXPIRES_HEADER, me.credential.expiresAt);
       status = res.status;
       return res;
     } catch (e) {
       if (e instanceof ApiError) {
         status = e.status;
-        return json(e.body(), e.status, { [COMMANDS_HEADER]: version, ...API_HEADERS });
+        const headers: Record<string, string> = { [COMMANDS_HEADER]: version, ...API_HEADERS };
+        if (me?.credential.type === "token") headers[TOKEN_EXPIRES_HEADER] = me.credential.expiresAt;
+        return json(e.body(), e.status, headers);
       }
       console.error(e);
       status = 500;
@@ -178,6 +215,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
           userId: me?.user.id ?? logAs.userId,
           by: me?.credential ?? logAs.by,
           agent,
+          target: logAs.target,
           method: req.method,
           route: found ? found.op.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
           workspace: found?.params.workspace ?? (rest[0] === "workspaces" ? rest[1] : undefined),

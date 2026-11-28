@@ -7,6 +7,7 @@ import { HistoryIndex } from "./activity/history.ts";
 import { Links } from "./accounts/links.ts";
 import { People } from "./accounts/people.ts";
 import { Photos } from "./accounts/photos.ts";
+import { TokenNotices } from "./accounts/token-notices.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
@@ -41,13 +42,13 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const db = openDatabase(join(config.dataDir, "gate.db"));
   const users = new Users(db);
   const photos = new Photos(db);
-  const tokens = new Tokens(db);
   const outbox = new Outbox(db);
   const settings = new Settings(db, config.pinned, users);
   const mailer = new Mailer(settings.mail, outbox, opts.transport);
   const policies = settings.policies;
   const sessions = new Sessions(db, policies);
   const workspaces = new Workspaces(db);
+  const tokens = new Tokens(db, workspaces);
   const audit = new Audit(db);
   const repos = new GitDiskStore(join(config.dataDir, "repos"));
   const identity = new LocalIdentity(tokens, sessions, (id) => users.byId(id));
@@ -57,6 +58,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     db,
     users,
     tokens,
+    tokenNotices: new TokenNotices(tokens, mailer, settings, config),
     sessions,
     policies,
     oauth: new OAuth(db, sessions),
@@ -86,6 +88,7 @@ export function startServer(ctx: Context) {
   void recoverAllChanges(ctx)
     .then(() => ctx.history.catchUpAll())
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
+  ctx.tokenNotices.start();
   const api = createApi(ctx, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
   return Bun.serve({

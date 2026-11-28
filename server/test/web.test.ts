@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { startTestServer, type TestServer } from "./helpers.ts";
+import { browserSession, startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
 let ana: { token: string; id: number };
@@ -34,10 +34,13 @@ describe("web app", () => {
 });
 
 describe("browser sessions", () => {
-  test("a token opens a session in an HttpOnly cookie, never the token itself", async () => {
-    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: "fontego_nope" }) });
-    expect(bad.status).toBe(401);
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
+  test("a token never opens the web app; a one-time code opens a session in an HttpOnly cookie, never a secret it knew", async () => {
+    // A token reaches only its scope: a browser session would reach everything its person does.
+    const token = s.token(ana.id, { workspaces: ["team"], access: "read" });
+    const withToken = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token }) });
+    expect(withToken.status).toBe(400);
+    expect((await s.call(token, "POST", "/v1/session/code")).data.error).toMatchObject({ code: "token_not_allowed", hint: expect.stringContaining("fontego login") });
+    const { res } = await browserSession(s.url, ana.token);
     expect(res.status).toBe(200);
     const header = res.headers.get("set-cookie")!;
     expect(header).toContain("HttpOnly");
@@ -49,8 +52,7 @@ describe("browser sessions", () => {
   });
 
   test("changes made with the cookie need the app's header", async () => {
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
-    const cookie = cookieOf(res);
+    const { cookie } = await browserSession(s.url, ana.token);
     const body = JSON.stringify({ baseCommit: null, ops: [{ op: "put", path: "a.md", content: "a", baseHash: null }] });
     const forged = await fetch(`${s.url}/v1/workspaces/team/changes`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body });
     expect(forged.status).toBe(403);
@@ -77,11 +79,10 @@ describe("browser sessions", () => {
   });
 
   test("signing out revokes the session", async () => {
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
-    const cookie = cookieOf(res);
+    const { cookie } = await browserSession(s.url, ana.token);
     const out = await fetch(`${s.url}/v1/session`, { method: "DELETE", headers: { cookie } });
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
     expect((await fetch(`${s.url}/v1/me`, { headers: { cookie } })).status).toBe(401);
-    expect((await s.call(ana.token, "GET", "/v1/me")).status).toBe(200); // the person's own token still works
+    expect((await s.call(ana.token, "GET", "/v1/me")).status).toBe(200); // the person's CLI session still works
   });
 });

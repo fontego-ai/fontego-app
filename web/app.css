@@ -450,10 +450,6 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .login-card p { margin: 0; }
 .login-card label { font-weight: 600; font-size: 14px; margin-top: 6px; }
 .login-card input { min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
-.login-card details { margin-top: 8px; }
-.login-card details > * + * { margin-top: 8px; }
-.login-card details input, .login-card details .secondary { display: block; width: 100%; box-sizing: border-box; }
-.login-card summary { cursor: pointer; }
 .login-card a { color: var(--accent); }
 .secondary { min-height: 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
 .form-error { color: var(--danger); min-height: 1.2em; font-size: 14px; }
@@ -508,6 +504,13 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .setting input:disabled, .setting select:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg-soft); }
 .setting-hint { grid-column: 2 / 4; margin: 0; }
 .setting-actions { min-width: 64px; display: flex; justify-content: flex-end; }
+/* a group of radio buttons or check boxes in a .setting (Your account › Tokens) */
+.choices { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.choices label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-weight: 400; }
+.choices .sub { display: flex; flex-wrap: wrap; gap: 0 16px; padding-left: 26px; }
+.choices .sub[hidden] { display: none; }
+.setting .choices input { width: auto; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
+.token-hint { font-size: 12.5px; white-space: nowrap; }
 .setting-save { display: flex; justify-content: flex-end; padding: 10px 14px; }
 /* Settings: a workspace's icon (radio buttons drawn as tiles, None first) and its tags (pieces, and a box to add one) */
 .setting-label { grid-column: 1 / -1; }

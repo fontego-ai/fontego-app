@@ -2,11 +2,12 @@
 // tokens, every workspace, the activity, and the weightier changes to someone's account. The web app's admin pages
 // call these same operations, and each has its fontego admin command.
 
-import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput, type PersonRef } from "@fontego/core";
+import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput, type PersonRef, type RevokedToken } from "@fontego/core";
 import { invitationOutput, USER } from "../accounts/operations.ts";
+import { tokenColumns } from "../accounts/token-operations.ts";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
-import { operation } from "../http/operation.ts";
+import { answer, operation } from "../http/operation.ts";
 import { ANY_WORKSPACE } from "../http/args.ts";
 import { everyWorkspaceChanged, workspacesChanged } from "../live/live.ts";
 import { sessionColumns } from "../sessions/operations.ts";
@@ -183,60 +184,43 @@ export const adminOperations = [
   operation({
     method: "GET",
     path: "/admin/tokens",
-    summary: "Tokens that still work, of everyone or of one person (they don't expire)",
+    summary: "Tokens that still work, of everyone or of one person: each with what it reaches, when it ends, and who made it if a server admin did",
     access: "serverAdmin",
     query: ByUserQuery,
     cli: {
       command: {
         name: "admin tokens",
-        summary: "Tokens that still work, of everyone",
+        summary: "Tokens that still work, of everyone: what each reaches and when it ends",
         group: GROUP,
         admin: true,
         flags: [USER_FLAG],
-        output: {
-          kind: "table",
-          rows: "tokens",
-          columns: [
-            { header: "ID", value: "{id}" },
-            { header: "PERSON", value: "{user.email}" },
-            { header: "KIND", value: "{kind}" },
-            { header: "LABEL", value: "{label|dash}" },
-            { header: "CREATED", value: "{createdAt|date}" },
-            { header: "LAST USED", value: "{lastUsedAt|datetime|dash}" },
-          ],
-          empty: "(no tokens)",
-        },
+        output: { kind: "table", rows: "tokens", columns: [{ header: "PERSON", value: "{user.email}" }, ...tokenColumns], empty: "(no tokens)" },
       },
     },
-    handler: ({ ctx, query }): { tokens: AdminToken[] } => {
-      const tokens = ctx.tokens.listActive(userFilter(ctx, query.user));
-      const person = peopleById(ctx);
-      return {
-        tokens: tokens.map((t) => ({ id: t.id, user: person(t.user_id), kind: t.kind, label: t.label, createdAt: t.created_at, lastUsedAt: t.last_used_at })),
-      };
-    },
+    answers: answer<{ tokens: AdminToken[] }>(),
+    handler: ({ ctx, query }) => ({ tokens: ctx.tokens.list(userFilter(ctx, query.user)) }),
   }),
 
   operation({
     method: "DELETE",
     path: "/admin/tokens/{id}",
-    summary: "Revoke a token at once",
+    summary: "Revoke anyone's token: it stops working at once",
     access: "serverAdmin",
     cli: {
       command: {
         name: "admin tokens revoke",
-        summary: "Revoke a token at once",
+        summary: "Revoke anyone's token: it stops working at once",
         group: GROUP,
         admin: true,
         args: [{ name: "ID", to: "path.id", description: "From fontego admin tokens" }],
-        output: { kind: "message", text: "Token {$ID} revoked." },
+        output: { kind: "message", text: "Token {revoked} revoked: it no longer works." },
       },
     },
-    handler: ({ ctx, params }) => {
-      const id = Number(params.id);
-      if (!ctx.tokens.listActive().some((t) => t.id === id)) throw notFound(`No working token ${params.id}.`, "List them with `fontego admin tokens`.");
-      ctx.tokens.revoke(id);
-      return { ok: true };
+    answers: answer<RevokedToken>(),
+    handler: ({ ctx, params, logAs }) => {
+      const id = ctx.tokens.revoke(params.id);
+      logAs.target = `token ${id}`;
+      return { revoked: id };
     },
   }),
 
@@ -378,7 +362,7 @@ export const adminOperations = [
   operation({
     method: "GET",
     path: "/admin/audit",
-    summary: "The access log, newest first: who called what, how they signed in, from which agent",
+    summary: "The access log, newest first: who called what, how they signed in, from which agent, and what it acted on when the route doesn't say (a token made or revoked)",
     access: "serverAdmin",
     query: AuditQuery,
     cli: {
@@ -402,6 +386,7 @@ export const adminOperations = [
             { header: "HOW", value: "{credential|dash}{agent|if: · }{agent}" },
             { header: "CALL", value: "{method} {route}" },
             { header: "WORKSPACE", value: "{workspace|dash}" },
+            { header: "ON", value: "{target}", optional: true },
             { header: "STATUS", value: "{status}" },
           ],
           empty: "(nothing yet)",

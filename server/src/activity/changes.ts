@@ -86,20 +86,20 @@ export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
   for (const list of slices([...emails])) {
     for (const u of db.query(`SELECT id, name, email, photo, disabled FROM users WHERE email IN (${marks(list.length)})`).all(...list) as User[]) byEmail.set(u.email.toLowerCase(), u);
   }
-  type Cred = { id: number; kind: "web" | "cli" | "person" | "agent"; label: string };
-  const sessions = new Map<number, Cred>();
+  type Cred = { id: number; label: string };
+  const sessions = new Map<number, Cred & { kind: "web" | "cli" }>();
   const tokens = new Map<number, Cred>();
   for (const ids of slices([...sessionIds])) {
-    for (const s of db.query(`SELECT id, kind, label FROM sessions WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) sessions.set(s.id, s);
+    for (const s of db.query(`SELECT id, kind, label FROM sessions WHERE id IN (${marks(ids.length)})`).all(...ids) as Array<Cred & { kind: "web" | "cli" }>) sessions.set(s.id, s);
   }
   for (const ids of slices([...tokenIds])) {
-    for (const t of db.query(`SELECT id, kind, label FROM tokens WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) tokens.set(t.id, t);
+    for (const t of db.query(`SELECT id, label FROM tokens WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) tokens.set(t.id, t);
   }
   // A change shows the same to every reader: no photo for a disabled account (photos.ts)
   const person = (u: User | undefined) => (u ? { id: u.id, name: u.name, email: u.email, photoUrl: sharedPhotoUrl(u) } : null);
   return items.map(({ writer, authorEmail }): ChangeBy => {
     if (!writer) return { user: person(byEmail.get(authorEmail.toLowerCase())), agent: null, client: null, credential: null };
-    // An account's id is never given twice (user_ids in migrations.ts): one that is gone is nobody now.
+    // An account's id is never given twice (db/ids.ts): one that is gone is nobody now.
     const user = byId.get(writer.userId);
     const s = user && writer.sessionId !== null ? sessions.get(writer.sessionId) : undefined;
     const t = user && writer.tokenId !== null ? tokens.get(writer.tokenId) : undefined;

@@ -35,7 +35,7 @@ export const tagOperations = [
       },
     },
     answers: answer<TagsResponse>(),
-    handler: ({ ctx, me }) => tagsFor(ctx.workspaces, me.user),
+    handler: ({ ctx, me }) => tagsFor(ctx.workspaces, me),
   }),
 
   operation({

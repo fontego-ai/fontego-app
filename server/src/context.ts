@@ -5,6 +5,7 @@ import type { Accounts } from "./accounts/accounts.ts";
 import type { People } from "./accounts/people.ts";
 import type { Photos } from "./accounts/photos.ts";
 import type { HistoryIndex } from "./activity/history.ts";
+import type { TokenNotices } from "./accounts/token-notices.ts";
 import type { Tokens } from "./accounts/tokens.ts";
 import type { Users } from "./accounts/users.ts";
 import type { Audit } from "./audit/audit.ts";
@@ -32,7 +33,10 @@ export interface Context {
   settings: Settings;
   db: Database;
   users: Users;
+  /** Each person's tokens, for CI and scripts: their scope and their end */
   tokens: Tokens;
+  /** The mail a week before a token ends */
+  tokenNotices: TokenNotices;
   /** Invitations, passwords, one-time links, signing in */
   accounts: Accounts;
   /** Who sees whom: the directory, one person, a workspace's members */

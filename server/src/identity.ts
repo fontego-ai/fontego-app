@@ -4,15 +4,23 @@
 import type { Credential } from "@fontego/core";
 import type { Tokens } from "./accounts/tokens.ts";
 import { secretKind, type Sessions } from "./sessions/sessions.ts";
+import type { Scope } from "./workspaces/workspaces.ts";
 
 export interface Principal {
+  /**
+   * The person. `isAdmin` says whether this call acts as a server admin: a server admin's session does, a token never
+   * does, so everything that asks treats a token as someone who isn't one.
+   */
   user: { id: number; email: string; name: string; isAdmin: boolean };
   /** A session (a signed-in browser or CLI) or a token */
   credential: Credential;
+  /** What a token is limited to (workspaces.ts: reach); null for a session, which reaches what its person does */
+  scope: Scope | null;
 }
 
 export interface IdentityProvider {
   readonly kind: string;
+  /** Who sent a request; null when nobody (or nothing that works). May throw an ApiError that says more (a token that ended). */
   authenticate(request: Request): Promise<Principal | null>;
   /**
    * Whether what someone signed in with still works: the session open, the token not revoked, the person not
@@ -63,6 +71,7 @@ export class LocalIdentity implements IdentityProvider {
       return {
         user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 },
         credential: { type: "session", id: s.id, kind: s.kind, label: s.label, expiresAt: this.sessions.endsAt(s).toISOString() },
+        scope: null,
       };
     }
     return bearer ? this.tokens.principal(bearer) : null;

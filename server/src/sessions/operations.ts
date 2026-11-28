@@ -19,7 +19,7 @@ import { VERSION } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError, forbidden, notFound } from "../errors.ts";
 import { json, readBody, reply } from "../http/respond.ts";
-import { answer, operation, type Call, type ServerHandle } from "../http/operation.ts";
+import { answer, operation, type LogAs, type ServerHandle } from "../http/operation.ts";
 import { cookieToken, SESSION_COOKIE, type Principal } from "../identity.ts";
 import { clientIp } from "../http/client-ip.ts";
 import { CLI_CLIENT_ID, OAuthError } from "./oauth.ts";
@@ -31,7 +31,6 @@ function sessionCookie(req: Request, ctx: Context, value: string, maxAge: number
   return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${https ? "; Secure" : ""}`;
 }
 
-type LogAs = Call<string, undefined, undefined, "public">["logAs"];
 
 /** Signs a browser in as that person: a web session, its secret in the cookie. */
 export function openWebSession(req: Request, ctx: Context, userId: number, logAs: LogAs): Response {
@@ -109,17 +108,16 @@ export const sessionOperations = [
   operation({
     method: "POST",
     path: "/session",
-    summary: "Sign a browser in, with email and password, a token, or a one-time code; the session goes in an HttpOnly cookie",
+    summary: "Sign a browser in, with email and password, or a one-time code from fontego open (never a token); the session goes in an HttpOnly cookie",
     access: "public",
     body: SessionBody,
     cli: { exempt: BROWSER_ONLY },
     handler: async ({ req, ctx, body, logAs, server }) => {
-      let userId: number | null;
-      if ("email" in body) userId = await ctx.accounts.signIn(body.email, body.password, clientIp(req, server, ctx.config.clientIpHeader));
-      else if ("code" in body) userId = ctx.loginCodes.use(body.code);
-      else userId = ctx.tokens.principal(body.token)?.user.id ?? null;
+      // Never with a token: it reaches only some workspaces, and the browser would reach everything its person does.
+      const userId =
+        "email" in body ? await ctx.accounts.signIn(body.email, body.password, clientIp(req, server, ctx.config.clientIpHeader)) : ctx.loginCodes.use(body.code);
       if (!userId) {
-        throw new ApiError(401, "unauthenticated", "That token or link is not valid (links work once, for two minutes).", "Run `fontego open` again, or paste a token.");
+        throw new ApiError(401, "unauthenticated", "That link is not valid: it works once, for two minutes.", "Run `fontego open` again.");
       }
       return openWebSession(req, ctx, userId, logAs);
     },
@@ -147,7 +145,7 @@ export const sessionOperations = [
     method: "POST",
     path: "/session/code",
     summary: "A one-time link that opens the web app already signed in (valid two minutes)",
-    access: "user",
+    access: "session",
     status: 201,
     cli: { builtins: ["open"] },
     handler: ({ ctx, me }) => {
@@ -162,7 +160,7 @@ export const sessionOperations = [
     method: "GET",
     path: "/me/sessions",
     summary: "Where you are signed in: your open sessions (browsers and CLIs), newest first; `current` marks the one of this call",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "account sessions",
@@ -179,7 +177,7 @@ export const sessionOperations = [
     method: "DELETE",
     path: "/me/sessions/{id}",
     summary: "Close one of your sessions at once; closing the one this call uses is signing out (a browser's cookie goes too)",
-    access: "user",
+    access: "session",
     cli: {
       command: {
         name: "account sessions close",
@@ -200,7 +198,7 @@ export const sessionOperations = [
       ctx.sessions.revoke(s.id, current ? "signed out" : "closed from another session of the same person");
       const out: ClosedSession = { closed: s.id, current };
       // A browser that closes its own session is signed out, as with DELETE /session: its cookie goes too.
-      return current && me.credential.kind === "web" ? reply(out, 200, { "set-cookie": sessionCookie(req, ctx, "", 0) }) : out;
+      return current && me.credential.type === "session" && me.credential.kind === "web" ? reply(out, 200, { "set-cookie": sessionCookie(req, ctx, "", 0) }) : out;
     },
   }),
 
@@ -210,7 +208,7 @@ export const sessionOperations = [
     method: "POST",
     path: "/oauth/authorize",
     summary: "From a signed-in browser: connect a CLI (or refuse); answers where to send the browser back",
-    access: "user",
+    access: "session",
     body: AuthorizeBody,
     cli: { exempt: BROWSER_ONLY },
     handler: ({ ctx, me, body }) => {
@@ -260,7 +258,7 @@ export const sessionOperations = [
     method: "GET",
     path: "/oauth/device/{code}",
     summary: "From a signed-in browser: which machine a device code would connect",
-    access: "user",
+    access: "session",
     cli: { exempt: BROWSER_ONLY },
     handler: ({ ctx, me, params }) => {
       requireBrowser(me);
@@ -276,7 +274,7 @@ export const sessionOperations = [
     method: "POST",
     path: "/oauth/device/{code}",
     summary: "From a signed-in browser: connect the machine of a device code, or refuse",
-    access: "user",
+    access: "session",
     body: DeviceDecisionBody,
     cli: { exempt: BROWSER_ONLY },
     handler: ({ ctx, me, params, body }) => {

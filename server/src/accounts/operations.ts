@@ -1,7 +1,6 @@
 // Who you are; the people, invitations and tokens a server admin manages; and the one-time links that set a password.
 
 import {
-  CreateTokenBody,
   CreateUserBody,
   InviteBody,
   PasswordResetBody,
@@ -41,7 +40,8 @@ export const USER = personFrom("/admin/users", "users", "{name} · {status}");
 /** Who you are, as GET and PATCH /me answer it: your account as it is now, with its photo */
 function meOf(ctx: Context, me: Principal): Me {
   const u = ctx.users.byId(me.user.id)!;
-  return { user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1, photoUrl: photoUrl(u.id, u.photo) }, credential: me.credential };
+  // isAdmin: whether this call acts as a server admin, as the principal says; with a token, never
+  return { user: { id: u.id, email: u.email, name: u.name, isAdmin: me.user.isAdmin, photoUrl: photoUrl(u.id, u.photo) }, credential: me.credential };
 }
 
 /** A name or a photo changed: who is here shows it now, not at the next sweep */
@@ -64,7 +64,7 @@ export const accountOperations = [
   operation({
     method: "GET",
     path: "/me",
-    summary: "Who you are, and with which session or token",
+    summary: "Who you are, and with which session or token (a token's scope too); with a token, never a server admin",
     access: "user",
     cli: {
       command: {
@@ -75,7 +75,8 @@ export const accountOperations = [
         output: {
           kind: "record",
           lines: [
-            '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind} {credential.type} "{credential.label}"{credential.expiresAt|if: · ends }{credential.expiresAt|datetime}',
+            '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind}{credential.kind|if: }{credential.type} "{credential.label}" · ends {credential.expiresAt|datetime} ({credential.expiresAt|relative})',
+            "this token reaches: {credential.scope.workspaces|join} · access: {credential.scope.access}",
             "name: {user.name|dash}",
             "photo: {user.photoUrl|if:yes|dash}",
           ],
@@ -91,7 +92,7 @@ export const accountOperations = [
     path: "/me",
     summary:
       "Change your own name or photo, as others see them; a photo is the image file's bytes in base64 (PNG, JPEG or WebP; the server keeps the square in the middle, without what the file carries inside), null removes it. Your email is changed by a server admin",
-    access: "user",
+    access: "session",
     body: UpdateMeBody,
     cli: {
       command: {
@@ -450,33 +451,4 @@ export const accountOperations = [
     },
   }),
 
-  operation({
-    method: "POST",
-    path: "/admin/users/{person}/tokens",
-    summary: "Create a token for someone, or for their agent",
-    access: "serverAdmin",
-    body: CreateTokenBody,
-    status: 201,
-    cli: {
-      command: {
-        name: "admin tokens create",
-        summary: "Create a token for someone, or for their agent (shown once)",
-        group: "Server admin",
-        admin: true,
-        args: [PERSON_ARG],
-        flags: [
-          { name: "label", type: "string", to: "body.label", value: "LABEL", description: "What it's for: a machine, an agent" },
-          { name: "agent", type: "boolean", to: "body.kind", set: "agent", description: "A token for their agent, so the log tells them apart" },
-        ],
-        output: { kind: "message", text: "Token for {$EMAIL} ({kind}), shown once:\n  {token}" },
-      },
-    },
-    handler: ({ ctx, params, body }) => {
-      const user = ctx.users.find(params.person);
-      if (!user) throw notFound(`No user ${params.person}.`, "Invite them first: `fontego admin users invite EMAIL`.");
-      const kind = body.kind ?? "person";
-      const t = ctx.tokens.create(user.id, body.label ?? "", kind);
-      return { id: t.id, token: t.token, kind, note: "Shown once. Store it now." };
-    },
-  }),
 ];

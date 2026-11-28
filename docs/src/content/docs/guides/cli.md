@@ -25,10 +25,10 @@ Then teach the AI agents on your machine to use it, with `fontego setup` (see [A
 fontego login https://fontego.example.org
 ```
 
-It opens the browser, where you sign in and authorize this machine, and waits. On a machine without a browser it shows
-a code to type on any other device instead (or ask for that with `--device`). For scripts and CI, `--token TOKEN`
-signs in with a token an admin gave you; `--token -` reads it from stdin, so it shows neither in `ps` nor in the
-shell's history.
+It opens the browser, where you sign in and authorize this machine, and waits. On a machine without a browser to open
+(a server, a container, over SSH) it shows a code to type in a browser anywhere instead (ask for that with `--device`
+anywhere else). For scripts and CI, `--token TOKEN` signs in with one of your tokens ([Tokens](/guides/tokens/));
+`--token -` reads it from stdin, so it shows neither in `ps` nor in the shell's history.
 
 The address is an `https://` one. Plain `http://` works only on this machine (`localhost`, `127.0.0.1`): to another
 machine, passwords and tokens would cross the network unencrypted, so fontego refuses it unless you accept that with
@@ -65,6 +65,9 @@ fontego account set --name "Ana Ruiz"   # your name, as others see it
 fontego account set --photo me.jpg      # your photo, beside your name; --photo none removes it
 fontego account sessions                # where you are signed in: each browser and CLI, this one marked
 fontego account sessions close ID       # sign one of them out, at once
+fontego account tokens                  # your tokens for CI and scripts: what each reaches, when it ends
+fontego account tokens create NAME --workspaces A,B [--write] [--days N]
+fontego account tokens revoke ID        # it stops working at once
 fontego people                          # everyone with an account here, and the workspaces you share
 fontego people show ana@example.org     # one person
 fontego people photo ana@example.org > ana.webp   # their photo, if they have one
