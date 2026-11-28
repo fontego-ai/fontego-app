@@ -132,7 +132,8 @@ each instance publishes its commands, and the CLI learns them when it signs in a
 
 Every command accepts `--json`. For commands that come from the server, it prints exactly what the API answered.
 With `--json` nothing is ever asked (a secret left out has to come on stdin), help comes as `{"help": ...}`, and an
-error as `{"error": {"code", "message", "hint"}}`. Exit codes, for scripts:
+error as `{"error": {"code", "message", "hint"}}`. An option that reads a file of this machine (`--photo FILE`,
+`--edits FILE`) reads stdin when given `-`. Exit codes, for scripts:
 
 | Code | Means |
 |---|---|
@@ -140,7 +141,7 @@ error as `{"error": {"code", "message", "hint"}}`. Exit codes, for scripts:
 | 1 | An error: a command used the wrong way, a folder another `fontego` is working in, a damaged `.fontego/state.json`... The hint says what to do |
 | 2 | Not signed in, or the session or token was refused |
 | 3 | Not found |
-| 4 | A conflict: the file changed since you read it, the name is taken... |
+| 4 | A conflict: the file changed since you read it, the name is taken, the text to edit isn't there exactly once... |
 | 5 | Not allowed: your role, a token's reach, or the rules (a protected or rejected path, a secret, a file too big, an archived workspace) |
 | 6 | The server can't be reached, or is too busy to answer now: try again later |
 | 7 | A sync that left something new undone: a file refused for the first time, something that couldn't be read, or changes that still wait. The report says what (`"complete": false`), and the next sync tries again. A file refused before, unchanged, is listed in `setAside` and doesn't make it 7 ([Sync](/guides/sync/#skipped-files)) |

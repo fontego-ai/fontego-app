@@ -101,14 +101,21 @@ function agentOf(req: Request): string | null {
 /** "reading, editing or working" */
 const orList = (values: string[]) => (values.length < 2 ? values.join("") : `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`);
 
-/** The argument or option of the operation's declared command that fills a field of the request (`body.activity` → --doing). */
+/**
+ * The argument or option of the operation's declared command that fills a field of the request (`body.activity` →
+ * --doing), or the field it is inside of (`body.edits.0.old` → --edits).
+ */
 function commandPart(op: Operation, target: string): { command: string; part: string } | null {
   if (!("command" in op.cli)) return null;
   const c = op.cli.command;
-  const flag = c.flags?.find((f) => f.to === target);
-  if (flag) return { command: c.name, part: `--${flag.name}` };
-  const arg = c.args?.find((a) => a.to === target);
-  return arg ? { command: c.name, part: arg.name } : null;
+  const [where, field] = target.split(".");
+  for (const t of [target, `${where}.${field}`]) {
+    const flag = c.flags?.find((f) => f.to === t);
+    if (flag) return { command: c.name, part: `--${flag.name}` };
+    const arg = c.args?.find((a) => a.to === t);
+    if (arg) return { command: c.name, part: arg.name };
+  }
+  return null;
 }
 
 /**
