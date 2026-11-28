@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { SmtpSettings } from "./mail/settings.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
 
 export interface Config {
@@ -16,6 +17,8 @@ export interface Config {
   storage: { type: "disk" };
   identity: { type: "local" };
   policy: Policy;
+  /** Where mail goes out; null: no SMTP, and messages wait for an admin (mail/settings.ts) */
+  smtp: SmtpSettings | null;
 }
 
 export const VERSION = "0.1.0";
@@ -26,6 +29,28 @@ export const DEFAULT_DISPLAY_NAME = "Fontego";
 function fromToml(path: string | undefined): Record<string, unknown> {
   if (!path) return {};
   return Bun.TOML.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+}
+
+/**
+ * SMTP from the [smtp] table of the config file or FONTEGO_SMTP_HOST, _PORT, _SECURE, _USER, _PASSWORD (or
+ * _PASSWORD_FILE, for container secrets) and _FROM. No host means no SMTP.
+ */
+function loadSmtp(env: Record<string, string | undefined>, file: Record<string, unknown>): SmtpSettings | null {
+  const table = (file.smtp ?? {}) as Record<string, unknown>;
+  const pick = (key: string, envKey: string): string | undefined => {
+    const v = env[envKey] ?? table[key];
+    return v === undefined || v === null || v === "" ? undefined : String(v);
+  };
+  const host = pick("host", "FONTEGO_SMTP_HOST");
+  if (!host) return null;
+  const port = Number(pick("port", "FONTEGO_SMTP_PORT") ?? 587);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`Invalid SMTP port: ${pick("port", "FONTEGO_SMTP_PORT")}`);
+  const from = pick("from", "FONTEGO_SMTP_FROM");
+  if (!from) throw new Error("An SMTP host needs a sender: set FONTEGO_SMTP_FROM (or from in [smtp]).");
+  const passwordFile = pick("passwordFile", "FONTEGO_SMTP_PASSWORD_FILE");
+  const password = passwordFile ? readFileSync(passwordFile, "utf8").trim() : pick("password", "FONTEGO_SMTP_PASSWORD");
+  const secure = pick("secure", "FONTEGO_SMTP_SECURE");
+  return { host, port, secure: secure === undefined ? port === 465 : secure === "true", user: pick("user", "FONTEGO_SMTP_USER"), password, from };
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -49,10 +74,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     dataDir: resolve(String(pick("dataDir", "FONTEGO_DATA_DIR") ?? "./data")),
     host,
     port,
-    publicUrl: String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${host}:${port}`),
+    // Listening on every interface (0.0.0.0, as in the container) is no address to open: localhost is.
+    publicUrl: String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`),
     displayName: String(pick("displayName", "FONTEGO_DISPLAY_NAME") || DEFAULT_DISPLAY_NAME),
     storage: { type: "disk" },
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },
+    smtp: loadSmtp(env, file),
   };
 }

@@ -1,7 +1,7 @@
 // The web app: a sidebar with every workspace by category, and a main area with the workspaces or the open one.
 // Read-only in this version. Routes live in the URL hash, so Back, reload and shared links work.
 
-import type { Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { looksLikeText } from "../../core/src/paths.ts";
 import { api, ApiError, fileUrl } from "./api.ts";
 import { append, clear, formatSize, h, icon, relativeTime } from "./dom.ts";
@@ -25,6 +25,8 @@ const ROLE_TEXT: Record<string, string> = { reader: "Read only", editor: "Can ed
 
 type Route =
   | { name: "login"; code: string | null; next: string | null }
+  | { name: "link"; token: string }
+  | { name: "forgot" }
   | { name: "home"; category: string | null }
   | { name: "workspace"; slug: string; view: "files" | "history" | "search"; path: string | null; q: string };
 
@@ -37,6 +39,8 @@ function parseRoute(): Route {
     const next = params.get("next");
     return { name: "login", code: params.get("code"), next: next && /^\/[\w/%.~-]*$/.test(next) ? next : null };
   }
+  if (parts[0] === "link" && parts[1]) return { name: "link", token: parts[1] };
+  if (parts[0] === "forgot") return { name: "forgot" };
   if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1] };
   if (parts[0] === "w" && parts[1]) {
     const slug = parts[1];
@@ -511,42 +515,156 @@ document.addEventListener("keydown", (e) => {
   else focusFilter?.();
 });
 
-// --- sign in ---
+// --- sign in, forgotten passwords and one-time links ---
 
-function renderLogin(message?: string) {
+/** Same minimum as the server (MIN_PASSWORD in core); the server checks it too. */
+const MIN_PASSWORD = 15;
+
+const brandRow = () => h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "", class: "brand-mark" }), APP_NAME);
+
+function card(...children: Array<HTMLElement | string | null>): HTMLFormElement {
+  const form = h("form", { class: "login-card" }, brandRow(), ...children);
   clear(appEl);
-  document.title = `Sign in · ${APP_NAME}`;
-  const token = h("input", { id: "token", type: "password", autocomplete: "current-password", spellcheck: "false", required: true });
-  const error = h("p", { class: "form-error", role: "alert" }, message ?? "");
-  const submit = h("button", { class: "primary pressable", type: "submit" }, "Sign in");
-  const form = h(
-    "form",
-    { class: "login-card" },
-    h("div", { class: "brand" }, h("img", { src: "/favicon.svg", alt: "", class: "brand-mark" }), APP_NAME),
-    h("h1", {}, "Sign in"),
-    h("p", { class: "muted" }, "From your terminal, ", h("code", {}, "fontego open"), " opens this page already signed in. Or paste an access token:"),
-    h("label", { for: "token" }, "Access token"),
-    token,
-    error,
-    submit,
-    h("p", { class: "muted small" }, "No token? Ask an admin, or run ", h("code", {}, "fontego-server token create EMAIL"), " on the server."),
-  );
+  appEl.appendChild(h("div", { class: "login" }, form));
+  return form;
+}
+
+const messageOf = (err: unknown) => (err instanceof ApiError ? err.message : "Can't reach the server.");
+
+/** Runs a form's action with its button disabled and errors shown in place. */
+function onSubmit(form: HTMLFormElement, submit: HTMLButtonElement, error: HTMLElement, action: () => Promise<void>) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     submit.disabled = true;
     error.textContent = "";
     try {
-      await api.signIn({ token: token.value.trim() });
-      token.value = "";
-      go("#/");
+      await action();
     } catch (err) {
-      error.textContent = err instanceof ApiError ? err.message : "Can't reach the server.";
+      error.textContent = messageOf(err);
     } finally {
       submit.disabled = false;
     }
   });
-  appEl.appendChild(h("div", { class: "login" }, form));
-  token.focus();
+}
+
+function renderLogin(message?: string) {
+  document.title = `Sign in · ${APP_NAME}`;
+  const email = h("input", { id: "email", type: "email", autocomplete: "username", spellcheck: "false", required: true });
+  const password = h("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
+  const error = h("p", { class: "form-error", role: "alert" }, message ?? "");
+  const submit = h("button", { class: "primary pressable", type: "submit" }, "Sign in");
+  const token = h("input", { id: "token", type: "password", autocomplete: "off", spellcheck: "false" });
+  const useToken = h("button", { class: "secondary pressable", type: "button" }, "Sign in with the token");
+  const form = card(
+    h("h1", {}, "Sign in"),
+    h("label", { for: "email" }, "Email"),
+    email,
+    h("label", { for: "password" }, "Password"),
+    password,
+    error,
+    submit,
+    h("p", { class: "small" }, h("a", { href: "#/forgot" }, "Forgot your password?")),
+    h(
+      "details",
+      { class: "small muted" },
+      h("summary", {}, "Use an access token instead"),
+      h("p", {}, "From your terminal, ", h("code", {}, "fontego open"), " opens this page already signed in. Or paste a token:"),
+      token,
+      useToken,
+    ),
+  );
+  onSubmit(form, submit, error, async () => {
+    await api.signIn({ email: email.value.trim(), password: password.value });
+    password.value = "";
+    state.me = null;
+    go("#/");
+  });
+  useToken.addEventListener("click", async () => {
+    error.textContent = "";
+    try {
+      await api.signIn({ token: token.value.trim() });
+      token.value = "";
+      state.me = null;
+      go("#/");
+    } catch (err) {
+      error.textContent = messageOf(err);
+    }
+  });
+  email.focus();
+}
+
+function renderForgot() {
+  document.title = `Forgot your password · ${APP_NAME}`;
+  const email = h("input", { id: "email", type: "email", autocomplete: "username", spellcheck: "false", required: true });
+  const error = h("p", { class: "form-error", role: "alert" });
+  const submit = h("button", { class: "primary pressable", type: "submit" }, "Send me a link");
+  const form = card(
+    h("h1", {}, "Forgot your password"),
+    h("p", { class: "muted" }, "We'll send a link to set a new one. It works once, for one hour."),
+    h("label", { for: "email" }, "Email"),
+    email,
+    error,
+    submit,
+    h("p", { class: "small" }, h("a", { href: "#/login" }, "Back to sign in")),
+  );
+  onSubmit(form, submit, error, async () => {
+    const address = email.value.trim();
+    await api.requestReset(address);
+    card(
+      h("h1", {}, "Check your mail"),
+      h("p", {}, `If ${address} has an account here, a link to set a new password is on its way. It works once, for one hour.`),
+      h("p", { class: "muted small" }, `No mail? An admin of ${APP_NAME} can pass the link on to you.`),
+      h("p", { class: "small" }, h("a", { href: "#/login" }, "Back to sign in")),
+    );
+  });
+  email.focus();
+}
+
+async function renderLink(token: string) {
+  document.title = APP_NAME;
+  card(h("p", { class: "muted" }, "Checking the link…"));
+  let info: LinkInfo;
+  try {
+    info = await api.link(token);
+  } catch (err) {
+    card(
+      h("h1", {}, "This link doesn't work"),
+      h("p", {}, messageOf(err)),
+      h("p", { class: "small" }, h("a", { href: "#/forgot" }, "Ask for a new password"), " · ", h("a", { href: "#/login" }, "Sign in")),
+    );
+    return;
+  }
+  const title = info.purpose === "reset" ? "Choose a new password" : info.purpose === "invite" ? `Join ${info.instance}` : "Set up your account";
+  document.title = `${title} · ${APP_NAME}`;
+  const askName = info.purpose !== "reset";
+  const name = h("input", { id: "name", type: "text", autocomplete: "name", value: info.name, maxlength: 200 });
+  const password = h("input", { id: "password", type: "password", autocomplete: "new-password", minlength: MIN_PASSWORD, required: true });
+  const again = h("input", { id: "again", type: "password", autocomplete: "new-password", required: true });
+  const error = h("p", { class: "form-error", role: "alert" });
+  const submit = h("button", { class: "primary pressable", type: "submit" }, info.purpose === "reset" ? "Save the new password" : "Save and sign in");
+  const form = card(
+    h("h1", {}, title),
+    h("p", { class: "muted" }, "Account: ", h("strong", {}, info.email)),
+    askName ? h("label", { for: "name" }, "Your name") : null,
+    askName ? name : null,
+    h("label", { for: "password" }, "Password"),
+    password,
+    h("p", { class: "muted small" }, `At least ${MIN_PASSWORD} characters. A few words in a row make a good one.`),
+    h("label", { for: "again" }, "The same password again"),
+    again,
+    error,
+    submit,
+  );
+  onSubmit(form, submit, error, async () => {
+    if (password.value !== again.value) throw new ApiError(400, "mismatch", "The two passwords are different.");
+    if (password.value.length < MIN_PASSWORD) throw new ApiError(400, "too_short", `Use at least ${MIN_PASSWORD} characters.`);
+    await api.useLink(token, { password: password.value, ...(askName && name.value.trim() ? { name: name.value.trim() } : {}) });
+    password.value = again.value = "";
+    state.me = null;
+    history.replaceState(null, "", "#/"); // the link is spent; keep it out of the address bar
+    void render();
+  });
+  (askName && !info.name ? name : password).focus();
 }
 
 // --- main loop ---
@@ -570,6 +688,10 @@ async function render() {
     }
     shellReady = false;
     return renderLogin();
+  }
+  if (route.name === "link" || route.name === "forgot") {
+    shellReady = false;
+    return route.name === "link" ? renderLink(route.token) : renderForgot();
   }
   if (!state.me) {
     try {

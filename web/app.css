@@ -226,6 +226,12 @@ pre.code .line::before { content: counter(line); display: inline-block; width: 3
 .login-card p { margin: 0; }
 .login-card label { font-weight: 600; font-size: 14px; margin-top: 6px; }
 .login-card input { min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.login-card details { margin-top: 8px; }
+.login-card details > * + * { margin-top: 8px; }
+.login-card details input, .login-card details .secondary { display: block; width: 100%; box-sizing: border-box; }
+.login-card summary { cursor: pointer; }
+.login-card a { color: var(--accent); }
+.secondary { min-height: 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
 .form-error { color: var(--danger); min-height: 1.2em; font-size: 14px; }
 .primary { min-height: 44px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 @media (prefers-color-scheme: dark) { .primary { color: #0d1117; } }

@@ -1,6 +1,6 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { Commit, ErrorBody, Me, Member, SearchHit, TreeResponse, WorkspaceInfo } from "../../core/src/types.ts";
+import type { Commit, ErrorBody, LinkInfo, Me, Member, SearchHit, TreeResponse, WorkspaceInfo } from "../../core/src/types.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -39,7 +39,11 @@ export const fileUrl = (ws: string, path: string, download = false) =>
 
 export const api = {
   me: () => call<Me>("GET", "/v1/me"),
-  signIn: (body: { token: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
+  signIn: (body: { email: string; password: string } | { token: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
+  /** What a one-time link is for; the secret goes in the path to the API, never in a page's URL query */
+  link: (token: string) => call<LinkInfo>("GET", `/v1/links/${enc(token)}`),
+  useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),
+  requestReset: (email: string) => call<{ ok: true }>("POST", "/v1/password-reset", { email }),
   signOut: () => call<{ ok: true }>("DELETE", "/v1/session"),
   workspaces: () => call<{ workspaces: WorkspaceInfo[] }>("GET", "/v1/workspaces").then((r) => r.workspaces),
   workspace: (ws: string) => call<WorkspaceInfo>("GET", `/v1/workspaces/${enc(ws)}`),

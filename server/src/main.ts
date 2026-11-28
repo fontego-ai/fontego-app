@@ -11,8 +11,11 @@ const HELP = `fontego-server ${VERSION}
 Usage: fontego-server <command> [options]
 
   serve                                   Run the server (FONTEGO_HOST, FONTEGO_PORT, FONTEGO_DATA_DIR, FONTEGO_CONFIG)
-  init EMAIL [--name NAME]                First run: create the server admin and print their token
-  user add EMAIL [--name NAME] [--admin]  Create a person
+  init EMAIL [--name NAME] [--token]     First run: create the server admin and print a link to set their password
+                                          (--token: also a token for the CLI, shown once)
+  admin-link EMAIL                        A link to set someone's password, for when nobody can sign in or there is
+                                          no mail (it resets the password of an account that has one)
+  user add EMAIL [--name NAME] [--admin]  Create an account without a password (to invite people: fontego admin users invite)
   user list
   token create EMAIL [--label L] [--agent]  Print a new token for that person (or for their agent)
   token list EMAIL
@@ -21,7 +24,7 @@ Usage: fontego-server <command> [options]
   workspace list
   member set SLUG EMAIL ROLE              ROLE: ${ROLES.join(" | ")}
   member remove SLUG EMAIL
-  doctor                                  Check git, the data folder and the settings
+  doctor                                  Check git, the data folder, mail and the settings
 
 Add --json to get machine-readable output.`;
 
@@ -38,7 +41,7 @@ function parse(argv: string[]): Args {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--") && !["admin", "agent", "json"].includes(key)) {
+      if (next !== undefined && !next.startsWith("--") && !["admin", "agent", "json", "token"].includes(key)) {
         flags[key] = next;
         i++;
       } else flags[key] = true;
@@ -84,6 +87,14 @@ async function main() {
       checks.push({ check: "data folder", ok: false, detail: (e as Error).message });
     }
     checks.push({ check: "listen", ok: true, detail: `${config.host}:${config.port} (public URL ${config.publicUrl})` });
+    const smtp = config.smtp;
+    checks.push({
+      check: "mail",
+      ok: true,
+      detail: smtp
+        ? `SMTP ${smtp.host}:${smtp.port}${smtp.secure ? " (TLS)" : ""} as ${smtp.from}; try it with fontego admin mail test EMAIL`
+        : "no SMTP (FONTEGO_SMTP_HOST): invitations and resets wait in fontego admin mail outbox for an admin to pass on",
+    });
     out({ ok: checks.every((c) => c.ok), checks }, checks.map((c) => `${c.ok ? "ok  " : "FAIL"} ${c.check}: ${c.detail}`).join("\n"));
     if (!checks.every((c) => c.ok)) process.exit(1);
     return;
@@ -100,12 +111,27 @@ async function main() {
 
   if (cmd === "init") {
     const email = sub ?? fail("init EMAIL");
-    if (ctx.users.count() > 0) fail("This server already has users. Use `user add` and `token create`.");
+    if (ctx.users.count() > 0) fail("This server already has users. Invite people with `fontego admin users invite`, or get a link with `admin-link EMAIL`.");
     const user = ctx.users.create(email, str("name") ?? "", true);
-    const t = ctx.tokens.create(user.id, "first admin token", "person");
+    const { link, expiresAt } = ctx.accounts.manualLink(user.email);
+    const t = flags.token === true ? ctx.tokens.create(user.id, "first admin token", "person") : null;
     return out(
-      { user: { id: user.id, email: user.email, isAdmin: true }, token: t.token },
-      `Admin ${user.email} created.\nToken (shown once, store it now):\n  ${t.token}\n\nOn your machine: fontego login ${config.publicUrl} --token <token>`,
+      { user: { id: user.id, email: user.email, isAdmin: true }, setupLink: link, expiresAt, ...(t ? { token: t.token } : {}) },
+      [
+        `Admin ${user.email} created. Open this link to choose your password (it works once, until ${expiresAt.slice(0, 16).replace("T", " ")} UTC):`,
+        `  ${link}`,
+        ...(t ? ["", "Token for the CLI (shown once, store it now):", `  ${t.token}`, "", `On your machine: fontego login ${config.publicUrl} --token <token>`] : []),
+      ].join("\n"),
+    );
+  }
+
+  if (cmd === "admin-link") {
+    const email = sub ?? fail("admin-link EMAIL");
+    if (!ctx.users.byEmail(email)) fail(`no user ${email}`);
+    const { purpose, link, expiresAt } = ctx.accounts.manualLink(email);
+    return out(
+      { email, purpose, link, expiresAt },
+      `${purpose === "setup" ? "Set up" : "Reset"} the password of ${email} with this link (it works once, until ${expiresAt.slice(0, 16).replace("T", " ")} UTC):\n  ${link}`,
     );
   }
 

@@ -36,14 +36,14 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `route.ts` (what a route declares), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the routes) |
 | `server/src/routes.ts` | Every route, in one list |
-| `server/src/<area>/` | One folder per area, each with its `routes.ts` and its data: `accounts/` (people, tokens, `/me`), `sessions/` (browser sessions, one-time links), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `routes.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser sessions: a password, a token or a code from `fontego open`), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `system/` (index, health, commands) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
 | `server/src/policy.ts` | Content rules that apply everywhere (size, secrets) |
-| `server/src/main.ts` | `fontego-server`: serve, init, user, token, workspace, member, doctor |
+| `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, member, doctor |
 | `server/src/web.ts` | Serves the web app, bundled on the first request |
-| `web/` | The web app (read-only for now): `index.html`, `app.css` and `src/` in dependency-free TypeScript. The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML |
+| `web/` | The web app: browse workspaces (read-only for now), sign in with a password, accept an invitation, set a new password. `index.html`, `app.css` and `src/` in dependency-free TypeScript. The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML |
 | `core` → `../fontego-cli/core` | `@fontego/core`. It lives in `fontego-cli`; this link makes it part of this Bun workspace, so edits there show up here at once |
 | `Dockerfile`, `compose.yaml` | The server in a container, data in the `/data` volume |
 | `examples/demo/` | A sample workspace with made-up data (a fictional bakery) |
@@ -55,7 +55,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 bun install
 bun test
 bun run typecheck
-FONTEGO_DATA_DIR=./data bun server/src/main.ts init you@example.org   # creates the admin and prints their token
+FONTEGO_DATA_DIR=./data bun server/src/main.ts init you@example.org   # the admin, and a link to set their password (--token: also a token)
 FONTEGO_DATA_DIR=./data bun server/src/main.ts serve                  # http://127.0.0.1:8740
 docker compose up -d     # or: docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
 ```
@@ -66,6 +66,17 @@ schemas from `@fontego/core`, which also give the handler its types; and `cli`).
 access and validation before the handler runs, and logs the call. Request schemas live in `core/src/schemas.ts`
 (in `fontego-cli`), so the server and the clients share them; take `z` from `@fontego/core`, never from `zod`
 directly, so there is one copy of Zod.
+
+**Accounts:** registration is closed. A server admin invites people (`fontego admin users invite`); each gets a
+one-time link to set a password (Argon2id, at least 15 characters). Links carry their secret after `#`, so it never
+reaches a server log, and only its SHA-256 is stored. Signing in and asking for a new password never say whether an
+address has an account. `fontego-server admin-link EMAIL` prints a link when nobody can sign in or there is no mail.
+
+**Mail:** set `FONTEGO_SMTP_HOST`, `_PORT` (587), `_USER`, `_PASSWORD` (or `_PASSWORD_FILE`), `_FROM` and `_SECURE`
+(true for port 465), or an `[smtp]` table in the config file. Without them nothing breaks: messages wait in
+`fontego admin mail outbox`, with their links, for a server admin to pass on. The mailer reads the settings through
+`MailSettingsSource` (`server/src/mail/settings.ts`) on every message, so settings changed while the server runs only
+need another implementation of it.
 
 - The tests never touch real data: `startTestServer()` (`server/test/helpers.ts`) runs everything in a temporary
   folder.

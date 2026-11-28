@@ -29,6 +29,7 @@ type Parsed<S> = S extends z.ZodType ? z.output<S> : undefined;
 
 export interface ServerHandle {
   timeout?: (req: Request, seconds: number) => void;
+  requestIP?: (req: Request) => { address: string } | null;
 }
 
 export interface Call<P extends string, Q, B, A extends Access> {

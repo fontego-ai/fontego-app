@@ -1,11 +1,12 @@
-// Browser sessions: the web app signs in with a token or a one-time code and keeps its own token in an HttpOnly
-// cookie.
+// Browser sessions: the web app signs in with an email and password, a token, or a one-time code from `fontego open`,
+// and keeps a token of its own in an HttpOnly cookie.
 
 import { SessionBody } from "@fontego/core";
+import { WEB_SESSION } from "../accounts/tokens.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
 import { json } from "../http/respond.ts";
-import { route } from "../http/route.ts";
+import { route, type ServerHandle } from "../http/route.ts";
 import { cookieToken, SESSION_COOKIE } from "../identity.ts";
 
 const SESSION_DAYS = 30;
@@ -16,33 +17,43 @@ function sessionCookie(req: Request, ctx: Context, value: string, maxAge: number
   return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${https ? "; Secure" : ""}`;
 }
 
-const BROWSER_ONLY = "the browser's own sign-in: proving who you are stays in the browser";
+/** Signs a browser in as that person: a session token of its own, in the cookie. */
+export function openWebSession(req: Request, ctx: Context, userId: number, logAs: { userId?: number; tokenId?: number }): Response {
+  const t = ctx.tokens.create(userId, WEB_SESSION, "person");
+  const me = ctx.tokens.principal(t.token)!;
+  logAs.userId = userId;
+  logAs.tokenId = t.id;
+  return json({ user: me.user }, 200, { "set-cookie": sessionCookie(req, ctx, t.token, SESSION_DAYS * 86400) });
+}
+
+export const clientIp = (req: Request, server?: ServerHandle): string | null => server?.requestIP?.(req)?.address ?? null;
+
+export const BROWSER_ONLY = "proving who you are stays in the browser";
 
 export const sessionRoutes = [
   route({
     method: "POST",
     path: "/session",
-    summary: "Open a browser session with a token or a one-time code; the session goes in an HttpOnly cookie",
+    summary: "Sign a browser in, with email and password, a token, or a one-time code; the session goes in an HttpOnly cookie",
     access: "public",
     body: SessionBody,
     cli: { exempt: BROWSER_ONLY },
-    handler: ({ req, ctx, body, logAs }) => {
-      const userId = "code" in body ? ctx.loginCodes.use(body.code) : (ctx.tokens.principal(body.token)?.user.id ?? null);
+    handler: async ({ req, ctx, body, logAs, server }) => {
+      let userId: number | null;
+      if ("email" in body) userId = await ctx.accounts.signIn(body.email, body.password, clientIp(req, server));
+      else if ("code" in body) userId = ctx.loginCodes.use(body.code);
+      else userId = ctx.tokens.principal(body.token)?.user.id ?? null;
       if (!userId) {
         throw new ApiError(401, "unauthenticated", "That token or link is not valid (links work once, for two minutes).", "Run `fontego open` again, or paste a token.");
       }
-      const t = ctx.tokens.create(userId, "web session", "person");
-      const me = ctx.tokens.principal(t.token)!;
-      logAs.userId = userId;
-      logAs.tokenId = t.id;
-      return json({ user: me.user }, 200, { "set-cookie": sessionCookie(req, ctx, t.token, SESSION_DAYS * 86400) });
+      return openWebSession(req, ctx, userId, logAs);
     },
   }),
 
   route({
     method: "DELETE",
     path: "/session",
-    summary: "Close the browser session",
+    summary: "Sign the browser out",
     access: "public",
     cli: { exempt: BROWSER_ONLY },
     handler: ({ req, ctx, logAs }) => {

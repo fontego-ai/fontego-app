@@ -4,12 +4,16 @@ import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { buildContext, startServer } from "../src/server.ts";
 import type { Context } from "../src/context.ts";
+import type { SmtpSettings } from "../src/mail/settings.ts";
+import type { OutgoingMail } from "../src/mail/transport.ts";
 
 export interface TestServer {
   ctx: Context;
   url: string;
   adminToken: string;
   dir: string;
+  /** Mail that went out, when the server was started with `mail: true` */
+  sent: OutgoingMail[];
   stop(): void;
   /** Creates a person with a token */
   person(email: string, name?: string): { token: string; id: number };
@@ -20,11 +24,18 @@ export function tempDir(prefix = "fontego-test-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-export function startTestServer(): TestServer {
+/**
+ * `mail: true` gives the server an SMTP whose messages land in `sent` instead of going out; `smtp` sets real SMTP
+ * settings (for a test SMTP server). Without either there is no SMTP, and mail waits in the outbox.
+ */
+export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings } = {}): TestServer {
   const dir = tempDir();
   const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1" });
   config.port = 0;
-  const ctx = buildContext(config);
+  const sent: OutgoingMail[] = [];
+  if (opts.mail) config.smtp = { host: "smtp.example.org", port: 587, secure: false, from: "Fontego <no-reply@example.org>" };
+  if (opts.smtp) config.smtp = opts.smtp;
+  const ctx = buildContext(config, opts.mail ? { transport: () => ({ send: async (m) => void sent.push(m), close() {} }) } : {});
   const server = startServer(ctx);
   const admin = ctx.users.create("admin@example.org", "Admin", true);
   const adminToken = ctx.tokens.create(admin.id, "test", "person").token;
@@ -34,6 +45,7 @@ export function startTestServer(): TestServer {
     url,
     adminToken,
     dir,
+    sent,
     stop() {
       server.stop(true);
       ctx.db.close();

@@ -1,4 +1,4 @@
-// People with an account on this server. For now a server admin creates them; invitations and passwords come next.
+// People with an account on this server. A server admin invites them (accounts.ts); each sets their own password.
 
 import type { Database } from "bun:sqlite";
 import { EMAIL } from "@fontego/core";
@@ -11,6 +11,9 @@ export interface UserRow {
   is_admin: number;
   disabled: number;
   created_at: string;
+  /** Argon2id; null until the person sets a password */
+  password_hash: string | null;
+  password_set_at: string | null;
 }
 
 export class Users {
@@ -25,6 +28,27 @@ export class Users {
 
   byEmail(email: string): UserRow | null {
     return (this.db.query("SELECT * FROM users WHERE email = ?").get(email.trim()) as UserRow | null) ?? null;
+  }
+
+  byId(id: number): UserRow | null {
+    return (this.db.query("SELECT * FROM users WHERE id = ?").get(id) as UserRow | null) ?? null;
+  }
+
+  setPassword(id: number, hash: string) {
+    this.db.query("UPDATE users SET password_hash = ?, password_set_at = ? WHERE id = ?").run(hash, now(), id);
+  }
+
+  setName(id: number, name: string) {
+    this.db.query("UPDATE users SET name = ? WHERE id = ?").run(name, id);
+  }
+
+  setDisabled(id: number, disabled: boolean) {
+    this.db.query("UPDATE users SET disabled = ? WHERE id = ?").run(disabled ? 1 : 0, id);
+  }
+
+  /** Server admins who can still sign in. */
+  countActiveAdmins(): number {
+    return (this.db.query("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1 AND disabled = 0").get() as { n: number }).n;
   }
 
   list(): UserRow[] {

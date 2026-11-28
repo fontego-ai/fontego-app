@@ -7,6 +7,9 @@ import type { Principal } from "../identity.ts";
 
 export type TokenKind = "person" | "agent";
 
+/** The label of the token behind a browser session (sessions/routes.ts). */
+export const WEB_SESSION = "web session";
+
 export class Tokens {
   constructor(private readonly db: Database) {}
 
@@ -21,6 +24,18 @@ export class Tokens {
 
   revoke(id: number) {
     this.db.query("UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), id);
+  }
+
+  /** Every token of a person: their sessions, their CLI and their agents. */
+  revokeAll(userId: number) {
+    this.db.query("UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now(), userId);
+  }
+
+  /** The browser sessions of a person, except maybe one; their CLI and agents keep working. */
+  revokeWebSessions(userId: number, except?: number) {
+    this.db
+      .query("UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND label = ? AND kind = 'person' AND revoked_at IS NULL AND id != ?")
+      .run(now(), userId, WEB_SESSION, except ?? -1);
   }
 
   list(userId: number) {

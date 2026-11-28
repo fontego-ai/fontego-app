@@ -15,5 +15,11 @@ services:
       - data:/data
     environment:
       FONTEGO_PUBLIC_URL: ${FONTEGO_PUBLIC_URL:-http://localhost:8740}
+      # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`.
+      # FONTEGO_SMTP_HOST: smtp.example.org
+      # FONTEGO_SMTP_PORT: "587"
+      # FONTEGO_SMTP_USER: fontego@example.org
+      # FONTEGO_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # FONTEGO_SMTP_FROM: "Fontego <fontego@example.org>"
 volumes:
   data:

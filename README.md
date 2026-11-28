@@ -5,7 +5,7 @@ that each person can work on them with their own agent. Self-hosted: one contain
 
 ```bash
 docker compose up -d
-docker compose exec server fontego-server init you@example.org   # prints the first admin's token
+docker compose exec server fontego-server init you@example.org   # prints a link to set the first admin's password
 ```
 
 It needs `fontego-cli` next to this repo, which holds `@fontego/core`, the API contract shared with the clients. To

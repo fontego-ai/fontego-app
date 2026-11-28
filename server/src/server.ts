@@ -2,6 +2,8 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { Accounts } from "./accounts/accounts.ts";
+import { Links } from "./accounts/links.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
@@ -12,21 +14,30 @@ import { WriteQueue } from "./files/changes.ts";
 import { EventBus } from "./files/events.ts";
 import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
+import { Mailer } from "./mail/mailer.ts";
+import { Outbox } from "./mail/outbox.ts";
+import { ConfigMailSettings } from "./mail/settings.ts";
+import type { TransportFactory } from "./mail/transport.ts";
 import { ROUTES } from "./routes.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
 import { createWeb } from "./web.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
 
-export function buildContext(config: Config): Context {
+/** `transport` replaces SMTP, for tests. */
+export function buildContext(config: Config, opts: { transport?: TransportFactory } = {}): Context {
   mkdirSync(config.dataDir, { recursive: true });
   const db = openDatabase(join(config.dataDir, "gate.db"));
+  const users = new Users(db);
   const tokens = new Tokens(db);
+  const outbox = new Outbox(db);
+  const mailer = new Mailer(new ConfigMailSettings(config.smtp), outbox, opts.transport);
   return {
     config,
     db,
-    users: new Users(db),
+    users,
     tokens,
+    accounts: new Accounts(config, users, tokens, new Links(db), mailer),
     loginCodes: new LoginCodes(db),
     workspaces: new Workspaces(db),
     audit: new Audit(db),
@@ -34,6 +45,8 @@ export function buildContext(config: Config): Context {
     identity: new LocalIdentity(tokens),
     bus: new EventBus(),
     queue: new WriteQueue(),
+    mailer,
+    outbox,
   };
 }
 

@@ -69,4 +69,32 @@ export const MIGRATIONS: string[] = [
     used_at     TEXT
   );
   `,
+  `
+  CREATE TABLE outbox (                          -- mail: what went out, and what waits for an admin to pass on
+    id          INTEGER PRIMARY KEY,
+    created_at  TEXT NOT NULL,
+    to_addr     TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('sent', 'held')),
+    link        TEXT,                            -- only while held: what the admin passes on by hand
+    reason      TEXT
+  );
+  CREATE INDEX outbox_status ON outbox(status, created_at);
+  `,
+  `
+  ALTER TABLE users ADD COLUMN password_hash TEXT;       -- Argon2id; NULL until the person sets one
+  ALTER TABLE users ADD COLUMN password_set_at TEXT;
+  CREATE TABLE links (                           -- one-time links: set up the first admin, accept an invitation, reset a password
+    id          INTEGER PRIMARY KEY,
+    hash        TEXT NOT NULL UNIQUE,            -- sha256 of the link's secret; the secret itself is never stored
+    purpose     TEXT NOT NULL CHECK (purpose IN ('setup', 'invite', 'reset')),
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_by  INTEGER,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT
+  );
+  CREATE INDEX links_user ON links(user_id);
+  `,
 ];
