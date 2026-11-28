@@ -21,6 +21,7 @@ const haveOpenssl = made.exitCode === 0;
 let server: ReturnType<typeof Bun.serve>;
 let base = "";
 let ca = "";
+let hits = 0;
 
 beforeAll(() => {
   if (!haveOpenssl) return;
@@ -30,6 +31,7 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     tls: { cert: ca, key: readFileSync(join(dir, "key.pem"), "utf8") },
     fetch: async (req) => {
+      hits++;
       const path = new URL(req.url).pathname;
       if (path === "/client.json") return Response.json({ client_id: `${base}/client.json`, accept: req.headers.get("accept") }, { headers: { "cache-control": "public, max-age=600" } });
       if (path === "/moved") return new Response(null, { status: 302, headers: { location: "/client.json" } });
@@ -68,6 +70,13 @@ describe.skipIf(!haveOpenssl)("reading a document", () => {
     await expect(fetchClientDocument(`${base}/text`, opts)).rejects.toThrow(/isn't served as JSON/);
     await expect(fetchClientDocument(`${base}/big`, opts)).rejects.toThrow(/bigger than 5 KB/);
     await expect(fetchClientDocument(`${base}/slow`, { ...opts, timeoutMs: 300 })).rejects.toThrow(/didn't answer within 0.3 seconds/);
+  });
+
+  test("it connects to the very address it checked, whatever the system's name server says (2026-11-28)", async () => {
+    // localhost is checked at 127.0.0.2, where nothing listens: the request must go there, never to 127.0.0.1
+    const before = hits;
+    await expect(fetchClientDocument(`${base}/client.json`, { allowPrivate: true, ca, timeoutMs: 2000, lookupHost: async () => ["127.0.0.2"] })).rejects.toThrow();
+    expect(hits).toBe(before);
   });
 
   test("the time counts from the name lookup: a slow name server holds nobody's turn longer", async () => {

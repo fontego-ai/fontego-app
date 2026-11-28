@@ -22,10 +22,13 @@ function pageSize(raw: string | undefined): number {
   return Math.min(Number(raw), MAX_LIMIT);
 }
 
-/** An account by its id (only digits) or its email; an email with no account is that author as is. */
-function personFilter(ctx: Context, raw: string): PersonFilter {
+/**
+ * An account by its id (only digits) or its email, among those the caller sees (People: a disabled one only for a
+ * server admin, so the filter can't tell anyone else it exists); an email with no such account is that author as is.
+ */
+function personFilter(ctx: Context, me: Principal, raw: string): PersonFilter {
   const text = raw.trim();
-  const u = ctx.users.find(text);
+  const u = ctx.people.find(me, text);
   if (u) return { userId: u.id, email: u.email };
   if (/^\d+$/.test(text)) throw notFound(`No account has the id ${text}.`, "Name the person by their email, or by an id from `fontego people`.");
   if (!text.includes("@")) throw badRequest("invalid_query", `person "${text}" is neither an email nor an account's id.`, "For example --person ana@example.org.");
@@ -88,7 +91,7 @@ export const activityOperations = [
         throw badRequest("invalid_cursor", "That cursor doesn't come from this API.", "Use the next of the answer before, or leave it out for the newest changes.");
       }
       const workspaces = scope(ctx, me, query.workspace, isOn(query.archived));
-      const person = query.person ? personFilter(ctx, query.person) : undefined;
+      const person = query.person ? personFilter(ctx, me, query.person) : undefined;
       const rows = ctx.history.page({ workspaceIds: workspaces.map((w) => w.id), person, kind: query.kind, limit, cursor });
       ctx.history.retryNowAndThen((slug) => recoverChanges(ctx, slug));
 

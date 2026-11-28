@@ -113,9 +113,13 @@ export class Settings {
       throw badRequest("invalid_value", `${key}: ${(e as Error).message}.`, `See what it takes with \`fontego admin settings get ${key}\`.`);
     }
     const at = now();
-    this.db
-      .query("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
-      .run(key, JSON.stringify(value), at, by);
+    const before = this.get(key);
+    this.db.transaction(() => {
+      this.db
+        .query("INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
+        .run(key, JSON.stringify(value), at, by);
+      if (JSON.stringify(before) !== JSON.stringify(value)) this.forget(def);
+    })();
     this.stored.set(key, { value, updatedAt: at, updatedBy: by });
     return this.entry(def);
   }
@@ -123,9 +127,21 @@ export class Settings {
   /** Forgets what an admin set: the config's value or the default applies again. */
   reset(key: string): SettingEntry {
     const def = this.def(key);
-    this.db.query("DELETE FROM settings WHERE key = ?").run(key);
-    this.stored.delete(key);
+    const before = this.get(key);
+    this.db.transaction(() => {
+      this.db.query("DELETE FROM settings WHERE key = ?").run(key);
+      this.stored.delete(key);
+      if (JSON.stringify(before) !== JSON.stringify(this.get(key))) this.forget(def);
+    })();
     return this.entry(def);
+  }
+
+  /** The secrets an admin set that a change of `def` takes away (SettingDef.forgets) */
+  private forget(def: SettingDef) {
+    for (const k of def.forgets ?? []) {
+      this.db.query("DELETE FROM settings WHERE key = ?").run(k);
+      this.stored.delete(k);
+    }
   }
 
   /** What the mailer reads on every message. */

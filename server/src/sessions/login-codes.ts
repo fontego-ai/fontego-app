@@ -16,12 +16,23 @@ export class LoginCodes {
     return { code, expiresAt };
   }
 
-  /** Spends a code; returns its user id, or null if unknown, used or expired. */
+  /** Spends every code of a person not used yet (their account was disabled): none opens a session afterwards. */
+  spendAll(userId: number) {
+    this.db.query("UPDATE login_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(now(), userId);
+  }
+
+  /** Whose a code is, if it can still be used, without spending it. */
+  owner(code: string): number | null {
+    const row = this.db.query("SELECT user_id FROM login_codes WHERE hash = ? AND used_at IS NULL AND expires_at > ?").get(sha256(code), now()) as { user_id: number } | null;
+    return row?.user_id ?? null;
+  }
+
+  /** Spends a code; returns its user id, or null if unknown, used, expired, or its person is disabled. */
   use(code: string): number | null {
-    const row = this.db.query("SELECT user_id, expires_at, used_at FROM login_codes WHERE hash = ?").get(sha256(code)) as
-      | { user_id: number; expires_at: string; used_at: string | null }
-      | null;
-    if (!row || row.used_at || row.expires_at < now()) return null;
+    const row = this.db
+      .query("SELECT c.user_id, c.expires_at, c.used_at, u.disabled FROM login_codes c JOIN users u ON u.id = c.user_id WHERE c.hash = ?")
+      .get(sha256(code)) as { user_id: number; expires_at: string; used_at: string | null; disabled: number } | null;
+    if (!row || row.used_at || row.expires_at < now() || row.disabled) return null;
     const r = this.db.query("UPDATE login_codes SET used_at = ? WHERE hash = ? AND used_at IS NULL").run(now(), sha256(code));
     return r.changes === 1 ? row.user_id : null;
   }

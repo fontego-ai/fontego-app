@@ -355,12 +355,12 @@ export class Workspaces {
       .immediate();
   }
 
-  /** Takes someone out of a workspace; never its last admin (keepsAnAdmin). */
-  removeMember(workspaceId: number, userId: number) {
-    this.db
+  /** Takes someone out of a workspace, never its last admin (keepsAnAdmin); whether they were in it. */
+  removeMember(workspaceId: number, userId: number): boolean {
+    return this.db
       .transaction(() => {
         this.keepsAnAdmin(workspaceId, userId, null);
-        this.db.query("DELETE FROM members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId);
+        return this.db.query("DELETE FROM members WHERE workspace_id = ? AND user_id = ?").run(workspaceId, userId).changes > 0;
       })
       .immediate();
   }

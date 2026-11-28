@@ -124,21 +124,24 @@ export function createMcp(ctx: Context, api: Api, operations: Operation[]): Mcp 
       // Only a bearer credential: the web app's cookie isn't for other clients.
       const bearer = bearerToken(req);
       let me: Principal | null = null;
+      let failed: ApiError | null = null;
       if (bearer) {
         try {
           me = await ctx.identity.authenticate(req);
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
-          if (e.status === 401) return unauthorized(true, e);
-          return json(e.body(), e.status, API_HEADERS);
+          failed = e;
         }
-      } else {
+      }
+      // Without a credential that works, a call counts in the budget per address, as the API's: a made-up one too
+      if (!me) {
         const wait = api.anonymousWait(req, server);
         if (wait > 0) {
           return json(new ApiError(429, "too_many_requests", `Too many requests from this address. Try again in ${Math.ceil(wait / 1000)} seconds.`).body(), 429, API_HEADERS);
         }
+        if (failed && failed.status !== 401) return json(failed.body(), failed.status, API_HEADERS);
+        return unauthorized(!!bearer, failed ?? undefined);
       }
-      if (!me) return unauthorized(!!bearer);
       const who: Who = { me, agent: agentOf(req), server: boundTo(req, server) };
       const res = await handler.fetch(req, { authInfo: { token: bearer!, clientId: me.credential.type, scopes: [], extra: who as never } });
       return withHeaders(res, API_HEADERS);

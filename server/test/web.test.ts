@@ -16,6 +16,19 @@ const JSON_TYPE = { "content-type": "application/json" };
 const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0]!;
 
 describe("web app", () => {
+  test("the visible name goes into the page as text, whatever it holds (2026-11-28)", async () => {
+    // A string replacement read $` and $' in it as the page before and after: the page came out twice
+    const set = await s.call(s.adminToken, "PUT", "/v1/admin/settings/displayName", { value: "Acme $` $' $& <b>" });
+    expect(set.status).toBe(200);
+    try {
+      const html = await (await fetch(`${s.url}/`)).text();
+      expect(html.match(/<script /g)?.length).toBe(1);
+      expect(html).toContain('data-name="Acme $` $&#39; $&#38; &#60;b&#62;"');
+    } finally {
+      await s.call(s.adminToken, "DELETE", "/v1/admin/settings/displayName");
+    }
+  });
+
   test("serves the page, script, styles and icon with a strict policy", async () => {
     const page = await fetch(`${s.url}/`);
     expect(page.status).toBe(200);

@@ -4,7 +4,7 @@
 
 import { normalizeTag } from "../../core/src/tags.ts";
 import { CLI_CLIENT_ID } from "../../core/src/sessions.ts";
-import type { AuthorizationRequest, CategoriesResponse, InstanceInfo, LinkInfo, Me, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
+import type { AuthorizationRequest, CategoriesResponse, InstanceInfo, LinkInfo, Me, OtherAccount, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
 import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
@@ -719,6 +719,34 @@ function renderLogin(signal: AbortSignal, message?: string, next?: string) {
   email.focus();
 }
 
+/**
+ * A link from `fontego open` with a code of someone else than who this browser is signed in as: the person chooses.
+ * Another site could have made the link with a code of its own author, to have what they do next land in that
+ * account; so the browser stays as it is unless they say otherwise.
+ */
+function renderSwitch(code: string, next: string | null | undefined, who: OtherAccount, signal: AbortSignal) {
+  document.title = `Switch account? · ${APP_NAME}`;
+  const error = h("p", { class: "form-error", role: "alert" });
+  const stay = h("button", { class: "primary pressable", type: "submit" }, `Stay as ${who.signedIn.email}`);
+  const change = h("button", { class: "secondary pressable", type: "button" }, `Sign in as ${who.code.email}`);
+  const form = card(
+    h("h1", {}, "Switch account?"),
+    h("p", {}, "This link signs this browser in as ", h("strong", {}, h("bdi", {}, who.code.name || who.code.email)), ` (${who.code.email}). It is signed in as `, h("strong", {}, h("bdi", {}, who.signedIn.name || who.signedIn.email)), ` (${who.signedIn.email}).`),
+    h("p", { class: "muted small" }, "Only switch if you just ran fontego open as that person. A link from someone else can sign you in as them, so that what you do next lands in their account."),
+    error,
+    stay,
+    change,
+  );
+  onSubmit(form, stay, error, async () => go(`#${next ?? "/"}`));
+  change.addEventListener("click", () =>
+    api
+      .signIn({ code, switchAccount: true })
+      .then(() => sessionChanged(signal, `#${next ?? "/"}`, true))
+      .catch((err) => (error.textContent = messageOf(err))),
+  );
+  stay.focus();
+}
+
 function renderForgot(signal: AbortSignal) {
   document.title = `Forgot your password · ${APP_NAME}`;
   const email = h("input", { id: "email", type: "email", autocomplete: "username", spellcheck: "false", required: true });
@@ -1147,6 +1175,7 @@ async function render() {
       } catch (e) {
         if (signal.aborted) return;
         history.replaceState(null, "", "#/login");
+        if (e instanceof ApiError && e.code === "other_account") return renderSwitch(route.code, route.next, e.details as OtherAccount, signal);
         return renderLogin(signal, e instanceof ApiError ? e.message : "Can't reach the server.");
       }
     }

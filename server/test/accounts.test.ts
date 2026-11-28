@@ -110,6 +110,16 @@ describe("without SMTP", () => {
     expect(s.ctx.outbox.held().some((m) => m.to === "ghost@example.org")).toBe(false);
   });
 
+  test("asking for a new password doesn't cancel an invitation still waiting (2026-11-28)", async () => {
+    // Anyone may ask; a new link replaced every earlier one, so the invitation stopped working
+    const link = (await s.call(s.adminToken, "POST", "/v1/admin/users/invitations", { email: "fay@example.org" })).data.delivery.link;
+    expect((await post(s, "/v1/password-reset", { email: "fay@example.org" })).status).toBe(202);
+    await Bun.sleep(100);
+    expect((await fetch(`${s.url}/v1/links/${linkToken(link)}`)).status).toBe(200);
+    expect(s.ctx.accounts.summary(s.ctx.users.byEmail("fay@example.org")!).status).toBe("invited");
+    expect(s.ctx.outbox.held().some((m) => m.to === "fay@example.org" && m.kind === "password-reset")).toBe(false);
+  });
+
   test("disabling closes every session and token at once; enabling lets them back in", async () => {
     const link = (await s.call(s.adminToken, "POST", "/v1/admin/users/invitations", { email: "eve@example.org" })).data.delivery.link;
     const session = await post(s, `/v1/links/${linkToken(link)}`, { password: GOOD });

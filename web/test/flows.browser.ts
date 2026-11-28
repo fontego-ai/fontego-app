@@ -138,3 +138,22 @@ test("settings with one refused: each field says what happened, what was typed s
     await page.close();
   }
 }, 30_000);
+
+test("a badly encoded link in a README doesn't break the workspace's page (2026-11-28)", async () => {
+  const written = await server.call(server.adminToken, "POST", "/v1/workspaces/alpha/changes", {
+    baseCommit: null,
+    ops: [{ op: "put", path: "README.md", content: "Hello [one](%zz) and [two](#/w/%zz)\n", baseHash: null }],
+  });
+  expect(written.status).toBe(201);
+  const page = await browser.newPage();
+  try {
+    await signIn(page);
+    await page.goto(`${server.url}/#/w/alpha`);
+    await page.getByRole("link", { name: "one" }).waitFor();
+    expect(await page.getByText("Something went wrong").count()).toBe(0);
+    await page.goto(`${server.url}/#/w/%zz`);
+    await page.getByText("Not found").first().waitFor();
+  } finally {
+    await page.close();
+  }
+}, 20_000);

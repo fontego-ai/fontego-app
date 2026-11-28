@@ -168,7 +168,9 @@ Only a person is asked. With `--json`, without a terminal, in CI, with `FONTEGO_
 the CLI (even in a terminal of its own), nothing is: the command fails with its usage line and, when the values are
 known on the spot, what they can be (`ROLE: reader, editor, admin.`). `fontego help COMMAND` lists them too.
 
-`fontego open [WORKSPACE]` opens the web app in the browser, already signed in.
+`fontego open [WORKSPACE]` opens the web app in the browser, already signed in. If that browser is signed in as
+someone else, the page asks which of the two to go on with, so a link someone sends you can't switch your browser to
+their account.
 
 ## Your preferences
 

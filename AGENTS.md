@@ -244,8 +244,15 @@ is kept: to keep another part, it is cropped square first (the CLI guide says ho
   machine's memory. Photos wait in their own (`photoGate` in `accounts/images.ts`: one at a time, eight waiting).
 - Failed sign-ins count per address and per email; anonymous calls have a budget per address (`ANONYMOUS_CALLS` in
   `http/router.ts`, then 429, not logged), and anonymous calls to routes that don't exist aren't logged, so nobody fills
-  the disk with log rows. Behind a proxy, `clientIpHeader` (`FONTEGO_CLIENT_IP_HEADER`, e.g. `cf-connecting-ip`) says
-  which header holds the caller's address; without it every caller has the proxy's. An IPv6 caller counts as its /64.
+  the disk with log rows. A call is anonymous unless its credential works: the router (and `/mcp`) authenticates
+  whatever bearer or cookie came before counting, so a made-up header buys nothing. Behind a proxy, `clientIpHeader`
+  (`FONTEGO_CLIENT_IP_HEADER`, e.g. `cf-connecting-ip`) says which header holds the caller's address; without it every
+  caller has the proxy's. An IPv6 caller counts as its /64.
+- A body is read only up to what its operation takes (`readText` in `http/respond.ts`): `BODY_BYTES` (1 MiB), refused
+  with 413 by its Content-Length before anything is read, or as soon as it passes; operations that carry files
+  (`carriesFiles`: change sets, write, edit, `PATCH /me` with a photo) take `filesBodyBytes` (twice `maxFileBytes`, 64
+  MiB at least), only once the caller is known and allowed, and a body that big waits its turn (`BIG_BODIES`: two at
+  once, 16 waiting, then 503), since parsed it takes several times its size.
 - A JSON body must come with `Content-Type: application/json` (415 otherwise), so a form on another site can't post to
   the API; with the cookie, changes also need `X-Requested-With: fontego-web`. Every API answer carries nosniff, a CSP
   with `sandbox`, CORP same-origin and no-referrer, so a file's bytes never run in a browser; the web app has its own

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Users } from "../src/accounts/users.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { MIGRATIONS } from "../src/db/migrations.ts";
-import { browserSession, signedIn, startTestServer, tempDir, type TestServer } from "./helpers.ts";
+import { browserSession, openStream, signedIn, startTestServer, tempDir, type TestServer } from "./helpers.ts";
 
 const GOOD = "correct horse battery staple";
 const linkToken = (text: string) => /#\/link\/([A-Za-z0-9_-]+)/.exec(text)?.[1] ?? null;
@@ -526,4 +526,40 @@ test("without SMTP, the notices and the new invitation wait in the outbox, the l
   } finally {
     s.stop();
   }
+});
+
+describe("what someone outside can't learn (2026-11-28)", () => {
+  let t: TestServer;
+  let olga: { token: string; id: number }; // admin of team
+  let zed: { token: string; id: number }; // disabled
+  let out: { token: string; id: number }; // in no workspace
+  beforeAll(async () => {
+    t = startTestServer();
+    olga = t.person("olga@example.org", "Olga");
+    zed = t.person("zed@example.org", "Zed");
+    out = t.person("out@example.org", "Out");
+    await t.call(t.adminToken, "POST", "/v1/workspaces", { slug: "team" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/team/members/olga@example.org", { role: "admin" });
+    expect((await t.call(t.adminToken, "POST", "/v1/admin/users/zed@example.org/disable")).status).toBe(200);
+  });
+  afterAll(() => t.stop());
+
+  test("a disabled account is nobody to anyone but a server admin: not in activity's filter, nor as a new member", async () => {
+    const missing = await t.call(olga.token, "GET", "/v1/activity?person=999999");
+    const disabled = await t.call(olga.token, "GET", `/v1/activity?person=${zed.id}`);
+    expect([disabled.status, disabled.data.error?.code]).toEqual([missing.status, missing.data.error?.code]);
+    expect((await t.call(t.adminToken, "GET", `/v1/activity?person=${zed.id}`)).status).toBe(200);
+    const added = await t.call(olga.token, "PUT", `/v1/workspaces/team/members/${zed.id}`, { role: "reader" });
+    expect(added.status).toBe(404);
+    expect(JSON.stringify(added.data)).not.toContain("zed@example.org");
+  });
+
+  test("taking out someone who isn't in a workspace tells them nothing of it", async () => {
+    const stream = await openStream(t.url, out.token);
+    await stream.next("ready");
+    expect((await t.call(olga.token, "DELETE", "/v1/workspaces/team/members/out@example.org")).status).toBe(200);
+    await Bun.sleep(300);
+    expect(stream.got.filter((g) => g.type === "workspaces")).toEqual([]);
+    stream.close();
+  });
 });

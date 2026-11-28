@@ -101,6 +101,8 @@ export const accountOperations = [
       "Change your own name or photo, as others see them; a photo is the image file's bytes in base64 (PNG, JPEG or WebP; the server keeps the square in the middle, so a square is kept whole, without what the file carries inside), null removes it. Your email is changed by a server admin",
     access: "session",
     body: UpdateMeBody,
+    // (a photo, in base64)
+    carriesFiles: true,
     cli: {
       command: {
         name: "account set",

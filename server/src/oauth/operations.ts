@@ -26,7 +26,7 @@ import {
 import type { Context } from "../context.ts";
 import { ApiError, badRequest } from "../errors.ts";
 import { answer, operation, type LogAs } from "../http/operation.ts";
-import { json, readBody } from "../http/respond.ts";
+import { json, readBody, readText } from "../http/respond.ts";
 import type { Principal } from "../identity.ts";
 import { BROWSER_ONLY, requireBrowser } from "../sessions/operations.ts";
 import { ACCESS_TOKEN_SECONDS, type TokenPair } from "../sessions/sessions.ts";
@@ -48,7 +48,7 @@ const oauthError = (code: string, description: string, status = 400) => json({ e
  */
 async function tokenRequest(req: Request): Promise<{ body: unknown } | { repeated: string }> {
   if (!(req.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) return { body: await readBody(req) };
-  const params = new URLSearchParams(await req.text());
+  const params = new URLSearchParams(await readText(req));
   const keys = [...params.keys()];
   const repeated = keys.find((k, i) => keys.indexOf(k) !== i);
   return repeated !== undefined ? { repeated } : { body: Object.fromEntries(params) };

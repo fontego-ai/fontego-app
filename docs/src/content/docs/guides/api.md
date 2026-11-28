@@ -54,11 +54,11 @@ Errors come as:
 | 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route); with a token or a connected app, `token_scope` (it only reads) or `token_not_allowed` (only a session does that) |
 | 404 | not found, also for a workspace you aren't a member of, or that your token doesn't reach |
 | 409 | a conflict: the file changed meanwhile, or the workspace is archived |
-| 413 | a photo over its limits (`photo_too_large`) |
+| 413 | a body bigger than the endpoint takes (`body_too_large`: a MiB, except change sets, files and photos, which take twice the largest file), or a photo over its limits (`photo_too_large`) |
 | 415 | a body without `Content-Type: application/json`, or a photo that isn't a PNG, JPEG or WebP (`unsupported_photo`) |
 | 422 | refused content: a protected or rejected path, a secret, a file too big, a photo that can't be read |
-| 429 | too many anonymous calls or failed sign-ins from your address |
-| 503 | the server is busy checking passwords or reading photos; try again |
+| 429 | too many anonymous calls or failed sign-ins from your address (a credential that doesn't work counts as none) |
+| 503 | the server is busy checking passwords, reading photos or taking in other large uploads; try again |
 
 Lists that go by date come a page at a time. `GET /v1/activity` answers with `next`: pass it as `cursor` for the
 older ones, until it is `null`. A cursor only says where a page ends, so changes that come in meanwhile never move the

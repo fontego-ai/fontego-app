@@ -44,9 +44,18 @@ function resolveRelative(fromPath: string, target: string): string | null {
     if (seg === "..") {
       if (!parts.length) return null;
       parts.pop();
-    } else parts.push(decodeURIComponent(seg));
+    } else parts.push(decoded(seg));
   }
   return parts.join("/");
+}
+
+/** A part of a link as a name: `%20` a space; one badly encoded (`%zz`) stays as it is, never an error for the page */
+function decoded(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
 }
 
 export const isMarkdown = (p: string) => /\.(md|markdown|mdx)$/i.test(p);

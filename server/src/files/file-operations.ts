@@ -168,6 +168,7 @@ export const fileWriteOperations = [
     summary: "Write one whole file: without baseHash only a new one; with it, an edit of that version (text changed elsewhere meanwhile is merged)",
     access: { workspace: "editor" },
     body: FileWriteBody,
+    carriesFiles: true,
     cli: {
       command: {
         name: "write",
@@ -244,6 +245,7 @@ export const fileWriteOperations = [
       "Edit a text file by pieces: each old text, there exactly once (or every time, with all), becomes its new text; one edit (old, new) or several in order (edits), on the latest version or, with baseHash, on that one, merged with what changed since",
     access: { workspace: "editor" },
     body: FileEditBody,
+    carriesFiles: true,
     cli: {
       command: {
         name: "edit",

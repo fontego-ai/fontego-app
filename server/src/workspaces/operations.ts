@@ -258,8 +258,9 @@ export const workspaceOperations = [
       },
     },
     answers: answer<MembersResponse>(),
-    handler: ({ ctx, workspace, params, body }) => {
-      const user = ctx.users.find(params.person);
+    handler: ({ ctx, me, workspace, params, body }) => {
+      // Among the accounts the caller sees: a disabled one only for a server admin, so no one else can tell it exists
+      const user = ctx.people.find(me, params.person);
       if (!user) throw notFound(`No user ${params.person}.`, "Only people with an account can join; a server admin creates accounts.");
       ctx.workspaces.setMember(workspace.row.id, user.id, body.role);
       workspacesChanged(ctx, workspace.row.slug, [user.id]);
@@ -284,8 +285,8 @@ export const workspaceOperations = [
     handler: ({ ctx, workspace, params }) => {
       const user = ctx.users.find(params.person);
       if (!user) throw notFound(`No user ${params.person}.`, "`fontego members WORKSPACE` lists who is in it.");
-      ctx.workspaces.removeMember(workspace.row.id, user.id);
-      workspacesChanged(ctx, workspace.row.slug, [user.id]);
+      // Only someone who was in it hears about it: anyone else would learn the workspace's name
+      if (ctx.workspaces.removeMember(workspace.row.id, user.id)) workspacesChanged(ctx, workspace.row.slug, [user.id]);
       return { ok: true };
     },
   }),

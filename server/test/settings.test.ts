@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { transportOptions } from "../src/mail/transport.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 const SECRET = "a mail password nobody should see";
@@ -128,5 +129,42 @@ describe("a password set from the admin settings", () => {
 
   test("the database that keeps it is readable only by the server's user", () => {
     for (const f of ["gate.db", "gate.db-wal", "gate.db-shm"]) expect(statSync(join(s.dir, f)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("the SMTP password goes only where it was meant to (2026-11-28)", () => {
+  // Before, an admin (or a stolen admin session) could point smtp.host at their own listener, send the test mail, and
+  // read the password no one may read back; and without STARTTLS it went in clear.
+  let s: TestServer;
+  beforeAll(() => {
+    s = startTestServer();
+  });
+  afterAll(() => s.stop());
+  const set = (key: string, value: unknown) => s.call(s.adminToken, "PUT", `/v1/admin/settings/${key}`, { value });
+  const isSet = async () => (await s.call(s.adminToken, "GET", "/v1/admin/settings/smtp.password")).data.isSet;
+
+  test("changing the server or its port from here forgets a password set here; the same value again doesn't", async () => {
+    for (const [k, v] of [["smtp.host", "smtp.example.org"], ["smtp.user", "mailer"], ["smtp.password", "s3cret"]] as const) expect((await set(k, v)).status).toBe(200);
+    expect(await isSet()).toBe(true);
+    await set("smtp.host", "smtp.example.org");
+    expect(await isSet()).toBe(true);
+    await set("smtp.host", "listener.example.net");
+    expect(await isSet()).toBe(false);
+    expect(s.ctx.settings.mail.current()?.password).toBeUndefined();
+    await set("smtp.password", "s3cret");
+    await set("smtp.port", 2525);
+    expect(await isSet()).toBe(false);
+    await set("smtp.password", "s3cret");
+    expect((await s.call(s.adminToken, "DELETE", "/v1/admin/settings/smtp.port")).status).toBe(200);
+    expect(await isSet()).toBe(false);
+  });
+
+  test("a password goes only over TLS, except to this machine", () => {
+    const opts = (host: string, more: Partial<{ secure: boolean; user: string }> = {}) =>
+      transportOptions({ host, port: 587, secure: false, user: "mailer", password: "x", from: "a@example.org", ...more });
+    expect(opts("smtp.example.org").requireTLS).toBe(true);
+    expect(opts("smtp.example.org", { secure: true }).requireTLS).toBe(false); // TLS from the start
+    expect(opts("smtp.example.org", { user: undefined }).requireTLS).toBe(false); // no password to send
+    for (const local of ["127.0.0.1", "localhost", "::1"]) expect(opts(local).requireTLS).toBe(false);
   });
 });

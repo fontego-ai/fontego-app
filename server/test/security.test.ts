@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AttemptLimiter } from "../src/accounts/limiter.ts";
 import { ApiError } from "../src/errors.ts";
 import { addressKey } from "../src/http/client-ip.ts";
-import { ANONYMOUS_CALLS } from "../src/http/router.ts";
+import { ANONYMOUS_CALLS, BIG_BODIES } from "../src/http/router.ts";
 import { isPrivateAddress } from "../src/network.ts";
 import { publicHost } from "../src/workspaces/git-source.ts";
 import { WorkGate } from "../src/work-gate.ts";
@@ -113,6 +113,134 @@ describe("anonymous callers", () => {
   test("without that config the header means nothing: everyone is the connection's address", async () => {
     // s has spent its budget for 127.0.0.1 above; a forged header doesn't buy a new one.
     expect((await fetch(`${s.url}/v1/health`, { headers: { "cf-connecting-ip": "198.51.100.9" } })).status).toBe(429);
+  });
+});
+
+describe("a credential that doesn't work is no one (2026-11-28)", () => {
+  // Before, any Authorization or cookie header, made up, skipped the budget: anyone could fill the access log and the
+  // device codes without end. Now a call counts as signed in only when its credential works.
+  let s: TestServer;
+  const saved = { ...ANONYMOUS_CALLS };
+  beforeAll(() => {
+    ANONYMOUS_CALLS.max = 5;
+    s = startTestServer();
+    Object.assign(ANONYMOUS_CALLS, saved);
+  });
+  afterAll(() => s.stop());
+
+  const count = (table: string) => (s.ctx.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  test("a made-up bearer or cookie spends the same budget as nothing at all", async () => {
+    const logged = count("access_log");
+    const grants = count("oauth_grants");
+    const junk: Array<Record<string, string>> = [{ authorization: "Bearer made-up" }, { cookie: "fontego_session=made-up" }, { authorization: "Bearer fontego_pat_made-up" }];
+    const statuses: number[] = [];
+    for (let i = 0; i < 9; i++) statuses.push((await fetch(`${s.url}/v1/nope-${i}`, { headers: junk[i % 3] })).status);
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 429, 429, 429, 429]);
+    const device = await fetch(`${s.url}/v1/oauth/device`, {
+      method: "POST",
+      headers: { authorization: "Bearer made-up", "content-type": "application/json" },
+      body: JSON.stringify({ client_id: "fontego-cli", machine: "laptop" }),
+    });
+    expect(device.status).toBe(429);
+    expect(count("access_log")).toBe(logged);
+    expect(count("oauth_grants")).toBe(grants);
+    // At /mcp too
+    const mcp = await fetch(`${s.url}/mcp`, { method: "POST", headers: { authorization: "Bearer made-up", "content-type": "application/json" }, body: "{}" });
+    expect(mcp.status).toBe(429);
+    // A credential that works is someone, whatever the address spent
+    expect((await s.call(s.adminToken, "GET", "/v1/me")).status).toBe(200);
+  });
+});
+
+describe("what a body may hold (2026-11-28)", () => {
+  // Before, every route read up to 64 MiB of body, from anyone, before looking at it: four anonymous sign-ins of 60 MB
+  // at once took the server to 1.2 GB, past the container's memory.
+  let s: TestServer;
+  beforeAll(async () => {
+    s = startTestServer();
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "big" });
+  });
+  afterAll(() => s.stop());
+
+  const MIB = 1024 * 1024;
+  const padded = (n: number) => JSON.stringify({ email: "admin@example.org", password: "x".repeat(n) });
+
+  test("an operation that carries no files takes at most a MiB, refused by its length before it is read", async () => {
+    const r = await fetch(`${s.url}/v1/session`, { method: "POST", headers: { "content-type": "application/json" }, body: padded(2 * MIB) });
+    expect(r.status).toBe(413);
+    expect(((await r.json()) as any).error.code).toBe("body_too_large");
+    const form = await fetch(`${s.url}/v1/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: `grant_type=refresh_token&refresh_token=${"x".repeat(2 * MIB)}` });
+    expect(form.status).toBe(413);
+    const signedIn = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "other", description: "x".repeat(2 * MIB) });
+    expect(signedIn.status).toBe(413);
+  });
+
+  test("a body without a length is cut as soon as it passes", async () => {
+    let sent = 0;
+    const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"email":"admin@example.org","password":"'));
+      },
+      pull(c) {
+        // Endless: only the server stopping reading ends it
+        sent += chunk.length;
+        if (sent > 64 * MIB) return c.close();
+        c.enqueue(chunk);
+      },
+    });
+    // On a server of its own: the client keeps the connection it was still sending on, and it is no use for another call
+    const own = startTestServer();
+    try {
+      const r = await fetch(`${own.url}/v1/session`, { method: "POST", headers: { "content-type": "application/json" }, body: stream });
+      expect(r.status).toBe(413);
+      expect(sent).toBeLessThan(16 * MIB);
+    } finally {
+      own.stop();
+    }
+  });
+
+  test("a change set, a file or a photo still carries files of up to the largest one", async () => {
+    const content = "line of text\n".repeat((2 * MIB) / 13);
+    const r = await s.call(s.adminToken, "POST", "/v1/workspaces/big/changes", { baseCommit: null, ops: [{ op: "put", path: "big.txt", content, baseHash: null }] });
+    expect([r.status, r.data.error]).toEqual([201, undefined]);
+    const put = await s.call(s.adminToken, "PUT", "/v1/workspaces/big/files/other.txt", { content });
+    expect(put.status).toBe(201);
+  });
+
+  test("big bodies wait for their turn, and past the queue the server says it is busy", async () => {
+    const saved = { ...BIG_BODIES };
+    BIG_BODIES.concurrency = 1;
+    BIG_BODIES.queue = 0;
+    const one = startTestServer();
+    Object.assign(BIG_BODIES, saved);
+    try {
+      await one.call(one.adminToken, "POST", "/v1/workspaces", { slug: "w" });
+      // The first one holds its turn while its body is still coming
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const enc = new TextEncoder();
+      const slow = new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(enc.encode('{"baseCommit":null,"ops":[{"op":"put","path":"slow.txt","baseHash":null,"content":"'));
+          await held;
+          c.enqueue(enc.encode('slow"}]}'));
+          c.close();
+        },
+      });
+      const first = fetch(`${one.url}/v1/workspaces/w/changes`, { method: "POST", headers: { authorization: `Bearer ${one.adminToken}`, "content-type": "application/json" }, body: slow });
+      await Bun.sleep(300);
+      const second = await one.call(one.adminToken, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path: "b.txt", content: "x".repeat(2 * MIB), baseHash: null }] });
+      expect([second.status, second.data.error?.code]).toEqual([503, "busy"]);
+      // A small one doesn't wait for anyone
+      const small = await one.call(one.adminToken, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path: "c.txt", content: "c", baseHash: null }] });
+      expect(small.status).toBe(201);
+      release();
+      expect((await first).status).toBe(201);
+    } finally {
+      one.stop();
+    }
   });
 });
 

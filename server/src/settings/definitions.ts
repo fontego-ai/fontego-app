@@ -17,6 +17,11 @@ export interface SettingDef {
   file: string[];
   /** Can be set, never read back */
   secret?: boolean;
+  /**
+   * Secrets an admin set that changing this one forgets: the SMTP password was meant for one server, and a host or
+   * port changed by someone else would otherwise get it (2026-11-28)
+   */
+  forgets?: string[];
   /** Extra check on a value of the right type; returns what is wrong with it, for people */
   check?: (v: SettingValue) => string | null;
 }
@@ -117,8 +122,9 @@ export const SETTINGS: SettingDef[] = [
     default: null,
     env: "FONTEGO_SMTP_HOST",
     file: ["smtp", "host"],
+    forgets: ["smtp.password"],
   },
-  { key: "smtp.port", group: "mail", type: "number", description: "SMTP port", default: 587, env: "FONTEGO_SMTP_PORT", file: ["smtp", "port"], check: port },
+  { key: "smtp.port", group: "mail", type: "number", description: "SMTP port", default: 587, env: "FONTEGO_SMTP_PORT", file: ["smtp", "port"], check: port, forgets: ["smtp.password"] },
   {
     key: "smtp.secure",
     group: "mail",
@@ -133,7 +139,8 @@ export const SETTINGS: SettingDef[] = [
     key: "smtp.password",
     group: "mail",
     type: "string",
-    description: "SMTP password. It can be set, never read back. FONTEGO_SMTP_PASSWORD_FILE keeps it out of the database",
+    description:
+      "SMTP password. It can be set, never read back, and goes only over TLS (except to this machine). Changing smtp.host or smtp.port here forgets one set here. FONTEGO_SMTP_PASSWORD_FILE keeps it out of the database",
     default: null,
     env: "FONTEGO_SMTP_PASSWORD",
     file: ["smtp", "password"],

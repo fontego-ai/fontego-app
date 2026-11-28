@@ -120,7 +120,8 @@ export const api = {
   /** Everyone with an account, with the workspaces each shares with you (for a server admin: all, and their account) */
   people: (signal?: AbortSignal) => get<PeopleResponse>("/v1/people", signal).then((r) => r.people),
   person: (id: PersonRef, signal?: AbortSignal) => get<PersonDetail>(`/v1/people/${id}`, signal),
-  signIn: (body: { email: string; password: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
+  /** With a code of someone else than who this browser is signed in as: 409 other_account, unless `switchAccount` */
+  signIn: (body: { email: string; password: string } | { code: string; switchAccount?: boolean }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
   /** What a one-time link is for; the secret goes in the path to the API, never in a page's URL query */
   link: (token: string, signal?: AbortSignal) => get<LinkInfo>(`/v1/links/${enc(token)}`, signal),
   useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),

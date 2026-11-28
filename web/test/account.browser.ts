@@ -198,3 +198,33 @@ test("a server admin changes someone's name and email on their page; links to th
     await page.close();
   }
 }, 20_000);
+
+test("a fontego open link of someone else asks before it switches whose browser it is (login CSRF, 2026-11-28)", async () => {
+  // Another site sends the browser, signed in as Cy, to a link made with Di's own code: it stays Cy's unless they say
+  const cy = server.person("cy@example.org", "Cy Park");
+  const di = server.person("di@example.org", "Di Moreau");
+  const page = await open(cy.token);
+  try {
+    const whoIs = () => page.evaluate(() => fetch("/v1/me").then((r) => r.json() as Promise<{ user: { email: string } }>).then((m) => m.user.email));
+    const codeOf = async () => (await server.call(di.token, "POST", "/v1/session/code")).data.code as string;
+    await page.goto(`${server.url}/#/login?code=${await codeOf()}&next=/people`);
+    await page.getByRole("heading", { level: 1, name: "Switch account?" }).waitFor();
+    await expect(page.locator("p", { hasText: "This link signs this browser in as" }).textContent()).resolves.toBe(
+      "This link signs this browser in as Di Moreau (di@example.org). It is signed in as Cy Park (cy@example.org).",
+    );
+    await expect(whoIs()).resolves.toBe("cy@example.org");
+    // The code is out of the address once read
+    expect(new URL(page.url()).hash).toBe("#/login");
+    await page.getByRole("button", { name: "Stay as cy@example.org" }).click();
+    await page.getByRole("heading", { level: 1, name: "People" }).waitFor();
+    await expect(whoIs()).resolves.toBe("cy@example.org");
+
+    // Choosing to switch signs the browser in as the code's person
+    await page.goto(`${server.url}/#/login?code=${await codeOf()}`);
+    await page.getByRole("button", { name: "Sign in as di@example.org" }).click();
+    await page.getByRole("heading", { level: 1, name: "Workspaces", exact: true }).waitFor();
+    await expect(whoIs()).resolves.toBe("di@example.org");
+  } finally {
+    await page.close();
+  }
+}, 20_000);

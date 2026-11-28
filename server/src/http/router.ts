@@ -10,7 +10,8 @@ import { bearerToken, cookieToken, type Principal } from "../identity.ts";
 import { addressKey, clientIp } from "./client-ip.ts";
 import { noWorkspace, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
-import { API_HEADERS, json, readJson, Reply } from "./respond.ts";
+import { API_HEADERS, BODY_BYTES, filesBodyBytes, json, readJson, Reply } from "./respond.ts";
+import { WorkGate } from "../work-gate.ts";
 import type { LogAs, Operation, ServerHandle } from "./operation.ts";
 
 type Segment = { literal: string } | { param: string; rest: boolean };
@@ -153,6 +154,12 @@ function validate(op: Operation, schema: z.ZodType, value: unknown, code: string
 export const ANONYMOUS_CALLS = { max: 600, windowMs: 10 * 60_000 };
 
 /**
+ * Bodies bigger than BODY_BYTES (change sets, files, photos, from people signed in and allowed) read and handled at
+ * once, and how many more may wait: each can take a few hundred MB while it is parsed, written and answered.
+ */
+export const BIG_BODIES = { concurrency: 2, queue: 16 };
+
+/**
  * Which client a call comes from, for the access log and the commits: the CLI says so in its user agent, the web app
  * rides on its cookie, and anything else is the API. The MCP passes its own (Api.as).
  */
@@ -192,6 +199,7 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
   const compiled = operations.map(compile);
   const version = commandsManifest(operations).version;
   const anonymous = new AttemptLimiter(ANONYMOUS_CALLS.max, ANONYMOUS_CALLS.windowMs);
+  const bigBodies = new WorkGate(BIG_BODIES.concurrency, BIG_BODIES.queue, "Too many large uploads at once. Try again in a moment.");
 
   const anonymousWait = (req: Request, server?: ServerHandle): number => {
     const key = addressKey(clientIp(req, server, ctx.config.clientIpHeader) ?? "unknown");
@@ -211,7 +219,19 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
     let log = true;
     const agent = caller ? caller.agent : agentOf(req);
     const client = caller ? caller.client : clientOf(req);
-    const anonymousCall = !caller && !bearerToken(req) && !cookieToken(req);
+    // Whoever the credential that came says, if it works. One that doesn't (made up, ended, revoked) is no one: its
+    // calls count in the budget for anonymous callers, or anybody could skip the budget with any header.
+    let identified: Principal | null = null;
+    let notAuthenticated: ApiError | null = null;
+    if (!caller && (bearerToken(req) || cookieToken(req))) {
+      try {
+        identified = await ctx.identity.authenticate(req);
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        notAuthenticated = e;
+      }
+    }
+    const anonymousCall = !caller && !identified;
     try {
       if (anonymousCall) {
         const wait = anonymousWait(req, server);
@@ -240,7 +260,10 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
       const { op: r, params } = found;
 
       if (r.access !== "public") {
-        if (!caller) me = await ctx.identity.authenticate(req);
+        if (!caller) {
+          if (notAuthenticated) throw notAuthenticated;
+          me = identified;
+        }
         if (!me) {
           throw new ApiError(
             401,
@@ -271,9 +294,16 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
         );
       }
       const query = r.query ? validate(r, r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
-      const body = r.body ? validate(r, r.body, await readJson(req), "invalid_body", "body") : undefined;
-
-      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, client, logAs } as never);
+      // A body that may be big is read only once its caller is known and allowed, and waits for its turn: parsed, it
+      // takes several times its size in memory
+      const declared = Number(req.headers.get("content-length") ?? NaN);
+      const big = !!r.body && r.carriesFiles === true && !(declared <= BODY_BYTES);
+      const limit = r.carriesFiles ? filesBodyBytes(ctx.config.policy.maxFileBytes) : BODY_BYTES;
+      const run = async () => {
+        const body = r.body ? validate(r, r.body, await readJson(req, limit), "invalid_body", "body") : undefined;
+        return await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, client, logAs } as never);
+      };
+      const out = big ? await bigBodies.run(run) : await run();
       const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status, out.headers) : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
       for (const [k, v] of Object.entries(API_HEADERS)) res.headers.set(k, v);

@@ -47,4 +47,8 @@ So a deployment can fix some values for good (say, its SMTP server) and leave th
 [settings table](/reference/server/#settings) lists each one with its default, its variable and its key in the file.
 
 The SMTP password can be set, never read back. `FONTEGO_SMTP_PASSWORD_FILE` (or `passwordFile` in `[smtp]`) reads it
-from a file, so it stays out of the database and the environment.
+from a file, so it stays out of the database and the environment. It only goes over TLS: from the start (port 465,
+`smtp.secure`) or with STARTTLS, and a server that doesn't offer it gets no password, except an SMTP server on the
+same machine. One an admin set is forgotten when an admin changes `smtp.host` or `smtp.port`, so it never goes to
+another server than the one it was for: set it again with the new server. To keep admins from pointing a pinned
+password at another server, pin `smtp.host` and `smtp.port` in the config too.

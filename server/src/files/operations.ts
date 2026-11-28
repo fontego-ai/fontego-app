@@ -290,6 +290,7 @@ export const fileOperations = [
     summary: "Write: whole files plus the hash each edit started from; text changed on both sides is merged",
     access: { workspace: "editor" },
     body: ChangeSetBody,
+    carriesFiles: true,
     cli: { builtins: SYNC_COMMANDS },
     mcp: { exempt: "keeps a folder of the machine in step; one file at a time is write, rm and mv" },
     answers: answer<ChangeSetResult>(),

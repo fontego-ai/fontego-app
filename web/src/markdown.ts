@@ -1,6 +1,7 @@
 // A small Markdown renderer that builds DOM nodes. No HTML from the file is ever interpreted: raw tags show as text.
 // Covers what workspaces use: front matter, headings, paragraphs, lists, quotes, code, tables, rules and links.
 
+import { codeSpan, runAt } from "./code-spans.ts";
 import { h } from "./dom.ts";
 
 export interface LinkResolver {
@@ -13,6 +14,7 @@ const SAFE_EXTERNAL = /^(https?:|mailto:)/i;
 // --- inline ---
 
 function inline(text: string, links: LinkResolver): Node[] {
+  const misses = new Set<number>();
   const out: Node[] = [];
   let buf = "";
   const flush = () => {
@@ -29,13 +31,18 @@ function inline(text: string, links: LinkResolver): Node[] {
       continue;
     }
     if (ch === "`") {
-      const m = /^(`+)([\s\S]*?[^`])\1(?!`)/.exec(rest);
-      if (m) {
+      const span = codeSpan(text, i, misses);
+      if (span) {
         flush();
-        out.push(h("code", {}, m[2]!.trim()));
-        i += m[0].length;
-        continue;
+        out.push(h("code", {}, text.slice(span.from, span.to).trim()));
+        i = span.end;
+      } else {
+        // A run of backticks nothing closes is text, all of it
+        const run = runAt(text, i);
+        buf += text.slice(i, i + run);
+        i += run;
       }
+      continue;
     }
     if ((ch === "*" || ch === "_") && rest.startsWith(ch.repeat(2))) {
       const close = rest.indexOf(ch.repeat(2), 2);

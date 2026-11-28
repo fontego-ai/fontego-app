@@ -69,6 +69,39 @@ describe("web sessions", () => {
     expect((await fetch(`${s.url}/v1/me`, { headers: { cookie: b } })).status).toBe(401);
   });
 
+  test("a link from fontego open never swaps whose browser it is without asking (2026-11-28)", async () => {
+    // Before, another site could send a signed-in browser to #/login?code=… with a code its author made for themselves,
+    // and the browser was silently theirs: what the person did next landed in the author's account.
+    const bob = s.person("bob@example.org", "Bob");
+    const codeOf = async (token: string) => (await s.call(token, "POST", "/v1/session/code")).data.code as string;
+    const whoIs = async (c: string) => ((await fetch(`${s.url}/v1/me`, { headers: { cookie: c } }).then((r) => r.json())) as any).user.email;
+
+    const bobs = await codeOf(bob.token);
+    const asked = await post("/v1/session", { code: bobs }, { cookie });
+    expect([asked.status, asked.data.error.code]).toEqual([409, "other_account"]);
+    expect(asked.data.error.details).toEqual({ signedIn: { email: "ana@example.org", name: "Ana" }, code: { email: "bob@example.org", name: "Bob" } });
+    expect(asked.res.headers.get("set-cookie")).toBeNull();
+    expect(await whoIs(cookie)).toBe("ana@example.org");
+    // The code wasn't spent: the person chooses to switch
+    const switched = await post("/v1/session", { code: bobs, switchAccount: true }, { cookie });
+    expect(switched.status).toBe(200);
+    expect(await whoIs(cookieOf(switched.res))).toBe("bob@example.org");
+
+    // Their own code, or a browser signed in as nobody, asks nothing
+    const anaId = s.ctx.users.byEmail("ana@example.org")!.id;
+    const own = await post("/v1/session", { code: await codeOf(s.ctx.sessions.openCli(anaId, "laptop").tokens.accessToken) }, { cookie });
+    expect(own.status).toBe(200);
+    const fresh = await post("/v1/session", { code: await codeOf(bob.token) });
+    expect(fresh.status).toBe(200);
+
+    // A code made just before its person was disabled opens nothing, then or once they are enabled again
+    const late = await codeOf(bob.token);
+    expect((await s.call(s.adminToken, "POST", "/v1/admin/users/bob@example.org/disable")).status).toBe(200);
+    expect((await post("/v1/session", { code: late })).status).toBe(401);
+    expect((await s.call(s.adminToken, "POST", "/v1/admin/users/bob@example.org/enable")).status).toBe(200);
+    expect((await post("/v1/session", { code: late })).status).toBe(401);
+  });
+
   test("the server says how long its sessions last and where the CLI signs in", async () => {
     const info = (await fetch(`${s.url}/v1/instance`).then((r) => r.json())) as any;
     expect(info).toMatchObject({ name: "Fontego", software: "fontego", sessions: { web: { idleDays: 30, maxDays: 90 }, cli: { idleDays: 30, maxDays: 90 } } });

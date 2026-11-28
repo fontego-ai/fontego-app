@@ -17,6 +17,7 @@ import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { LastChanges } from "./files/last-change.ts";
 import { recoverAllChanges } from "./files/write.ts";
+import { filesBodyBytes } from "./http/respond.ts";
 import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
 import { createLive } from "./live/live.ts";
@@ -59,6 +60,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const repos = new GitDiskStore(join(config.dataDir, "repos"));
   const apps = new Apps(db);
   const codes = new Codes(db, sessions, apps, config);
+  const loginCodes = new LoginCodes(db);
   const identity = new LocalIdentity(tokens, sessions, apps, (id) => users.byId(id), () => mcpResource(config));
   return {
     config,
@@ -72,10 +74,10 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     codes,
     clients: new ClientDirectory(opts.clientDocuments ?? ((url) => fetchClientDocument(url)), () => [issuerOf(config), mcpResource(config)]),
     apps,
-    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer, photos, apps, codes),
+    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer, photos, apps, codes, loginCodes),
     people: new People(db, sessions),
     photos,
-    loginCodes: new LoginCodes(db),
+    loginCodes,
     workspaces,
     pathRules: new PathRules(db, settings),
     folders: new FolderDescriptions(db, repos),
@@ -109,7 +111,8 @@ export function startServer(ctx: Context) {
   return Bun.serve({
     hostname: ctx.config.host,
     port: ctx.config.port,
-    maxRequestBodySize: Math.max(ctx.config.policy.maxFileBytes * 2, 64 * 1024 * 1024),
+    // The most any operation takes (respond.ts): each one reads only what it takes, and refuses the rest unread
+    maxRequestBodySize: filesBodyBytes(ctx.config.policy.maxFileBytes),
     idleTimeout: 120,
     fetch: (req, server) => {
       const path = new URL(req.url).pathname;

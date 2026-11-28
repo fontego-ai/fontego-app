@@ -1,7 +1,7 @@
 // Sessions: the browser signs in (a password, or a one-time code from `fontego open`) and keeps a cookie; the CLI
 // signs in through the browser with OAuth (oauth/). Both are sessions with a lifetime (policies.ts).
 
-import { CLI_CLIENT_ID, RenameSessionBody, SessionBody, type ClosedSession, type CommandOutput, type InstanceInfo, type MySessionsResponse, type SessionInfo } from "@fontego/core";
+import { CLI_CLIENT_ID, RenameSessionBody, SessionBody, type ClosedSession, type CommandOutput, type InstanceInfo, type MySessionsResponse, type OtherAccount, type SessionInfo } from "@fontego/core";
 import { VERSION } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError, forbidden, notFound } from "../errors.ts";
@@ -26,6 +26,29 @@ export function openWebSession(req: Request, ctx: Context, userId: number, logAs
   logAs.by = { type: "session", id: session.id };
   const maxAge = Math.max(0, Math.floor((new Date(session.expires_at).getTime() - Date.now()) / 1000));
   return json({ user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 } }, 200, { "set-cookie": sessionCookie(req, ctx, cookie, maxAge) });
+}
+
+/**
+ * A one-time code signs the browser in as its person; one of someone else's, while the browser is signed in as
+ * another person, waits for that person to choose (409 other_account, with both): otherwise a link on another site,
+ * with a code its author made for themselves, would swap the browser's session for theirs without a click (login
+ * CSRF), and what the person did next would land in someone else's account. The code isn't spent.
+ */
+function refuseAnotherAccount(req: Request, ctx: Context, code: string) {
+  const cookie = cookieToken(req);
+  const current = cookie ? ctx.sessions.find(cookie, "cookie") : null;
+  const owner = ctx.loginCodes.owner(code);
+  if (!current || owner === null || owner === current.user_id) return;
+  const [now, then] = [ctx.users.byId(current.user_id), ctx.users.byId(owner)];
+  if (!now || !then || now.disabled) return;
+  const details: OtherAccount = { signedIn: { email: now.email, name: now.name }, code: { email: then.email, name: then.name } };
+  throw new ApiError(
+    409,
+    "other_account",
+    `This link signs the browser in as ${then.email}, and it is signed in as ${now.email}.`,
+    "Choose on the page which one to go on with.",
+    details,
+  );
 }
 
 export { clientIp } from "../http/client-ip.ts";
@@ -92,6 +115,7 @@ export const sessionOperations = [
     body: SessionBody,
     cli: { exempt: BROWSER_ONLY },
     handler: async ({ req, ctx, body, logAs, server }) => {
+      if ("code" in body && !body.switchAccount) refuseAnotherAccount(req, ctx, body.code);
       // Never with a token: it reaches only some workspaces, and the browser would reach everything its person does.
       const userId =
         "email" in body ? await ctx.accounts.signIn(body.email, body.password, clientIp(req, server, ctx.config.clientIpHeader)) : ctx.loginCodes.use(body.code);

@@ -45,7 +45,17 @@ export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#/, "") || "/";
   const [pathPart = "/", query = ""] = raw.split("?");
   const params = new URLSearchParams(query);
-  const parts = pathPart.split("/").filter(Boolean).map(decodeURIComponent);
+  // A part badly encoded (#/w/%zz, from a link in a file) stays as it is: an address the page doesn't know, never an error
+  const parts = pathPart
+    .split("/")
+    .filter(Boolean)
+    .map((p) => {
+      try {
+        return decodeURIComponent(p);
+      } catch {
+        return p;
+      }
+    });
   if (parts[0] === "login") {
     const next = params.get("next");
     return { name: "login", code: params.get("code"), next: next && /^\/[\w/%.~?=&+-]*$/.test(next) ? next : null };

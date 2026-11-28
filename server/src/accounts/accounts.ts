@@ -18,6 +18,7 @@ import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
 import { photoUrl, type Photos } from "./photos.ts";
 import type { Apps } from "../oauth/apps.ts";
 import type { Codes } from "../oauth/codes.ts";
+import type { LoginCodes } from "../sessions/login-codes.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import type { Tokens } from "./tokens.ts";
 import { EmailTaken, type UserRow, type Users } from "./users.ts";
@@ -68,6 +69,7 @@ export class Accounts {
     private readonly photos: Photos,
     private readonly apps: Apps,
     private readonly codes: Codes,
+    private readonly loginCodes: LoginCodes,
   ) {}
 
   status(u: UserRow): AccountStatus {
@@ -177,13 +179,19 @@ export class Accounts {
     this.resets.fail(key);
     const u = this.users.byEmail(email);
     if (!u || u.disabled) return;
+    // Someone invited who hasn't set a password yet keeps their invitation: anyone may ask for a reset, and a new link
+    // replaces every earlier one, so asking would have cancelled it (2026-11-28)
+    if (!u.password_hash && this.links.pending(u.id)) return;
     const { token, expiresAt } = this.links.create(u.id, "reset");
     await this.mailer.send(resetMail({ instance: this.settings.displayName(), to: u.email, link: linkUrl(this.config.publicUrl, token), expiresAt }));
   }
 
   // --- disabling ---
 
-  /** Stops someone from signing in, and closes their sessions, CLI logins, tokens, connected apps and codes not swapped yet at once. */
+  /**
+   * Stops someone from signing in, and closes their sessions, CLI logins, tokens, connected apps, and codes and
+   * fontego open links not used yet, at once.
+   */
   disable(email: string, by: Principal): UserSummary {
     const u = this.user(email);
     if (u.id === by.user.id) throw new ApiError(409, "self", "You can't disable your own account.", "Ask another server admin.");
@@ -195,6 +203,7 @@ export class Accounts {
     this.tokens.revokeAll(u.id);
     this.apps.revokeAll(u.id, "the account was disabled");
     this.codes.denyAll(u.id);
+    this.loginCodes.spendAll(u.id);
     this.links.revokeAll(u.id);
     return this.summary(this.users.byId(u.id)!);
   }

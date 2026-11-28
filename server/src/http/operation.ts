@@ -104,6 +104,11 @@ export interface OperationDef<P extends string, Q extends z.ZodType | undefined,
   access: A;
   query?: Q;
   body?: B;
+  /**
+   * Whether its body may carry whole files (a change set, one file, a photo): then up to `filesBodyBytes`, and one
+   * that big waits for a turn (the router's `bigBodies`); any other body holds at most `BODY_BYTES` (respond.ts).
+   */
+  carriesFiles?: boolean;
   /** Status of a successful answer when the handler returns data (default 200) */
   status?: number;
   /** false keeps the operation out of the access log (health checks, the index) */

@@ -18,17 +18,26 @@ export interface MailTransport {
 
 export type TransportFactory = (settings: SmtpSettings) => MailTransport;
 
+/** This machine: a relay on it may well have no TLS, and nothing on the way can read what goes to it */
+const onThisMachine = (host: string) => /^(localhost|127(\.\d{1,3}){3}|::1|\[::1\])$/i.test(host);
+
+/** What Nodemailer gets for these settings */
+export const transportOptions = (s: SmtpSettings) => ({
+  host: s.host,
+  port: s.port,
+  secure: s.secure,
+  auth: s.user ? { user: s.user, pass: s.password ?? "" } : undefined,
+  // A password never goes in clear: without TLS from the start, STARTTLS or nothing, so a server (or someone on the
+  // way) that doesn't offer it doesn't get the password (2026-11-28)
+  requireTLS: !s.secure && !!s.user && !onThisMachine(s.host),
+  // An admin waits for the answer when inviting someone: fail in seconds, not minutes.
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 20_000,
+});
+
 export const smtpTransport: TransportFactory = (s) => {
-  const t = createTransport({
-    host: s.host,
-    port: s.port,
-    secure: s.secure,
-    auth: s.user ? { user: s.user, pass: s.password ?? "" } : undefined,
-    // An admin waits for the answer when inviting someone: fail in seconds, not minutes.
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-  });
+  const t = createTransport(transportOptions(s));
   return {
     async send(m) {
       await t.sendMail({ from: s.from, to: m.to, subject: m.subject, text: m.text });
