@@ -1,0 +1,86 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { startTestServer, type TestServer } from "./helpers.ts";
+
+let s: TestServer;
+let ana: { token: string; id: number };
+
+beforeAll(async () => {
+  s = startTestServer();
+  ana = s.person("ana@example.org", "Ana");
+  await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "team", description: "Our shared notes", category: "clients" });
+  await s.call(s.adminToken, "PUT", "/v1/workspaces/team/members/ana@example.org", { role: "editor" });
+});
+afterAll(() => s.stop());
+
+const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+
+describe("web app", () => {
+  test("serves the page, script, styles and icon with a strict policy", async () => {
+    const page = await fetch(`${s.url}/`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    const html = await page.text();
+    expect(html).toContain('<script type="module" src="/app.js">');
+    expect(html).toContain('data-name="Fontego"');
+    const js = await fetch(`${s.url}/app.js`);
+    expect(js.headers.get("content-type")).toContain("javascript");
+    expect((await js.text()).length).toBeGreaterThan(1000);
+    expect((await fetch(`${s.url}/app.css`)).status).toBe(200);
+    expect(await (await fetch(`${s.url}/favicon.svg`)).text()).toContain("0.1.0");
+    expect((await fetch(`${s.url}/nope`)).status).toBe(404);
+  });
+});
+
+describe("browser sessions", () => {
+  test("a token opens a session in an HttpOnly cookie, never the token itself", async () => {
+    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: "fontego_nope" }) });
+    expect(bad.status).toBe(401);
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    expect(res.status).toBe(200);
+    const header = res.headers.get("set-cookie")!;
+    expect(header).toContain("HttpOnly");
+    expect(header).toContain("SameSite=Strict");
+    const cookie = cookieOf(res);
+    expect(cookie).not.toContain(ana.token);
+    const me = await fetch(`${s.url}/v1/me`, { headers: { cookie } });
+    expect(((await me.json()) as any).token.label).toBe("web session");
+  });
+
+  test("changes made with the cookie need the app's header", async () => {
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    const cookie = cookieOf(res);
+    const body = JSON.stringify({ baseCommit: null, ops: [{ op: "put", path: "a.md", content: "a", baseHash: null }] });
+    const forged = await fetch(`${s.url}/v1/workspaces/team/changes`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body });
+    expect(forged.status).toBe(403);
+    const ok = await fetch(`${s.url}/v1/workspaces/team/changes`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", "x-requested-with": "fontego-web" },
+      body,
+    });
+    expect(ok.status).toBe(201);
+    const info = await s.call(ana.token, "GET", "/v1/workspaces/team");
+    expect(info.data.updatedBy).toBe("Ana");
+    expect(info.data.updatedAt).toBeTruthy();
+    expect(info.data.description).toBe("Our shared notes");
+  });
+
+  test("fontego open: a one-time code becomes a session once", async () => {
+    const code = await s.call(ana.token, "POST", "/v1/session/code");
+    expect(code.status).toBe(201);
+    expect(code.data.url).toContain("#/login?code=");
+    const first = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ code: code.data.code }) });
+    expect(first.status).toBe(200);
+    const again = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ code: code.data.code }) });
+    expect(again.status).toBe(401);
+  });
+
+  test("signing out revokes the session", async () => {
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    const cookie = cookieOf(res);
+    const out = await fetch(`${s.url}/v1/session`, { method: "DELETE", headers: { cookie } });
+    expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect((await fetch(`${s.url}/v1/me`, { headers: { cookie } })).status).toBe(401);
+    expect((await s.call(ana.token, "GET", "/v1/me")).status).toBe(200); // the person's own token still works
+  });
+});

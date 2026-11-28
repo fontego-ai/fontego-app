@@ -1,0 +1,161 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { blobHash, type ChangeSetRequest } from "@fontego/core";
+import { applyChangeSet, WriteQueue } from "../src/changes.ts";
+import { ApiError } from "../src/errors.ts";
+import { DEFAULT_POLICY } from "../src/policy.ts";
+import { GitDiskStore } from "../src/storage/git-disk.ts";
+import { tempDir } from "./helpers.ts";
+
+const dir = tempDir("fontego-changes-");
+const store = new GitDiskStore(dir);
+const queue = new WriteQueue();
+const author = { name: "Ana", email: "ana@example.org" };
+const h = (s: string) => blobHash(new TextEncoder().encode(s));
+const WS = "w";
+
+const apply = (req: Omit<ChangeSetRequest, "message"> & { message?: string }) =>
+  applyChangeSet(store, queue, WS, { message: "test", ...req }, author, { Client: "test" }, DEFAULT_POLICY);
+
+async function read(path: string): Promise<string | null> {
+  const head = await store.head(WS);
+  const e = head ? await store.entry(WS, head, path) : null;
+  return e ? new TextDecoder().decode(await store.readBlob(WS, e.hash)) : null;
+}
+
+async function expectError(p: Promise<unknown>, code: string): Promise<ApiError> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).code).toBe(code);
+    return e as ApiError;
+  }
+  throw new Error(`expected ${code}`);
+}
+
+const DOC = "line 1\nline 2\nline 3\nline 4\nline 5\n";
+
+beforeAll(async () => {
+  await store.create(WS);
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("change sets", () => {
+  let base = "";
+
+  test("creates files", async () => {
+    const r = await apply({ baseCommit: null, ops: [{ op: "put", path: "doc.md", content: DOC, baseHash: null }] });
+    expect(r.status).toBe("committed");
+    expect(r.changes).toEqual([{ status: "put", path: "doc.md", hash: h(DOC) }]);
+    base = r.commit;
+  });
+
+  test("sending the same new file again is a no-op, a different one conflicts", async () => {
+    const same = await apply({ baseCommit: base, ops: [{ op: "put", path: "doc.md", content: DOC, baseHash: null }] });
+    expect(same.status).toBe("unchanged");
+    const e = await expectError(apply({ baseCommit: base, ops: [{ op: "put", path: "doc.md", content: "other", baseHash: null }] }), "conflict");
+    expect((e.details as any).conflicts[0].reason).toBe("exists");
+  });
+
+  test("merges edits to different lines made from the same version", async () => {
+    const mine = DOC.replace("line 1", "LINE ONE");
+    const theirs = DOC.replace("line 5", "LINE FIVE");
+    await apply({ baseCommit: base, ops: [{ op: "put", path: "doc.md", content: theirs, baseHash: h(DOC) }] });
+    const r = await apply({ baseCommit: base, ops: [{ op: "put", path: "doc.md", content: mine, baseHash: h(DOC) }] });
+    expect(r.changes[0]).toMatchObject({ path: "doc.md", merged: true });
+    expect(await read("doc.md")).toBe(DOC.replace("line 1", "LINE ONE").replace("line 5", "LINE FIVE"));
+  });
+
+  test("the same lines changed on both sides is a conflict, and nothing is written", async () => {
+    const now = (await read("doc.md"))!;
+    const head = await store.head(WS);
+    await apply({ baseCommit: head, ops: [{ op: "put", path: "doc.md", content: now.replace("line 3", "A"), baseHash: h(now) }] });
+    const e = await expectError(
+      apply({
+        baseCommit: head,
+        ops: [
+          { op: "put", path: "doc.md", content: now.replace("line 3", "B"), baseHash: h(now) },
+          { op: "put", path: "new.md", content: "should not land", baseHash: null },
+        ],
+      }),
+      "conflict",
+    );
+    expect((e.details as any).conflicts).toHaveLength(1);
+    expect((e.details as any).conflicts[0]).toMatchObject({ path: "doc.md", reason: "merge" });
+    expect(await read("new.md")).toBeNull();
+  });
+
+  test("delete and move check the version they started from", async () => {
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "a.md", content: "a", baseHash: null }] });
+    await expectError(apply({ baseCommit: null, ops: [{ op: "delete", path: "a.md", baseHash: h("old") }] }), "conflict");
+    await apply({ baseCommit: null, ops: [{ op: "move", from: "a.md", to: "dir/b.md", baseHash: h("a") }] });
+    expect(await read("a.md")).toBeNull();
+    expect(await read("dir/b.md")).toBe("a");
+    const r = await apply({ baseCommit: null, ops: [{ op: "delete", path: "dir/b.md", baseHash: h("a") }] });
+    expect(r.changes).toEqual([{ status: "delete", path: "dir/b.md" }]);
+    const again = await apply({ baseCommit: null, ops: [{ op: "delete", path: "dir/b.md", baseHash: h("a") }] });
+    expect(again.status).toBe("unchanged");
+  });
+
+  test("a file can't go inside a file or replace a folder", async () => {
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "f.md", content: "f", baseHash: null }] });
+    const e = await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: "f.md/x.md", content: "x", baseHash: null }] }), "conflict");
+    expect((e.details as any).conflicts[0].path).toBe("f.md/x.md");
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "folder/x.md", content: "x", baseHash: null }] });
+    await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: "folder", content: "x", baseHash: null }] }), "conflict");
+    expect(await read("f.md")).toBe("f");
+  });
+
+  test("rejects paths that escape, duplicates and secrets", async () => {
+    await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: "../x", content: "x", baseHash: null }] }), "path_escapes");
+    await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: ".git/config", content: "x", baseHash: null }] }), "reserved_path");
+    await expectError(
+      apply({
+        baseCommit: null,
+        ops: [
+          { op: "put", path: "d.md", content: "1", baseHash: null },
+          { op: "put", path: "d.md", content: "2", baseHash: null },
+        ],
+      }),
+      "duplicate_path",
+    );
+    await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: "app/.env", content: "X=1", baseHash: null }] }), "secret_file");
+    await expectError(
+      apply({ baseCommit: null, ops: [{ op: "put", path: "k.md", content: "-----BEGIN OPENSSH PRIVATE KEY-----\nabc", baseHash: null }] }),
+      "secret_content",
+    );
+    const ok = await apply({ baseCommit: null, ops: [{ op: "put", path: ".env.example", content: "X=", baseHash: null }] });
+    expect(ok.status).toBe("committed");
+  });
+
+  test("symlinks stay inside the workspace", async () => {
+    await expectError(
+      apply({ baseCommit: null, ops: [{ op: "put", path: "l", content: "../../etc/passwd", baseHash: null, mode: "120000" }] }),
+      "path_escapes",
+    );
+    const r = await apply({ baseCommit: null, ops: [{ op: "put", path: "sub/CLAUDE.md", content: "../doc.md", baseHash: null, mode: "120000" }] });
+    expect(r.status).toBe("committed");
+  });
+
+  test("binaries changed on both sides conflict", async () => {
+    const v1 = Buffer.from([0, 1, 2]).toString("base64");
+    const v2 = Buffer.from([0, 1, 3]).toString("base64");
+    const v3 = Buffer.from([0, 1, 4]).toString("base64");
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "bin.dat", contentBase64: v1, baseHash: null }] });
+    const b1 = blobHash(new Uint8Array([0, 1, 2]));
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "bin.dat", contentBase64: v2, baseHash: b1 }] });
+    const e = await expectError(apply({ baseCommit: null, ops: [{ op: "put", path: "bin.dat", contentBase64: v3, baseHash: b1 }] }), "conflict");
+    expect((e.details as any).conflicts[0].reason).toBe("binary");
+  });
+
+  test("concurrent writers are serialized and none is lost", async () => {
+    const writes = Array.from({ length: 12 }, (_, i) =>
+      apply({ baseCommit: null, ops: [{ op: "put", path: `many/${i}.md`, content: `${i}`, baseHash: null }] }),
+    );
+    const results = await Promise.all(writes);
+    expect(results.every((r) => r.status === "committed")).toBe(true);
+    const head = (await store.head(WS))!;
+    expect((await store.tree(WS, head, "many", false)).length).toBe(12);
+  });
+});

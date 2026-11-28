@@ -1,0 +1,12 @@
+{
+  "name": "@fontego/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fontego/core": "workspace:*"
+  },
+  "bin": {
+    "fontego-server": "src/main.ts"
+  }
+}
