@@ -17,6 +17,7 @@ import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 import type { Settings } from "./settings/settings.ts";
 import type { RepoStore } from "./storage/types.ts";
+import type { PathRules } from "./workspaces/paths.ts";
 import type { Workspaces } from "./workspaces/workspaces.ts";
 
 export interface Context {
@@ -35,6 +36,8 @@ export interface Context {
   /** How the CLI signs in through the browser */
   oauth: OAuth;
   workspaces: Workspaces;
+  /** The paths each workspace protects or rejects */
+  pathRules: PathRules;
   audit: Audit;
   repos: RepoStore;
   identity: IdentityProvider;

@@ -1,22 +1,18 @@
 // The files of a workspace: reading them (tree, files, history, search), keeping a copy in step (sync, events) and
 // writing them (change sets).
 
-import { ChangeSetBody, type Credential, FileQuery, HistoryQuery, looksLikeText, normalizePath, normalizePrefix, PathError, SearchQuery, SyncQuery, TreeQuery } from "@fontego/core";
+import { ChangeSetBody, FileQuery, HistoryQuery, looksLikeText, normalizePath, normalizePrefix, PathError, SearchQuery, SyncQuery, TreeQuery } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { json } from "../http/respond.ts";
 import { operation } from "../http/operation.ts";
-import { applyChangeSet } from "./changes.ts";
+import { writeChanges } from "./write.ts";
 import { sseStream } from "./events.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
 
 const isOn = (v: string | undefined) => v === "1" || v === "true";
-
-/** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: ci (agent)". */
-const credentialTrailer = (c: Credential): Record<string, string> =>
-  c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: `${c.label || c.id} (${c.kind})` };
 
 function asPath(raw: string): string {
   try {
@@ -178,7 +174,10 @@ export const fileOperations = [
         if (known && (await ctx.repos.isAncestor(slug, known, head))) from = known;
       }
       const reset = since !== null && from === null;
-      return { head, since, reset: reset || since === null, changes: await ctx.repos.diff(slug, from, head) };
+      // Rejected files never reach anyone's machine, even one that was in the workspace before the rule.
+      const hidden = ctx.pathRules.hidden(workspace.row);
+      const changes = (await ctx.repos.diff(slug, from, head)).filter((c) => !hidden(c.path, c.mode));
+      return { head, since, reset: reset || since === null, changes };
     },
   }),
 
@@ -218,39 +217,7 @@ export const fileOperations = [
     body: ChangeSetBody,
     cli: { builtins: SYNC_COMMANDS },
     handler: async ({ ctx, me, workspace, body, agent }) => {
-      const slug = workspace.row.slug;
-      const client = body.client || "api";
-      const result = await applyChangeSet(
-        ctx.repos,
-        ctx.queue,
-        slug,
-        body,
-        { name: me.user.name || me.user.email, email: me.user.email },
-        { Client: client, ...credentialTrailer(me.credential), ...(agent ? { Agent: agent } : {}) },
-        ctx.config.policy,
-      );
-      if (result.status === "committed") {
-        ctx.audit.recordChange({
-          workspace: slug,
-          commit: result.commit,
-          parent: result.parent,
-          userId: me.user.id,
-          by: me.credential,
-          agent,
-          client,
-          paths: result.changes,
-        });
-        ctx.bus.publish({
-          type: "commit",
-          workspace: slug,
-          commit: result.commit,
-          parent: result.parent,
-          author: { name: me.user.name, email: me.user.email },
-          client,
-          changes: result.changes.map(({ status, path }) => ({ status, path })),
-          at: new Date().toISOString(),
-        });
-      }
+      const result = await writeChanges(ctx, me, workspace, body, { client: body.client || "api", agent });
       return json(result, result.status === "committed" ? 201 : 200);
     },
   }),

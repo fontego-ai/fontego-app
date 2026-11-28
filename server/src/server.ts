@@ -24,6 +24,7 @@ import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
 import { createWeb } from "./web.ts";
+import { PathRules } from "./workspaces/paths.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
 
 /** `transport` replaces SMTP, for tests. */
@@ -49,6 +50,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer),
     loginCodes: new LoginCodes(db),
     workspaces: new Workspaces(db),
+    pathRules: new PathRules(db, settings),
     audit: new Audit(db),
     repos: new GitDiskStore(join(config.dataDir, "repos")),
     identity: new LocalIdentity(tokens, sessions, (id) => users.byId(id)),

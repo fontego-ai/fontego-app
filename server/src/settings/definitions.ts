@@ -1,8 +1,8 @@
 // The settings of an instance that an admin can change while it runs: its visible name, how mail goes out, how long
-// sessions last. One list says, for each, its type, its default, and where the server's own config can pin it.
+// sessions last, and the paths workspaces protect or reject unless they have their own. One list says, for each, its type, its default, and where the server's own config can pin it.
 // Settings that need a restart (address, port, data folder, storage...) stay in config.ts.
 
-import type { SettingEntry, SettingValue } from "@fontego/core";
+import { pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
 
 export interface SettingDef {
   key: string;
@@ -27,6 +27,41 @@ const port = (v: SettingValue) => (Number.isInteger(v) && (v as number) > 0 && (
 const days = (v: SettingValue) => ((v as number) > 0 && (v as number) <= 3650 ? null : "a number of days, more than 0 and at most 3650");
 // "Name <address>" or a bare address; the SMTP server has the last word.
 const sender = (v: SettingValue) => (/^[^<>@\s]+@[^<>@\s]+$|<[^<>@\s]+@[^<>@\s]+>$/.test(String(v)) ? null : 'an address, or "Name <address>"');
+
+const patterns = (v: SettingValue) => {
+  for (const p of v as string[]) {
+    const problem = pathPatternError(p);
+    if (problem) return `"${p}": ${problem}`;
+  }
+  return null;
+};
+
+/**
+ * The default path rules: data an admin can change or empty, never something the server knows about. They keep
+ * what instructs people's agents (their instructions, skills, rules and commands) to workspace admins, and keep out
+ * the files that make an agent or editor run code or start servers on its own: Claude Code's settings (hooks), MCP
+ * server lists, OpenCode's config and plugins.
+ */
+const DEFAULT_PROTECTED = [
+  "**/AGENTS.md",
+  "**/CLAUDE.md",
+  "**/.agents/**",
+  "**/.claude/**",
+  "**/.github/copilot-instructions.md",
+  "**/.github/instructions/**",
+  "**/.opencode/**",
+  "**/.cursor/rules/**",
+];
+const DEFAULT_REJECTED = [
+  "**/.claude/settings*.json",
+  "**/.mcp.json",
+  "**/.vscode/mcp.json",
+  "**/.cursor/mcp.json",
+  "**/opencode.json",
+  "**/opencode.jsonc",
+  "**/.opencode/plugin/**",
+  "**/.opencode/plugins/**",
+];
 
 const sessions = (kind: "web" | "cli", what: "idle" | "max"): SettingDef => ({
   key: `sessions.${kind}.${what}Days`,
@@ -98,6 +133,26 @@ export const SETTINGS: SettingDef[] = [
   sessions("web", "max"),
   sessions("cli", "idle"),
   sessions("cli", "max"),
+  {
+    key: "paths.protected",
+    group: "workspaces",
+    type: "list",
+    description: "Paths only a workspace's admins can change, for workspaces without their own list (fontego workspace paths)",
+    default: DEFAULT_PROTECTED,
+    env: "FONTEGO_PATHS_PROTECTED",
+    file: ["paths", "protected"],
+    check: patterns,
+  },
+  {
+    key: "paths.rejected",
+    group: "workspaces",
+    type: "list",
+    description: "Paths nobody can write, because those files would run code on the machines of everyone who syncs, for workspaces without their own list",
+    default: DEFAULT_REJECTED,
+    env: "FONTEGO_PATHS_REJECTED",
+    file: ["paths", "rejected"],
+    check: patterns,
+  },
 ];
 
 export const settingDef = (key: string): SettingDef | undefined => SETTINGS.find((d) => d.key === key);
@@ -108,7 +163,12 @@ const FALSE = new Set(["false", "no", "off", "0"]);
 /** A value as the setting's type, from JSON or from text (the environment, the CLI); throws what is wrong with it. */
 export function parseSetting(def: SettingDef, raw: unknown): SettingValue {
   let v: SettingValue;
-  if (def.type === "number") {
+  if (def.type === "list") {
+    // JSON gives a list; text (the environment, the CLI) is split on commas and new lines. Empty is a list of none.
+    const items = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\n]/) : null;
+    if (!items || items.some((i) => typeof i !== "string")) throw new Error("it needs a list of text");
+    v = [...new Set((items as string[]).map((i) => i.trim()).filter(Boolean))];
+  } else if (def.type === "number") {
     v = typeof raw === "number" ? raw : Number(String(raw).trim());
     if (String(raw).trim() === "" || !Number.isFinite(v)) throw new Error("it needs a number");
   } else if (def.type === "boolean") {

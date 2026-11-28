@@ -167,7 +167,9 @@ export class Settings {
       ? value === null
         ? "(not set)"
         : "(set)"
-      : value === null
+      : Array.isArray(value)
+        ? value.join(", ") || "(none)"
+        : value === null
         ? def.key === "smtp.secure"
           ? "auto (on for port 465)"
           : "-"

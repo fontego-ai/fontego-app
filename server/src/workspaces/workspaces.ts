@@ -17,6 +17,9 @@ export interface WorkspaceRow {
   created_at: string;
   archived: number;
   archived_at: string | null;
+  /** JSON lists of path patterns (paths.ts); null while the workspace uses the instance's default */
+  protected_paths: string | null;
+  rejected_paths: string | null;
 }
 
 export interface WorkspaceFields {

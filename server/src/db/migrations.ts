@@ -172,4 +172,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workspaces ADD COLUMN archived_at TEXT;  -- when a server admin archived it (archived = 1)
   UPDATE workspaces SET archived_at = created_at WHERE archived = 1;
   `,
+  `
+  ALTER TABLE workspaces ADD COLUMN protected_paths TEXT;  -- JSON list of patterns; NULL: the instance's default
+  ALTER TABLE workspaces ADD COLUMN rejected_paths TEXT;
+  `,
 ];

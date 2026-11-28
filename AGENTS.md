@@ -36,7 +36,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `operation.ts` (what an operation declares: its route, access, input, CLI command and handler), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the operations) |
 | `server/src/operations.ts` | Every operation, in one list |
-| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, and the paths each protects or rejects in `paths.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting and moving one file without a copy in `file-operations.ts`, every write through `write.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
@@ -46,7 +46,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 | `web/` | The web app: browse workspaces (read-only for now), sign in with a password, accept an invitation, set a new password, connect the CLI, and the admin pages (`src/admin.ts`), which call the same `/v1/admin` routes as `fontego admin`. `index.html`, `app.css` and `src/` in dependency-free TypeScript. The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML |
 | `core` → `../fontego-cli/core` | `@fontego/core`. It lives in `fontego-cli`; this link makes it part of this Bun workspace, so edits there show up here at once |
 | `Dockerfile`, `compose.yaml` | The server in a container, data in the `/data` volume |
-| `examples/demo/` | A sample workspace with made-up data (a fictional bakery) |
+| `examples/demo/` | A sample workspace with made-up data (a fictional bakery), with a starter `.fontegoignore` (dependencies, caches, temporary and office lock files, local `.env` files) |
 
 ## How to work
 
@@ -94,6 +94,24 @@ restart (address, port, data folder, public URL, storage, identity, file policy)
 
 **Mail:** without SMTP nothing breaks: messages wait in `fontego admin mail outbox`, with their links, for a server
 admin to pass on. The mailer reads the settings on every message, so a change applies to the next one.
+
+**Protected and rejected paths** (`server/src/workspaces/paths.ts`): each workspace has a list of path patterns
+only its admins can write (create, change, move or delete), and a list nobody can write, because such files would run
+code on the machines of everyone who syncs. The server knows nothing of what they are: they are data, the workspace's
+own lists or else the instance's (`paths.protected` and `paths.rejected` in the settings, whose defaults cover agent
+instructions, skills and rules, and hook, MCP and plugin configs). Every write goes through the check, in
+`files/changes.ts`, only for what would really change; a refusal is a 422 naming the path and the pattern, so sync
+sets that file aside and sends the rest. A symlink also counts for what it would bring in below it. Rejected files are
+never handed to sync, so one already in a workspace reaches nobody. A workspace's admins change its protected list;
+its rejected list takes a server admin (`fontego workspace paths ...`). Patterns (`matchPath` in core): whole paths
+from the top, `*` and `?` within a name, `**` for any number of folders, case ignored. Folders a protected symlink
+points to need their own pattern: `.claude/skills` pointing to `.agents/skills` is why `**/.agents/**` is protected.
+
+**Writing one file** (`fontego write`, `rm`, `mv`; `PUT` and `DELETE /files/{path}`, `POST /move`): for agents and
+scripts without a synced copy. Each is a change set of one operation, through `files/write.ts` like every write, so
+secrets, size, protected and rejected paths and archived workspaces all hold, and the change log notes the agent. An
+edit names the version it starts from (`baseHash`, `--base`; without it a write only creates): text changed
+elsewhere meanwhile is merged, a clash fails with 409 and writes nothing, and the hint says how to read it again.
 
 **Archived workspaces:** a server admin can archive a workspace. It leaves everyone's lists and the router refuses
 every write to it (409 `archived`): files, description and members stay as they were, and synced folders keep their

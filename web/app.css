@@ -272,6 +272,9 @@ pre.code .line::before { content: counter(line); display: inline-block; width: 3
 .settings-form { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); }
 .setting { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .setting label code { font-size: 13px; }
+.setting textarea { min-height: 72px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); color: var(--text); font: 13px/1.5 var(--mono); resize: vertical; min-width: 0; }
+.setting textarea:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg-soft); }
+.badge.rejected { color: var(--danger); border-color: var(--danger); }
 .setting input, .setting select { min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; min-width: 0; }
 .setting input:disabled, .setting select:disabled { opacity: 0.7; cursor: not-allowed; background: var(--bg-soft); }
 .setting-hint { grid-column: 2 / 4; margin: 0; }

@@ -1,7 +1,7 @@
 // The admin pages, for server admins: what `fontego admin ...` does, in the browser. Every button calls the same route
 // as its CLI command, so nothing here is web-only.
 
-import type { InvitationResult, SettingEntry, SettingValue, UserSummary } from "../../core/src/types.ts";
+import type { InvitationResult, PathRule, SettingEntry, SettingValue, UserSummary } from "../../core/src/types.ts";
 import { api, ApiError } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
 
@@ -202,7 +202,7 @@ async function sessions(): Promise<HTMLElement> {
   );
 }
 
-let editing: { slug: string; what: "edit" | "members" | "delete" } | null = null;
+let editing: { slug: string; what: "edit" | "members" | "delete" | "paths" } | null = null;
 
 async function workspaces(host: AdminHost): Promise<HTMLElement> {
   const list = await api.admin.workspaces();
@@ -262,6 +262,47 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
       ),
       add,
     );
+  } else if (open && editing?.what === "paths") {
+    const rules = await api.admin.paths(open.slug);
+    const own = (kind: PathRule["kind"]) => rules.some((r) => r.kind === kind && r.from === "workspace");
+    const add = form(
+      async (d) => {
+        const kind = d.kind as PathRule["kind"];
+        await api.admin.setPath(open.slug, kind, d.pattern!, true);
+        return `${d.pattern} is ${kind} in ${open.slug}.`;
+      },
+      [
+        field("Kind", h("select", { name: "kind" }, h("option", { value: "protected" }, "Protected: only its admins write it"), h("option", { value: "rejected" }, "Rejected: nobody writes it"))),
+        field("Pattern", input("pattern", { required: true, placeholder: "**/AGENTS.md" })),
+      ],
+      "Add",
+    );
+    detail = section(
+      `Paths of ${open.slug}`,
+      h(
+        "p",
+        { class: "muted small" },
+        "Protected paths can only be written by the workspace's admins; rejected ones by nobody, because they could run code on the machines of everyone who syncs. A workspace follows the instance's lists (Settings) until it has its own.",
+      ),
+      table(
+        ["Kind", "Pattern", "From", ""],
+        rules.map((r) => [
+          h("span", { class: `badge ${r.kind}` }, r.kind === "protected" ? "Protected" : "Rejected"),
+          h("code", {}, r.pattern),
+          r.from === "workspace" ? "This workspace" : "Instance default",
+          button("Remove", async () => (await api.admin.setPath(open.slug, r.kind, r.pattern, false), `${r.pattern} is no longer ${r.kind} in ${open.slug}.`), true),
+        ]),
+        "Nothing protected or rejected.",
+      ),
+      add,
+      own("protected") || own("rejected")
+        ? h(
+            "div",
+            { class: "actions" },
+            button("Back to the instance's lists", async () => (await api.admin.resetPaths(open.slug), `${open.slug} follows the instance's lists again.`)),
+          )
+        : null,
+    );
   } else if (open && editing?.what === "delete" && open.archivedAt) {
     const confirmField = input("confirm", { required: true, placeholder: open.slug, "aria-label": `Type ${open.slug} to confirm` });
     const f = form(
@@ -280,8 +321,8 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
       f,
     );
   }
-  const labels = { edit: "Edit", members: "Members", delete: "Delete…" };
-  const toggle = (slug: string, what: "edit" | "members" | "delete") =>
+  const labels = { edit: "Edit", members: "Members", paths: "Paths", delete: "Delete…" };
+  const toggle = (slug: string, what: "edit" | "members" | "delete" | "paths") =>
     button(
       editing?.slug === slug && editing.what === what ? "Close" : labels[what],
       async () => {
@@ -325,7 +366,7 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
           w.updatedAt ? relativeTime(w.updatedAt) : "never",
           w.archivedAt
             ? h("div", { class: "actions" }, unarchive(w.slug), toggle(w.slug, "delete"))
-            : h("div", { class: "actions" }, toggle(w.slug, "edit"), toggle(w.slug, "members"), archive(w.slug)),
+            : h("div", { class: "actions" }, toggle(w.slug, "edit"), toggle(w.slug, "members"), toggle(w.slug, "paths"), archive(w.slug)),
         ]),
         "No workspaces yet.",
       ),
@@ -411,6 +452,11 @@ const GROUPS: Array<[SettingEntry["group"], string, string]> = [
   ["general", "General", ""],
   ["mail", "Mail", "How invitations and password links go out. Without an SMTP server they wait in Mail for you to pass on."],
   ["sessions", "Sessions", "How long a signed-in browser or CLI lasts. Shorter limits apply to open sessions at once."],
+  [
+    "workspaces",
+    "Workspace paths",
+    "For workspaces without their own lists. One pattern per line: **/AGENTS.md is every AGENTS.md, .claude/** everything under .claude; case doesn't count.",
+  ],
 ];
 
 function whereFrom(e: SettingEntry): string {
@@ -420,14 +466,20 @@ function whereFrom(e: SettingEntry): string {
 }
 
 /** The text in a field for a value; a secret is never filled in. */
-const asText = (e: SettingEntry) => (e.secret || e.value === null ? "" : String(e.value));
+const asText = (e: SettingEntry) => (e.secret || e.value === null ? "" : Array.isArray(e.value) ? e.value.join("\n") : String(e.value));
+
+/** A list typed one item per line. */
+const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
 function settingsForm(entries: SettingEntry[]): HTMLFormElement {
-  const controls = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  const controls = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
   const rows = entries.map((e) => {
     const id = `setting-${e.key.replace(/\W/g, "-")}`;
-    let control: HTMLInputElement | HTMLSelectElement;
-    if (e.type === "boolean") {
+    let control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    if (e.type === "list") {
+      control = h("textarea", { id, name: e.key, rows: String(Math.min(Math.max(asText(e).split("\n").length, 3), 12)), spellcheck: "false" });
+      control.value = asText(e);
+    } else if (e.type === "boolean") {
       control = h(
         "select",
         { id, name: e.key },
@@ -480,6 +532,10 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
         if (e.secret) {
           if (!typed) continue;
           await api.admin.setSetting(e.key, typed);
+        } else if (e.type === "list") {
+          // Empty is a list of none; Reset goes back to the default.
+          if (lines(typed).join("\n") === asText(e)) continue;
+          await api.admin.setSetting(e.key, lines(typed));
         } else if (typed === asText(e)) {
           continue;
         } else if (typed === "") {

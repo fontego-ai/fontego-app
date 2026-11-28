@@ -15,6 +15,7 @@ import type {
   Me,
   Member,
   OutboxMessage,
+  PathRule,
   SearchHit,
   SettingEntry,
   SettingValue,
@@ -100,6 +101,10 @@ export const api = {
     archive: (slug: string) => call<WorkspaceInfo>("PUT", `/v1/admin/workspaces/${enc(slug)}/archived`),
     unarchive: (slug: string) => call<WorkspaceInfo>("DELETE", `/v1/admin/workspaces/${enc(slug)}/archived`),
     deleteWorkspace: (slug: string, confirm: string) => call<{ deleted: string }>("DELETE", `/v1/admin/workspaces/${enc(slug)}`, { confirm }),
+    paths: (slug: string) => call<{ rules: PathRule[] }>("GET", `/v1/workspaces/${enc(slug)}/paths`).then((r) => r.rules),
+    setPath: (slug: string, kind: PathRule["kind"], pattern: string, on: boolean) =>
+      call<{ rules: PathRule[] }>(on ? "PUT" : "DELETE", `/v1/workspaces/${enc(slug)}/paths/${kind}/${encPath(pattern)}`),
+    resetPaths: (slug: string, kind?: PathRule["kind"]) => call<{ rules: PathRule[] }>("DELETE", `/v1/workspaces/${enc(slug)}/paths${kind ? `?kind=${kind}` : ""}`),
     settings: () => call<{ settings: SettingEntry[] }>("GET", "/v1/admin/settings").then((r) => r.settings),
     setSetting: (key: string, value: SettingValue) => call<SettingEntry>("PUT", `/v1/admin/settings/${enc(key)}`, { value }),
     resetSetting: (key: string) => call<SettingEntry>("DELETE", `/v1/admin/settings/${enc(key)}`),

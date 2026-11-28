@@ -19,6 +19,7 @@ import { ApiError, badRequest } from "../errors.ts";
 import { mergeText } from "../git.ts";
 import { checkFile, type Policy } from "../policy.ts";
 import { StaleHeadError, type Entry, type RepoStore, type WriteChange } from "../storage/types.ts";
+import type { PathGuard } from "../workspaces/paths.ts";
 
 const MODES: readonly string[] = FILE_MODES;
 
@@ -83,7 +84,7 @@ interface Plan {
   merged: Set<string>;
 }
 
-async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy): Promise<Plan> {
+async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy, guard: PathGuard): Promise<Plan> {
   const changes = new Map<string, WriteChange>();
   const conflicts: Conflict[] = [];
   const merged = new Set<string>();
@@ -95,7 +96,9 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
     touched.add(p);
   };
 
+  // The workspace's protected and rejected paths, checked only for what would really change.
   const preparePut = async (path: string, bytes: Uint8Array, mode: string) => {
+    guard(path, "write", mode === "120000");
     const violation = checkFile(path, bytes, policy);
     if (violation) throw new ApiError(422, violation.code, violation.message, violation.hint, { path });
     if (mode === "120000") checkSymlink(path, bytes);
@@ -166,6 +169,7 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
         conflicts.push({ path, reason: "changed", currentHash: current.hash, message: `${path} changed since you read it.` });
         continue;
       }
+      guard(path, "remove", current.mode === "120000");
       changes.set(path, { kind: "delete", path });
     } else if (op.op === "move") {
       const from = asPath(op.from, "move (from)");
@@ -186,6 +190,7 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
         conflicts.push({ path: to, reason: "exists", currentHash: dest.type === "blob" ? dest.hash : null, message: `${to} already exists.` });
         continue;
       }
+      guard(from, "remove", current.mode === "120000");
       const bytes = await store.readBlob(ws, current.hash);
       changes.set(from, { kind: "delete", path: from });
       await preparePut(to, bytes, current.mode);
@@ -227,6 +232,7 @@ export async function applyChangeSet(
   author: Author,
   trailers: Record<string, string>,
   policy: Policy,
+  guard: PathGuard = () => {},
 ): Promise<ChangeSetResult> {
   return queue.run(ws, async () => {
     for (let attempt = 0; ; attempt++) {
@@ -237,7 +243,7 @@ export async function applyChangeSet(
           throw new ApiError(409, "unknown_base", `baseCommit ${req.baseCommit} is not in this workspace.`, "Sync again and resend your changes.");
         }
       }
-      const p = await plan(store, ws, head, req, policy);
+      const p = await plan(store, ws, head, req, policy, guard);
       if (p.conflicts.length) {
         throw new ApiError(409, "conflict", `${p.conflicts.length} file(s) conflict; nothing was written.`, "Read the current versions, merge, and send again.", {
           head,
