@@ -4,43 +4,10 @@
 // hundred requests at once would take gigabytes and could bring down the machine the server shares. So every hash and
 // check waits its turn in one gate: a few run at once, a bounded queue waits, and beyond that the server answers 503.
 
-import { ApiError } from "../errors.ts";
+import { WorkGate } from "../work-gate.ts";
 
-export class PasswordGate {
-  private running = 0;
-  private readonly waiting: Array<() => void> = [];
-
-  constructor(
-    /** How many hashes or checks run at once */
-    readonly concurrency = 2,
-    /** How many more may wait for a turn before the server says it is busy */
-    readonly queue = 64,
-  ) {}
-
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.running >= this.concurrency) {
-      if (this.waiting.length >= this.queue) {
-        throw new ApiError(503, "busy", "Too many sign-ins at once. Try again in a moment.");
-      }
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
-    } else this.running++;
-    try {
-      return await fn();
-    } finally {
-      // Hand the turn straight to the next one in line, or give it back.
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.running--;
-    }
-  }
-
-  /** For tests and the health of the server: how many run and how many wait. */
-  get load() {
-    return { running: this.running, waiting: this.waiting.length };
-  }
-}
-
-export const passwordGate = new PasswordGate();
+/** Each Argon2id hash or check: two at a time, 64 waiting. */
+export const passwordGate = new WorkGate(2, 64, "Too many sign-ins at once. Try again in a moment.");
 
 export function hashPassword(password: string): Promise<string> {
   return passwordGate.run(() => Bun.password.hash(password, { algorithm: "argon2id" }));

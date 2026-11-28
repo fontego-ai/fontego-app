@@ -66,7 +66,7 @@ describe("the last change of each entry", () => {
       date: expect.any(String),
       subject: "Start",
       author: { name: "Ana", email: "ana@example.org" },
-      by: { user: { id: ana.id, name: "Ana", email: "ana@example.org" }, agent: null, client: "api", credential: { type: "token", id: expect.any(Number), kind: "person", label: "test" } },
+      by: { user: { id: ana.id, name: "Ana", email: "ana@example.org", photoUrl: null }, agent: null, client: "api", credential: { type: "token", id: expect.any(Number), kind: "person", label: "test" } },
     });
     const clients = await tree("&path=clients");
     expect(lastOf(clients)).toEqual({ "clients/a": "Update client a", "clients/b": "Start" });

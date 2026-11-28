@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import type { Accounts } from "./accounts/accounts.ts";
 import type { People } from "./accounts/people.ts";
+import type { Photos } from "./accounts/photos.ts";
 import type { HistoryIndex } from "./activity/history.ts";
 import type { Tokens } from "./accounts/tokens.ts";
 import type { Users } from "./accounts/users.ts";
@@ -36,6 +37,8 @@ export interface Context {
   accounts: Accounts;
   /** Who sees whom: the directory, one person, a workspace's members */
   people: People;
+  /** Each person's photo, with their account */
+  photos: Photos;
   loginCodes: LoginCodes;
   /** Signed-in browsers and CLIs, and how long they last */
   sessions: Sessions;

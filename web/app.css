@@ -182,6 +182,13 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); text-decoration
 .avatar .icon { width: 15px; height: 15px; stroke-width: 1.6; }
 .avatar.lg { width: 56px; height: 56px; }
 .avatar.lg .icon { width: 32px; height: 32px; stroke-width: 1.4; }
+.avatar img, .avatar canvas { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+/* Your account › Photo: the photo (or the silhouette) and what to do with it; a file input under a button */
+.photo-pick { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
+.photo-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.file-button { position: relative; overflow: hidden; }
+.file-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .person-cell { display: flex; align-items: center; gap: 10px; }
 .person-cell > div { min-width: 0; }
 .agent-mark { display: inline-flex; align-items: center; gap: 4px; }

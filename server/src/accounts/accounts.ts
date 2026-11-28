@@ -15,6 +15,7 @@ import { addressKey } from "../http/client-ip.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { linkUrl, type Links } from "./links.ts";
 import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
+import { photoUrl, type Photos } from "./photos.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import type { Tokens } from "./tokens.ts";
 import { EmailTaken, type UserRow, type Users } from "./users.ts";
@@ -33,8 +34,18 @@ export function accountStatus(a: { disabled: boolean; hasPassword: boolean; invi
 }
 
 /** An account as server admins see it, from its row and its status. */
-export function userSummary(u: Pick<UserRow, "id" | "email" | "name" | "is_admin" | "disabled" | "last_active_at">, status: AccountStatus): UserSummary {
-  return { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1, disabled: u.disabled === 1, status, lastActiveAt: u.last_active_at };
+/** An account as server admins see it: they see every photo, a disabled account's too. */
+export function userSummary(u: Pick<UserRow, "id" | "email" | "name" | "is_admin" | "disabled" | "last_active_at" | "photo">, status: AccountStatus): UserSummary {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    isAdmin: u.is_admin === 1,
+    disabled: u.disabled === 1,
+    status,
+    lastActiveAt: u.last_active_at,
+    photoUrl: photoUrl(u.id, u.photo),
+  };
 }
 
 export class Accounts {
@@ -52,6 +63,7 @@ export class Accounts {
     private readonly sessions: Sessions,
     private readonly links: Links,
     private readonly mailer: Mailer,
+    private readonly photos: Photos,
   ) {}
 
   status(u: UserRow): AccountStatus {
@@ -218,15 +230,16 @@ export class Accounts {
     return this.summary(this.users.byId(u.id)!);
   }
 
-  // --- a server admin changes someone's name or email ---
+  // --- a server admin changes someone's name or email, or takes their photo away ---
 
   /**
-   * Changes someone's name, their email, or both. The email is what they sign in with, so when it really changes
-   * (not just its capitals): another account with it is a 409; every one-time link sent to the old address stops
-   * working; both addresses get a notice; and an invitation that was waiting goes again, to the new address, in place
-   * of its notice. Sessions and tokens stay open: the person is the same, and proves it with their password.
+   * Changes someone's name, their email, or both, and may take their photo away (`photo: null`; only its owner puts
+   * one). The email is what they sign in with, so when it really changes (not just its capitals): another account
+   * with it is a 409; every one-time link sent to the old address stops working; both addresses get a notice; and an
+   * invitation that was waiting goes again, to the new address, in place of its notice. Sessions and tokens stay open:
+   * the person is the same, and proves it with their password.
    */
-  async edit(ref: string, change: { name?: string; email?: string }, by: Principal): Promise<AccountEdit> {
+  async edit(ref: string, change: { name?: string; email?: string; photo?: null }, by: Principal): Promise<AccountEdit> {
     const u = this.user(ref);
     const email = change.email?.trim();
     const moves = email !== undefined && email.toLowerCase() !== u.email.toLowerCase();
@@ -236,6 +249,7 @@ export class Accounts {
         if (change.name !== undefined && change.name !== u.name) this.users.setName(u.id, change.name);
         if (email !== undefined && email !== u.email) this.users.setEmail(u.id, email);
         if (moves) this.links.revokeAll(u.id);
+        if (change.photo === null) this.photos.remove(u.id);
       });
     } catch (e) {
       if (e instanceof EmailTaken) {

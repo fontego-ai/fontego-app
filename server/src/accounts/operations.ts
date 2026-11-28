@@ -5,6 +5,8 @@ import {
   CreateUserBody,
   InviteBody,
   PasswordResetBody,
+  PHOTO_LIMITS,
+  PhotoQuery,
   UpdateMeBody,
   UpdateUserBody,
   UseLinkBody,
@@ -15,9 +17,14 @@ import {
   type PersonDetail,
   type CommandArg,
 } from "@fontego/core";
+import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import type { Principal } from "../identity.ts";
+import { notifyLive } from "../live/live.ts";
 import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
+import { photoFromBase64 } from "./images.ts";
+import { photoUrl } from "./photos.ts";
 
 /** Someone in a path: their email or, as the web app sends, their id (Users.find) */
 export const PERSON_ARG = { name: "EMAIL", to: "path.person", description: "Their email (or their id)" } as const;
@@ -30,6 +37,17 @@ export const PERSON = personFrom("/people", "people", "{name}");
 
 /** An account, picked from all of the server's: for server admins */
 export const USER = personFrom("/admin/users", "users", "{name} · {status}");
+
+/** Who you are, as GET and PATCH /me answer it: your account as it is now, with its photo */
+function meOf(ctx: Context, me: Principal): Me {
+  const u = ctx.users.byId(me.user.id)!;
+  return { user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1, photoUrl: photoUrl(u.id, u.photo) }, credential: me.credential };
+}
+
+/** A name or a photo changed: who is here shows it now, not at the next sweep */
+const presenceAgain = (ctx: Context) => notifyLive(() => ctx.live.presence.sweep());
+
+const NO_ONE = (ref: string) => notFound(`No one with the email or id "${ref}" here.`, "`fontego people` lists everyone with an account here.");
 
 /** What an admin sees after sending someone a link: sent by mail, or the link to pass on. */
 export const invitationOutput: CommandOutput = {
@@ -59,34 +77,53 @@ export const accountOperations = [
           lines: [
             '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind} {credential.type} "{credential.label}"{credential.expiresAt|if: · ends }{credential.expiresAt|datetime}',
             "name: {user.name|dash}",
+            "photo: {user.photoUrl|if:yes|dash}",
           ],
         },
       },
     },
     answers: answer<Me>(),
-    handler: ({ me }) => ({ user: me.user, credential: me.credential }),
+    handler: ({ ctx, me }) => meOf(ctx, me),
   }),
 
   operation({
     method: "PATCH",
     path: "/me",
-    summary: "Change your own name, as others see it; your email is changed by a server admin",
+    summary:
+      "Change your own name or photo, as others see them; a photo is the image file's bytes in base64 (PNG, JPEG or WebP; the server keeps the square in the middle, without what the file carries inside), null removes it. Your email is changed by a server admin",
     access: "user",
     body: UpdateMeBody,
     cli: {
       command: {
         name: "account set",
-        summary: "Change your name, as others see it",
+        summary: "Change your name or your photo, as others see them",
         group: "Account",
-        flags: [{ name: "name", type: "string", to: "body.name", value: "NAME", description: "Your name: not empty, at most 200 characters" }],
-        output: { kind: "message", text: "Your name on {$url} is {user.name} now." },
+        flags: [
+          { name: "name", type: "string", to: "body.name", value: "NAME", description: "Your name: not empty, at most 200 characters" },
+          {
+            name: "photo",
+            type: "string",
+            to: "body.photo",
+            value: "FILE",
+            file: { maxBytes: PHOTO_LIMITS.maxBytes },
+            unset: "none",
+            description: `A PNG, JPEG or WebP of at most ${PHOTO_LIMITS.maxBytes / 1024 / 1024} MB: the square in the middle is kept, without where it was taken or anything else it carries; none removes yours`,
+          },
+        ],
+        output: { kind: "record", lines: ["Saved your account on {$url}.", "name: {user.name|dash}", "photo: {user.photoUrl|if:yes|dash}"] },
       },
     },
     answers: answer<Me>(),
-    handler: ({ ctx, me, body }) => {
-      if (body.name !== undefined) ctx.users.setName(me.user.id, body.name);
-      const u = ctx.users.byId(me.user.id)!;
-      return { user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 }, credential: me.credential };
+    handler: async ({ ctx, me, body }) => {
+      // The photo is read first: if it is refused, nothing changes.
+      const photo = typeof body.photo === "string" ? await photoFromBase64(body.photo) : body.photo;
+      ctx.users.atomically(() => {
+        if (body.name !== undefined) ctx.users.setName(me.user.id, body.name);
+        if (photo === null) ctx.photos.remove(me.user.id);
+        else if (photo) ctx.photos.set(me.user.id, photo);
+      });
+      presenceAgain(ctx);
+      return meOf(ctx, me);
     },
   }),
 
@@ -135,7 +172,7 @@ export const accountOperations = [
         output: {
           kind: "record",
           lines: [
-            "{email}{name|if: · }{name}{isAdmin|if: · server admin}",
+            "{email}{name|if: · }{name}{isAdmin|if: · server admin}{photoUrl|if: · has a photo}",
             "{status|if:account }{status}{lastActiveAt|if: · last active }{lastActiveAt|datetime}",
             "workspaces: {workspaces|join:slug|dash}",
             "{sessions.0.id|if:signed in on: }{sessions|join:label}",
@@ -146,8 +183,45 @@ export const accountOperations = [
     answers: answer<PersonDetail>(),
     handler: ({ ctx, me, params }) => {
       const p = ctx.people.get(me, params.person);
-      if (!p) throw notFound(`No one with the email or id "${params.person}" here.`, "`fontego people` lists everyone with an account here.");
+      if (!p) throw NO_ONE(params.person);
       return p;
+    },
+  }),
+
+  operation({
+    method: "GET",
+    path: "/people/{person}/photo",
+    summary:
+      "Someone's photo, a WebP square, for whoever sees them (a disabled account's, only a server admin). With ?v= the version their photoUrl gives, it can be kept for good",
+    access: "user",
+    query: PhotoQuery,
+    // Like presence: a page of people would otherwise log one row per face
+    log: false,
+    cli: {
+      command: {
+        name: "people photo",
+        summary: "Someone's photo, to save it: fontego people photo EMAIL > photo.webp",
+        group: "People",
+        args: [PERSON],
+        output: { kind: "raw", meta: { type: "content-type", version: "x-photo-version" } },
+      },
+    },
+    handler: ({ ctx, me, params, query, req }) => {
+      const who = ctx.people.find(me, params.person);
+      if (!who) throw NO_ONE(params.person);
+      const photo = ctx.photos.get(who.id);
+      if (!photo) throw notFound(`${who.name || who.email} has no photo.`, "Each person puts their own: in Your account, or with `fontego account set --photo FILE`.");
+      const etag = `"${photo.version}"`;
+      const headers = {
+        "content-type": photo.type,
+        etag,
+        "x-photo-version": photo.version,
+        // Its address changes with the photo: asked by the version of now, it never changes
+        "cache-control": query.v === photo.version ? "private, max-age=31536000, immutable" : "private, no-cache",
+      };
+      const known = (req.headers.get("if-none-match") ?? "").split(",").map((t) => t.trim().replace(/^W\//, ""));
+      if (known.includes(etag)) return new Response(null, { status: 304, headers });
+      return new Response(photo.bytes, { headers });
     },
   }),
 
@@ -228,24 +302,27 @@ export const accountOperations = [
     method: "PATCH",
     path: "/admin/users/{person}",
     summary:
-      "Change someone's name or email. A new email is what they sign in with: links sent to the old one stop working, both addresses get a notice (or the new one a new invitation), and their sessions stay open",
+      "Change someone's name or email, or remove their photo (null; only its owner puts one). A new email is what they sign in with: links sent to the old one stop working, both addresses get a notice (or the new one a new invitation), and their sessions stay open",
     access: "serverAdmin",
     body: UpdateUserBody,
     cli: {
       command: {
         name: "admin users edit",
-        summary: "Change someone's name or email (what they sign in with)",
+        summary: "Change someone's name or email (what they sign in with), or remove their photo",
         group: "Server admin",
         admin: true,
         args: [USER],
         flags: [
           { name: "name", type: "string", to: "body.name", value: "NAME", description: "Their name, as others see it" },
           { name: "email", type: "string", to: "body.email", value: "EMAIL", description: "The address they sign in with from now on" },
+          // NONE, not none, as its usage: CLIs from before `unset` take only capitals there, and keep the whole command
+          { name: "photo", type: "string", to: "body.photo", value: "NONE", unset: "none", description: "none removes their photo; only they can put one" },
         ],
         output: {
           kind: "record",
           lines: [
             "Saved: {user.email}{user.name|if: · }{user.name}",
+            "{$photo|map:none=Their photo is removed; only they can put one again.,NONE=Their photo is removed; only they can put one again.}",
             "{emailChange.previous|if:It was }{emailChange.previous}{emailChange.previous|if:. Links sent there stopped working; their sessions and tokens stay open.}",
             "{emailChange.previousNotice.status|if:Mail to the old address: }{emailChange.previousNotice.status}{emailChange.previousNotice.reason|if: (}{emailChange.previousNotice.reason}{emailChange.previousNotice.reason|if:)}",
             "{emailChange.newAddress.kind|map:notice=Mail to the new address: ,invitation=New invitation to the new address: }{emailChange.newAddress.delivery.status}{emailChange.newAddress.delivery.reason|if: (}{emailChange.newAddress.delivery.reason}{emailChange.newAddress.delivery.reason|if:)}{emailChange.newAddress.expiresAt|if:, valid until }{emailChange.newAddress.expiresAt|datetime}{emailChange.newAddress.expiresAt|if: UTC}",
@@ -256,7 +333,11 @@ export const accountOperations = [
       },
     },
     answers: answer<AccountEdit>(),
-    handler: ({ ctx, me, params, body }) => ctx.accounts.edit(params.person, body, me),
+    handler: async ({ ctx, me, params, body }) => {
+      const edited = await ctx.accounts.edit(params.person, body, me);
+      presenceAgain(ctx);
+      return edited;
+    },
   }),
 
   operation({

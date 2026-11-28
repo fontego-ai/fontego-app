@@ -6,6 +6,7 @@ import { Accounts } from "./accounts/accounts.ts";
 import { HistoryIndex } from "./activity/history.ts";
 import { Links } from "./accounts/links.ts";
 import { People } from "./accounts/people.ts";
+import { Photos } from "./accounts/photos.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
@@ -39,6 +40,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const db = openDatabase(join(config.dataDir, "gate.db"));
   const users = new Users(db);
+  const photos = new Photos(db);
   const tokens = new Tokens(db);
   const outbox = new Outbox(db);
   const settings = new Settings(db, config.pinned, users);
@@ -58,8 +60,9 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     sessions,
     policies,
     oauth: new OAuth(db, sessions),
-    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer),
+    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer, photos),
     people: new People(db, sessions),
+    photos,
     loginCodes: new LoginCodes(db),
     workspaces,
     pathRules: new PathRules(db, settings),

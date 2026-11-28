@@ -62,11 +62,20 @@ keychain, or to `credentials.json` (mode 0600) where there is none.
 ```sh
 fontego account                         # who you are here, and the session or token in use; the same as whoami
 fontego account set --name "Ana Ruiz"   # your name, as others see it
+fontego account set --photo me.jpg      # your photo, beside your name; --photo none removes it
 fontego account sessions                # where you are signed in: each browser and CLI, this one marked
 fontego account sessions close ID       # sign one of them out, at once
 fontego people                          # everyone with an account here, and the workspaces you share
 fontego people show ana@example.org     # one person
+fontego people photo ana@example.org > ana.webp   # their photo, if they have one
 ```
+
+**Your photo** is optional: without one, an empty silhouette shows where it goes, never your initials. It can be a
+PNG, a JPEG or a WebP of up to 20 MB and 50 megapixels (an SVG never, since it can carry code). The server keeps the
+square in the middle of it, 256 pixels a side, upright, and nothing else the file carried: where it was taken, the
+camera and any other data inside are gone. Everyone signed in here sees it beside your name: in People, a workspace's
+members, its changes and who is in it. The changes of your agents keep the agent's mark, not your photo. In the web
+app, Your account shows the square before you save it.
 
 Closing the session this CLI uses signs it out: the next command asks you to sign in again. Your email is what you
 sign in with, so only a server admin changes it ([People and accounts](/admin/people/)). Wherever a command names a

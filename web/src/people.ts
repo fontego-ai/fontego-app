@@ -74,11 +74,22 @@ function personActions(page: Page, p: Person): HTMLButtonElement[] {
 
 const nameOf = (p: Person) => p.name || p.email;
 
+/** A server admin takes someone's photo away (never puts one): on their page, not in the list */
+function removePhoto(page: Page, p: Person): HTMLButtonElement | null {
+  if (!p.photoUrl) return null;
+  return actionButton(page, "Remove photo", async () => {
+    await api.admin.editUser(p.id, { photo: null });
+    forgetPeople();
+    if (p.id === page.me.user.id) page.setMe(await api.me());
+    return `${p.email}'s photo is removed. Only they can put one again.`;
+  });
+}
+
 function personCell(page: Page, p: Person): HTMLElement {
   return h(
     "div",
     { class: "person-cell" },
-    avatar(),
+    avatar(p),
     h(
       "div",
       {},
@@ -329,7 +340,7 @@ export async function renderPerson(page: Page, id: number) {
       "div",
       { class: "person-head" },
       h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: hrefs.people() }, "People"), h("span", { class: "sep" }, "/"), nameOf(p)),
-      h("div", { class: "person-cell" }, avatar("lg"), h("div", {}, h("h1", {}, nameOf(p)), p.name ? h("div", { class: "muted" }, p.email) : null)),
+      h("div", { class: "person-cell" }, avatar(p, "lg"), h("div", {}, h("h1", {}, nameOf(p)), p.name ? h("div", { class: "muted" }, p.email) : null)),
       h(
         "div",
         { class: "badges" },
@@ -337,7 +348,7 @@ export async function renderPerson(page: Page, id: number) {
         p.isAdmin ? h("span", { class: "badge" }, "Server admin") : null,
         p.lastActiveAt ? h("span", { class: "muted small" }, `Last active ${relativeTime(p.lastActiveAt)}`) : null,
       ),
-      admin ? h("div", { class: "actions" }, personActions(page, p)) : null,
+      admin ? h("div", { class: "actions" }, removePhoto(page, p), personActions(page, p)) : null,
     ),
     takeNotice(),
     h(

@@ -16,6 +16,10 @@ disabled), when it last used Fontego, all its workspaces and where it is signed 
 Whoever reads a workspace sees its members' status and last activity too (`fontego members WORKSPACE`). Last activity
 is kept to the minute.
 
+A person's photo goes with them: whoever sees them sees it. A disabled account's, only a server admin, in People;
+where a workspace shows its members, its changes and who is in it, a disabled account shows the empty silhouette to
+everyone.
+
 ## Invite someone
 
 ```sh
@@ -57,6 +61,19 @@ The email is what they sign in with. A new one:
 Changing only its capitals changes how it is written, nothing else. The history keeps the address each commit was
 written with; what ties a commit to a person is their id, which every commit the server writes carries (`User-Id`).
 People change their own name in Your account, or with `fontego account set --name`.
+
+## Someone's photo
+
+Each person puts their own photo, in Your account or with `fontego account set --photo FILE`. A server admin can take
+one away, on the person's page in the web app or with:
+
+```sh
+fontego admin users edit ana@example.org --photo none
+```
+
+but never put one. They aren't told by mail: they see the silhouette in its place. Photos live in the server's
+database with the accounts (the square the server made, 256 pixels in WebP, some 10 KB each), so a backup of
+`gate.db` carries them; deleting an account deletes its photo.
 
 Every command here takes someone's email or their id.
 

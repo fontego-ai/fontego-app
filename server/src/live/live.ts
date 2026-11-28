@@ -3,6 +3,7 @@
 
 import type { Context } from "../context.ts";
 import type { Principal } from "../identity.ts";
+import { photoUrl } from "../accounts/photos.ts";
 import type { Users } from "../accounts/users.ts";
 import type { Workspaces } from "../workspaces/workspaces.ts";
 import { LiveBus } from "./bus.ts";
@@ -26,7 +27,7 @@ export function createLive(deps: { workspaces: Workspaces; users: Users; isOpen:
     isOpen,
     person: (id) => {
       const u = users.byId(id);
-      return u && !u.disabled ? { id: u.id, name: u.name, email: u.email } : null;
+      return u && !u.disabled ? { id: u.id, name: u.name, email: u.email, photoUrl: photoUrl(u.id, u.photo) } : null;
     },
   });
   const streams = new Streams(bus, { readers: (slug) => workspaces.readerIds(slug), isOpen }, (me) => ({ presence: presence.visibleTo(me.user.id) }));

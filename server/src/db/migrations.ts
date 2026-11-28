@@ -261,4 +261,16 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workspaces ADD COLUMN icon TEXT;                         -- a name of core's icons.ts, or NULL for none
   ALTER TABLE workspaces ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';   -- JSON: its tags as kept (normalizeTag), in order
   `,
+  `
+  -- Each person's photo (accounts/photos.ts): the square the server made of what they sent, in WebP. Its version (the
+  -- start of its SHA-256) goes with the account, so whatever reads accounts knows where it is without another query;
+  -- the bytes stay apart, so reading accounts never carries images.
+  ALTER TABLE users ADD COLUMN photo TEXT;
+  CREATE TABLE photos (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    type        TEXT NOT NULL,                   -- image/webp
+    bytes       BLOB NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  `,
 ];

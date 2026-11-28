@@ -135,7 +135,7 @@ describe("who sees whom", () => {
     const byEmail = await s.call(ana.token, "GET", "/v1/people/cy@example.org");
     expect(byId.status).toBe(200);
     expect(byId.data).toEqual(byEmail.data);
-    expect(byId.data).toEqual({ id: cy.id, email: "cy@example.org", name: "Cy", isAdmin: false, workspaces: [{ slug: "alpha", name: "ALPHA", role: "reader" }] });
+    expect(byId.data).toEqual({ id: cy.id, email: "cy@example.org", name: "Cy", isAdmin: false, photoUrl: null, workspaces: [{ slug: "alpha", name: "ALPHA", role: "reader" }] });
     expect((await s.call(ana.token, "GET", "/v1/people/CY@example.org")).data.id).toBe(cy.id);
 
     const disabled = await s.call(ana.token, "GET", `/v1/people/${dee.id}`);

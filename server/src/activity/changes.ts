@@ -8,6 +8,7 @@
 
 import type { Database } from "bun:sqlite";
 import type { ChangeBy, CommandDetails, Commit, CommitFile, LastChange } from "@fontego/core";
+import { sharedPhotoUrl } from "../accounts/photos.ts";
 import { writerOf } from "../files/write.ts";
 
 /** What the change log says of a commit the gate wrote. */
@@ -75,15 +76,15 @@ export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
       if (writer.tokenId !== null) tokenIds.add(writer.tokenId);
     } else if (authorEmail) emails.add(authorEmail.toLowerCase());
   }
-  type User = { id: number; name: string; email: string };
+  type User = { id: number; name: string; email: string; photo: string | null; disabled: number };
   const byId = new Map<number, User>();
   const byEmail = new Map<string, User>();
   for (const ids of slices([...userIds])) {
-    for (const u of db.query(`SELECT id, name, email FROM users WHERE id IN (${marks(ids.length)})`).all(...ids) as User[]) byId.set(u.id, u);
+    for (const u of db.query(`SELECT id, name, email, photo, disabled FROM users WHERE id IN (${marks(ids.length)})`).all(...ids) as User[]) byId.set(u.id, u);
   }
   // users.email ignores case, so IN does too
   for (const list of slices([...emails])) {
-    for (const u of db.query(`SELECT id, name, email FROM users WHERE email IN (${marks(list.length)})`).all(...list) as User[]) byEmail.set(u.email.toLowerCase(), u);
+    for (const u of db.query(`SELECT id, name, email, photo, disabled FROM users WHERE email IN (${marks(list.length)})`).all(...list) as User[]) byEmail.set(u.email.toLowerCase(), u);
   }
   type Cred = { id: number; kind: "web" | "cli" | "person" | "agent"; label: string };
   const sessions = new Map<number, Cred>();
@@ -94,7 +95,8 @@ export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
   for (const ids of slices([...tokenIds])) {
     for (const t of db.query(`SELECT id, kind, label FROM tokens WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) tokens.set(t.id, t);
   }
-  const person = (u: User | undefined) => (u ? { id: u.id, name: u.name, email: u.email } : null);
+  // A change shows the same to every reader: no photo for a disabled account (photos.ts)
+  const person = (u: User | undefined) => (u ? { id: u.id, name: u.name, email: u.email, photoUrl: sharedPhotoUrl(u) } : null);
   return items.map(({ writer, authorEmail }): ChangeBy => {
     if (!writer) return { user: person(byEmail.get(authorEmail.toLowerCase())), agent: null, client: null, credential: null };
     // An account's id is never given twice (user_ids in migrations.ts): one that is gone is nobody now.

@@ -4,16 +4,16 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AttemptLimiter } from "../src/accounts/limiter.ts";
-import { PasswordGate } from "../src/accounts/passwords.ts";
 import { ApiError } from "../src/errors.ts";
 import { addressKey } from "../src/http/client-ip.ts";
 import { ANONYMOUS_CALLS } from "../src/http/router.ts";
 import { isPrivateAddress, publicHost } from "../src/workspaces/git-source.ts";
+import { WorkGate } from "../src/work-gate.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
-describe("password checks wait their turn", () => {
+describe("heavy work waits its turn (password checks, photos)", () => {
   test("no more than the gate's concurrency run at once, and the rest queue", async () => {
-    const gate = new PasswordGate(2, 10);
+    const gate = new WorkGate(2, 10, "busy");
     let running = 0;
     let peak = 0;
     const job = () =>
@@ -30,7 +30,7 @@ describe("password checks wait their turn", () => {
   });
 
   test("past the queue, the server says it is busy instead of piling up memory", async () => {
-    const gate = new PasswordGate(1, 2);
+    const gate = new WorkGate(1, 2, "busy");
     const slow = () => gate.run(() => Bun.sleep(30));
     const results = await Promise.allSettled([slow(), slow(), slow(), slow()]);
     const refused = results.filter((r) => r.status === "rejected").map((r) => (r as PromiseRejectedResult).reason);

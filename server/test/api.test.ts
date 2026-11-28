@@ -32,7 +32,7 @@ describe("API", () => {
     const me = await s.call(ana.token, "GET", "/v1/me");
     expect(me.status).toBe(200);
     expect(me.data).toEqual({
-      user: { id: ana.id, email: "ana@example.org", name: "Ana", isAdmin: false },
+      user: { id: ana.id, email: "ana@example.org", name: "Ana", isAdmin: false, photoUrl: null },
       credential: { type: "token", id: expect.any(Number), kind: "person", label: "test", expiresAt: null },
     });
   });

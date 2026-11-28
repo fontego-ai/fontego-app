@@ -452,7 +452,7 @@ describe("presence, inside", () => {
       {
         readers: () => readers,
         isOpen: (x) => !closed.has(x.credential.id),
-        person: (id) => ({ id, name: `P${id}`, email: `p${id}@example.org` }),
+        person: (id) => ({ id, name: `P${id}`, email: `p${id}@example.org`, photoUrl: null }),
       },
       () => now,
     );

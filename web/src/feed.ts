@@ -70,7 +70,8 @@ export function changeRow(c: Commit, o: ChangeRowOptions = {}): HTMLElement {
     h(
       "div",
       { class: "with-avatar" },
-      avatar(),
+      // An agent's change keeps its mark beside it, never its person's photo
+      avatar(c.by?.agent ? null : c.by?.user),
       h(
         "div",
         {},

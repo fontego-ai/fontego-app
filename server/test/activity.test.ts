@@ -117,7 +117,7 @@ describe("who made each change", () => {
   test("the gate's commits are the person the change log names, with agent, client and how they signed in", async () => {
     const [b] = (await activity(ana.token, "workspace=notes&kind=agents")).data.commits;
     expect(b!.by).toEqual({
-      user: { id: ana.id, name: "Ana", email: "ana@example.org" },
+      user: { id: ana.id, name: "Ana", email: "ana@example.org", photoUrl: null },
       agent: "claude-code",
       client: "fontego",
       credential: { type: "token", id: expect.any(Number), kind: "person", label: "test" },
@@ -127,7 +127,7 @@ describe("who made each change", () => {
   test("an imported commit is the account with its author's email, or nobody; an id it carries claims no one", async () => {
     const imported = (await activity(ana.token, "workspace=imported")).data.commits;
     const by = Object.fromEntries(imported.map((c) => [c.message.split("\n")[0], c.by]));
-    const beaUser = { id: bea.id, name: "Bea", email: "bea@example.org" };
+    const beaUser = { id: bea.id, name: "Bea", email: "bea@example.org", photoUrl: null };
     expect(by["Bea starts"]).toEqual({ user: beaUser, agent: null, client: null, credential: null });
     expect(by["Pretends to be the admin"]).toEqual({ user: beaUser, agent: null, client: null, credential: null });
     expect(by["Carl was here"]).toEqual({ user: null, agent: null, client: null, credential: null });
@@ -137,7 +137,7 @@ describe("who made each change", () => {
   test("by id, with the name and email of today; a gate commit of someone gone is nobody, whoever has that email now", async () => {
     s.ctx.db.run("UPDATE users SET email = 'ana.new@example.org', name = 'Ana N' WHERE id = ?", [ana.id]);
     const [first] = (await activity(ana.token, "workspace=notes&kind=people")).data.commits;
-    expect(first!.by!.user).toEqual({ id: ana.id, name: "Ana N", email: "ana.new@example.org" });
+    expect(first!.by!.user).toEqual({ id: ana.id, name: "Ana N", email: "ana.new@example.org", photoUrl: null });
     s.ctx.db.run("UPDATE users SET email = 'ana@example.org', name = 'Ana' WHERE id = ?", [ana.id]);
 
     const dan = s.person("dan@example.org", "Dan");

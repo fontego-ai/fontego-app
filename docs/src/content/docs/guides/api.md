@@ -49,15 +49,20 @@ Errors come as:
 | 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route) |
 | 404 | not found, also for a workspace you aren't a member of |
 | 409 | a conflict: the file changed meanwhile, or the workspace is archived |
-| 415 | a body without `Content-Type: application/json` |
-| 422 | refused content: a protected or rejected path, a secret, a file too big |
+| 413 | a photo over its limits (`photo_too_large`) |
+| 415 | a body without `Content-Type: application/json`, or a photo that isn't a PNG, JPEG or WebP (`unsupported_photo`) |
+| 422 | refused content: a protected or rejected path, a secret, a file too big, a photo that can't be read |
 | 429 | too many anonymous calls or failed sign-ins from your address |
-| 503 | the server is busy checking passwords; try again |
+| 503 | the server is busy checking passwords or reading photos; try again |
 
 Lists that go by date come a page at a time. `GET /v1/activity` answers with `next`: pass it as `cursor` for the
 older ones, until it is `null`. A cursor only says where a page ends, so changes that come in meanwhile never move the
 pages already read; one with an older date (a history imported meanwhile) lands among them, and shows from the newest
 page again.
+
+Answers that name people say where each one's photo is: `photoUrl`, a path on the same server (`/v1/people/{person}/photo?v=…`)
+to fetch with the same credential, or `null`. Its address changes when the photo does, so it can be kept for good.
+A photo is sent as the image file's bytes in base64: `PATCH /v1/me` with `{"photo": "…"}`, or `null` to remove it.
 
 Every answer carries a `fontego-commands` header with the version of the server's commands, so a client knows when its
 saved copy is stale.

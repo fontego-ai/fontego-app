@@ -52,4 +52,5 @@ export function openDatabase(path: string): Database {
 export const schemaVersion = (db: Database) => (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+export const sha256Bytes = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 export const now = () => new Date().toISOString();

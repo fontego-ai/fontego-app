@@ -2,9 +2,9 @@
 // notice after an action, the empty picture of a person, and the floating panel a button opens.
 
 import type { Role } from "../../core/src/schemas.ts";
-import type { CategoriesResponse, ChangeBy, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { CategoriesResponse, ChangeBy, Me, PhotoUrl, WorkspaceInfo } from "../../core/src/types.ts";
 import { ApiError } from "./api.ts";
-import { h, icon, relativeTime } from "./dom.ts";
+import { append, h, icon, relativeTime } from "./dom.ts";
 
 /** What a page of the sidebar (Activity, People, a person, Your account) gets to draw itself */
 export interface Page {
@@ -31,8 +31,22 @@ export const ROLE_CAN: Record<Role, string> = {
 export const roleSpan = (role: Role | null) =>
   role ? h("span", { class: `role role-${role}` }, ROLE_TEXT[role]) : h("span", { class: "role role-none" }, "Not a member");
 
-/** People have no picture yet: an empty silhouette, never their initials */
-export const avatar = (size = "") => h("span", { class: `avatar ${size}`.trim(), "aria-hidden": "true" }, icon("user"));
+/**
+ * Someone's photo, or the empty silhouette when they have none, never letters: the one piece every place that shows a
+ * person uses. An agent gets null: it keeps its own mark, never its person's photo. A photo that doesn't load (one
+ * removed since the page was drawn) gives way to the silhouette.
+ */
+export function avatar(who: { photoUrl: PhotoUrl } | null | undefined, size = ""): HTMLElement {
+  const el = h("span", { class: `avatar ${size}`.trim(), "aria-hidden": "true" });
+  if (!who?.photoUrl) {
+    append(el, [icon("user")]);
+    return el;
+  }
+  const img = h("img", { src: who.photoUrl, alt: "", loading: "lazy", decoding: "async" });
+  img.addEventListener("error", () => img.replaceWith(icon("user")), { once: true });
+  append(el, [img]);
+  return el;
+}
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);

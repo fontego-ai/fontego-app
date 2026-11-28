@@ -36,8 +36,8 @@ export interface PresenceAccess {
   readers(slug: string): Set<number> | null;
   /** Whether a credential still works */
   isOpen(principal: Principal): boolean;
-  /** An account as it is now */
-  person(id: number): { id: number; name: string; email: string } | null;
+  /** An account as it is now, with its photo; null when it is gone or disabled */
+  person(id: number): PresenceEntry["user"] | null;
 }
 
 type Via = PresenceEntry["via"];
@@ -133,7 +133,7 @@ export class Presence {
     };
     this.put(spot);
     this.publish(changed);
-    return this.entry(spot, this.access.person(me.user.id) ?? me.user);
+    return this.entry(spot, this.access.person(me.user.id) ?? { ...me.user, photoUrl: null });
   }
 
   /** Someone wrote: they are working in what they touched, for a while. */
@@ -275,7 +275,7 @@ export class Presence {
       const g = `${s.principal.user.id}\n${s.agent ?? ""}`;
       groups.set(g, [...(groups.get(g) ?? []), s]);
     }
-    const people = new Map<number, { id: number; name: string; email: string } | null>();
+    const people = new Map<number, PresenceEntry["user"] | null>();
     const out: PresenceEntry[] = [];
     for (const list of groups.values()) {
       const best = list.reduce((a, b) => (STRENGTH[b.activity] > STRENGTH[a.activity] || (b.activity === a.activity && b.since > a.since) ? b : a));
@@ -289,10 +289,10 @@ export class Presence {
     return out.sort((a, b) => STRENGTH[b.activity] - STRENGTH[a.activity] || a.since.localeCompare(b.since) || a.user.id - b.user.id || (a.agent ?? "").localeCompare(b.agent ?? ""));
   }
 
-  private entry(s: Spot, who: { id: number; name: string; email: string }): PresenceEntry {
+  private entry(s: Spot, who: PresenceEntry["user"]): PresenceEntry {
     return {
       workspace: s.workspace,
-      user: { id: who.id, name: who.name, email: who.email },
+      user: { id: who.id, name: who.name, email: who.email, photoUrl: who.photoUrl },
       agent: s.agent,
       activity: s.activity,
       path: s.path,

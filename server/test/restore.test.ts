@@ -11,6 +11,7 @@ import { SCHEMA_VERSION } from "../src/db/database.ts";
 import { runDoctor } from "../src/install/doctor.ts";
 import { buildContext } from "../src/server.ts";
 import { serveDir, startTestServer, tempDir } from "./helpers.ts";
+import { bands, RED } from "./photo-fixtures.ts";
 
 const MAIN = join(import.meta.dir, "../src/main.ts");
 const dirs: string[] = [];
@@ -101,6 +102,9 @@ describe("restoring a backup", () => {
     }
     expect(known.notes!.content).toBe("first\n");
     expect(known.notes!.head).toBe(second.commit);
+    // A photo lives with its account, in the database
+    const photoUrl = (await s.call(ana.token, "PATCH", "/v1/me", { photo: Buffer.from(bands(64, 64, [RED])).toString("base64") })).data.user.photoUrl as string;
+    const photo = new Uint8Array(await (await fetch(s.url + photoUrl, { headers: { authorization: `Bearer ${bea.token}` } })).arrayBuffer());
 
     // The backup, while the server runs: the database first, then the repositories.
     const backup = dir("fontego-backup-");
@@ -138,6 +142,9 @@ describe("restoring a backup", () => {
       }
       expect((await r.call(ana.token, "GET", "/v1/workspaces/notes/files/plan.md")).data).toBe("second\n");
       expect((await r.call(ana.token, "GET", "/v1/workspaces/notes/files/later.md")).status).toBe(404);
+      expect((await r.call(ana.token, "GET", "/v1/me")).data.user.photoUrl).toBe(photoUrl);
+      const restoredPhoto = await fetch(r.url + photoUrl, { headers: { authorization: `Bearer ${bea.token}` } });
+      expect(new Uint8Array(await restoredPhoto.arrayBuffer())).toEqual(photo);
 
       // What each role may do.
       expect((await r.call(ana.token, "PUT", "/v1/workspaces/handbook/files/new.md", { content: "x\n" })).status).toBe(201);

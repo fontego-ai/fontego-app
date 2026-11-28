@@ -198,7 +198,7 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
       h(
         "div",
         { class: "person-cell" },
-        avatar(),
+        avatar(m),
         h(
           "div",
           {},

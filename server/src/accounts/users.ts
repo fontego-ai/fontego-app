@@ -16,6 +16,8 @@ export interface UserRow {
   password_set_at: string | null;
   /** When they last used the API, to the minute (audit.ts moves it forward); null if never */
   last_active_at: string | null;
+  /** The version of their photo (photos.ts), or null without one */
+  photo: string | null;
 }
 
 /** Thrown when an address already belongs to another account. */

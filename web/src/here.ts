@@ -55,7 +55,7 @@ function paint(el: HTMLElement) {
   else if (kind === "about") {
     append(el, [
       h("h2", {}, "Here now"),
-      here.map((e) => h("div", { class: "person-cell" }, avatar(), h("div", {}, h("div", {}, whoMark(e)), h("div", { class: "muted small" }, e.doing)))),
+      here.map((e) => h("div", { class: "person-cell" }, avatar(e.agent ? null : e.user), h("div", {}, h("div", {}, whoMark(e)), h("div", { class: "muted small" }, e.doing)))),
     ]);
   } else if (kind === "all") {
     const names = new Map(listed().map((w) => [w.slug, w.name]));
