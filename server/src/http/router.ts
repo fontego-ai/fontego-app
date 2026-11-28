@@ -58,11 +58,14 @@ function match(c: Compiled, parts: string[]): Record<string, string> | null {
 /** How to sign in as yourself on this server, for what a token can't do. */
 const signInHint = (ctx: Context) => `Sign in as yourself: fontego login ${ctx.config.publicUrl.replace(/\/+$/, "")} (or use the web app).`;
 
+/** What a credential with a scope is called in a message: "A token", "A connected app" */
+const scopedName = (me: Principal) => (me.credential.type === "app" ? "A connected app" : "A token");
+
 /**
- * A token asked for something only a signed-in person does. Not a 401: the token works, and the person may well be
- * allowed; it is this credential that can't.
+ * A token or a connected app asked for something only a signed-in person does. Not a 401: the credential works, and
+ * the person may well be allowed; it is this credential that can't.
  */
-export const tokenNotAllowed = (ctx: Context, what: string) => new ApiError(403, "token_not_allowed", `A token can't ${what}.`, signInHint(ctx));
+export const tokenNotAllowed = (ctx: Context, me: Principal, what: string) => new ApiError(403, "token_not_allowed", `${scopedName(me)} can't ${what}.`, signInHint(ctx));
 
 /**
  * Resolves the workspace and what the caller may do in it (Workspaces.roleIn: the person's role, and for a token its
@@ -78,16 +81,19 @@ export function workspaceAccess(ctx: Context, me: Principal, slug: string, neede
     if (!roleAtLeast(found.person, needed)) {
       throw forbidden(`You are ${found.person} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
     }
-    // The person could; this token can't.
+    // The person could; this credential can't.
+    const app = me.credential.type === "app";
     if (needed === "editor") {
       throw new ApiError(
         403,
         "token_scope",
-        `This token can only read in "${slug}".`,
-        `Make one that can also write: fontego account tokens create NAME --workspaces ${slug} --write`,
+        `This ${app ? "connected app" : "token"} can only read in "${slug}".`,
+        app
+          ? "Its person can connect it again and let it write: disconnect it in Your account (fontego account apps disconnect ID) and add it again."
+          : `Make one that can also write: fontego account tokens create NAME --workspaces ${slug} --write`,
       );
     }
-    throw tokenNotAllowed(ctx, `manage a workspace ("${slug}"): it only reads and writes files`);
+    throw tokenNotAllowed(ctx, me, `manage a workspace ("${slug}"): it only reads and writes files`);
   }
   return { row, role: found.role };
 }
@@ -247,9 +253,10 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
         if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "fontego-web") {
           throw new ApiError(403, "csrf", "Missing X-Requested-With: fontego-web on a request made with the browser session.");
         }
-        if (me.credential.type === "token") {
-          if (r.access === "serverAdmin") throw tokenNotAllowed(ctx, "administer the server, even a server admin's");
-          if (r.access === "session") throw tokenNotAllowed(ctx, "do this: it only reads and writes in workspaces");
+        // A token or a connected app works inside workspaces, and nothing else: never the account, never the server
+        if (me.scope) {
+          if (r.access === "serverAdmin") throw tokenNotAllowed(ctx, me, `administer the server, even a server admin's`);
+          if (r.access === "session") throw tokenNotAllowed(ctx, me, "do this: it only reads and writes in workspaces");
         }
         if (r.access === "serverAdmin" && !me.user.isAdmin) throw forbidden("Only a server admin can do this.");
       }

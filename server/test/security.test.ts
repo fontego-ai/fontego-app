@@ -7,7 +7,8 @@ import { AttemptLimiter } from "../src/accounts/limiter.ts";
 import { ApiError } from "../src/errors.ts";
 import { addressKey } from "../src/http/client-ip.ts";
 import { ANONYMOUS_CALLS } from "../src/http/router.ts";
-import { isPrivateAddress, publicHost } from "../src/workspaces/git-source.ts";
+import { isPrivateAddress } from "../src/network.ts";
+import { publicHost } from "../src/workspaces/git-source.ts";
 import { WorkGate } from "../src/work-gate.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
@@ -180,7 +181,11 @@ describe("Git imports through the API reach only the public internet", () => {
     for (const ip of ["::1", "::", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "ff02::1", "not an ip"]) {
       expect([ip, isPrivateAddress(ip)]).toEqual([ip, true]);
     }
-    for (const ip of ["140.82.121.4", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700:4700::1111", "::ffff:140.82.121.4"]) {
+    // IPv4 inside IPv6 is judged as itself, and outside global unicast nothing is the internet
+    for (const ip of ["::127.0.0.1", "::ffff:0:7f00:1", "64:ff9b:1::a00:1", "2002:7f00:1::", "2002:a00:1::1", "2001::1", "2001:2::1", "fec0::1", "2001:db8::1", "3fff::1", "100::1"]) {
+      expect([ip, isPrivateAddress(ip)]).toEqual([ip, true]);
+    }
+    for (const ip of ["140.82.121.4", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700:4700::1111", "::ffff:140.82.121.4", "2002:8c52:7904::1", "64:ff9b::8c52:7904", "2a00:1450:4001::200e"]) {
       expect([ip, isPrivateAddress(ip)]).toEqual([ip, false]);
     }
   });

@@ -241,8 +241,8 @@ export class Streams {
     const frame = sseFrame(event.type, event);
     const slug = "workspace" in to ? to.workspace : "workspace" in event ? event.workspace : null;
     const reaches = this.scopeCheck(slug);
-    // Preferences are read only with a session, never with a token: their change goes to sessions alone
-    const takes = (s: Stream) => event.type !== "preferences" || s.me.credential.type === "session";
+    // Preferences are read only with a session, never with a token or an app: their change goes to sessions alone
+    const takes = (s: Stream) => event.type !== "preferences" || s.me.scope === null;
     if ("everyone" in to) {
       for (const s of [...this.all]) {
         if (s.kind !== "person") continue;

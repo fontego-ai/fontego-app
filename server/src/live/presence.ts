@@ -61,8 +61,8 @@ interface Spot {
 export const viaOfClient = (client: string): Via => (client === "web" ? "web" : client === "fontego" ? "cli" : "api");
 /** Where a write came from: the MCP is the person's agent on their machine with its session, or a script's token */
 const viaOfWrite = (client: string, me: Principal): Via => (client === "mcp" ? (me.scope === null ? "cli" : "api") : viaOfClient(client));
-/** What an announcement's credential says: a browser's session is the web; anything else, the CLI or a script */
-const viaOf = (p: Principal): Via => (p.credential.type === "session" && p.credential.kind === "web" ? "web" : "cli");
+/** What an announcement's credential says: a browser's session is the web; a connected app, the API; anything else, the CLI or a script */
+const viaOf = (p: Principal): Via => (p.credential.type === "session" && p.credential.kind === "web" ? "web" : p.credential.type === "app" ? "api" : "cli");
 
 /** "working in clients/harbor-cafe/", "reading in the web", "editing notes.md in the web" */
 export function doingText(activity: PresenceActivity, path: string | null, via: Via): string {

@@ -109,10 +109,12 @@ token sees only the tools its scope allows, and ends when it ends.
 
 ## Clients that sign in by themselves
 
-A client that signs in with OAuth (as connectors in claude.ai do) learns how from the MCP itself: without a
-credential it answers `401`, and when the Fontego has an authorization server it names where to find it
-(`WWW-Authenticate` with `resource_metadata`, which points to `/.well-known/oauth-protected-resource/mcp`).
-claude.ai calls from Anthropic's servers, so for it the Fontego must be reachable from the internet.
+A client that signs in with OAuth (as connectors in claude.ai and Claude Desktop do) learns how from the MCP itself:
+without a credential it answers `401` and names where to find this Fontego's authorization server (`WWW-Authenticate`
+with `resource_metadata`, which points to `/.well-known/oauth-protected-resource/mcp`). The client sends you to a page
+of your Fontego, where you choose what it reaches and until when, and it becomes one of your
+[connected apps](/guides/connected-apps/), which you see and disconnect in Your account. claude.ai calls from
+Anthropic's servers, so for it the Fontego must be reachable from the internet, over HTTPS on port 443.
 
 ## What a tool answers
 

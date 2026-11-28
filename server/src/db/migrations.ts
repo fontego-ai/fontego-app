@@ -329,4 +329,62 @@ export const MIGRATIONS: string[] = [
   -- The client each call came through (http/router.ts, clientOf): fontego, web, mcp or api. The changes have theirs.
   ALTER TABLE access_log ADD COLUMN client TEXT;
   `,
+  `
+  -- Apps a person connects through OAuth (2026-11-22): an MCP client such as claude.ai, known by the URL of its
+  -- metadata document (client_id). Each reaches what its person chose, as a token does (all their workspaces or those
+  -- in app_workspaces; reading, or also writing), only on the MCP endpoint (resource), and always ends. Its secrets
+  -- rotate as a CLI session's: an access token of an hour and a refresh token spent on every use.
+  CREATE TABLE apps (
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id     TEXT NOT NULL,                 -- the URL of its metadata document
+    name          TEXT NOT NULL,                 -- as the app called itself when its person approved it
+    redirect_uri  TEXT NOT NULL,                 -- where the approval went back
+    resource      TEXT NOT NULL,                 -- what its tokens are for: this server's MCP endpoint
+    access        TEXT NOT NULL CHECK (access IN ('read', 'write')),
+    all_workspaces INTEGER NOT NULL,
+    refresh       INTEGER NOT NULL,              -- whether it gets refresh tokens: its metadata names that grant
+    created_at    TEXT NOT NULL,
+    last_used_at  TEXT,
+    expires_at    TEXT NOT NULL,
+    revoked_at    TEXT,
+    revoke_reason TEXT
+  );
+  CREATE INDEX apps_user ON apps(user_id);
+  CREATE TABLE app_workspaces (                  -- the workspaces an app reaches, when not all of them
+    app_id       INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    PRIMARY KEY (app_id, workspace_id)
+  );
+  CREATE INDEX app_workspaces_workspace ON app_workspaces(workspace_id);
+  CREATE TABLE app_secrets (                     -- what proves an app: its access and refresh tokens, as hashes
+    hash        TEXT PRIMARY KEY,
+    app_id      INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT,
+    used_at     TEXT,
+    parent      TEXT,                            -- the refresh token these were given for (sessions/secrets.ts)
+    reply       TEXT                             -- a spent refresh token's answer, sealed with it, for a retry
+  );
+  CREATE INDEX app_secrets_app ON app_secrets(app_id);
+  CREATE INDEX app_secrets_parent ON app_secrets(parent);
+  -- A CLI session's secrets say the same: a client that asks twice for one refresh token gets the same answer again
+  ALTER TABLE session_secrets ADD COLUMN parent TEXT;
+  ALTER TABLE session_secrets ADD COLUMN reply TEXT;
+  CREATE INDEX session_secrets_parent ON session_secrets(parent);
+  -- An authorization code also says what an app was given (decision, JSON), for which resource and under which name;
+  -- and once swapped, what it opened, so a code used twice closes that.
+  ALTER TABLE oauth_grants ADD COLUMN resource TEXT;
+  ALTER TABLE oauth_grants ADD COLUMN decision TEXT;
+  ALTER TABLE oauth_grants ADD COLUMN client_name TEXT;
+  ALTER TABLE oauth_grants ADD COLUMN session_id INTEGER;
+  ALTER TABLE oauth_grants ADD COLUMN app_id INTEGER;
+  -- Who called or wrote: an app, beside sessions and tokens
+  ALTER TABLE access_log ADD COLUMN app_id INTEGER;
+  ALTER TABLE changes ADD COLUMN app_id INTEGER;
+  ALTER TABLE commits ADD COLUMN app_id INTEGER;
+  INSERT INTO ids (name, last) VALUES ('apps', 0);
+  CREATE TRIGGER ids_apps AFTER INSERT ON apps BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'apps'; END;
+  `,
 ];

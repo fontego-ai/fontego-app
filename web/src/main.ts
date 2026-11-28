@@ -3,7 +3,8 @@
 // reload and shared links work.
 
 import { normalizeTag } from "../../core/src/tags.ts";
-import type { CategoriesResponse, InstanceInfo, LinkInfo, Me, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
+import { CLI_CLIENT_ID } from "../../core/src/sessions.ts";
+import type { AuthorizationRequest, CategoriesResponse, InstanceInfo, LinkInfo, Me, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
 import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
@@ -19,6 +20,7 @@ import { hrefs, parseRoute, type Route } from "./routes.ts";
 import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
+import { LIFETIMES } from "./tokens.ts";
 
 const appEl = document.getElementById("app")!;
 const APP_NAME = appEl.dataset.name || "Fontego";
@@ -800,8 +802,23 @@ function lifetime(info: InstanceInfo | null): string {
   return `until it goes ${p.idleDays} days unused (${p.maxDays} days at most), or until you sign it out.`;
 }
 
-/** "Connect the CLI of <machine>?": the person's yes or no goes back to the CLI waiting on their computer. */
+/** What of a request goes back to the server with the person's answer: the standard's fields, and the CLI's machine */
+const REQUEST_FIELDS = ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "resource", "machine"];
+const requestOf = (q: URLSearchParams): Record<string, string> => Object.fromEntries(REQUEST_FIELDS.flatMap((k) => (q.get(k) === null ? [] : [[k, q.get(k)!]])));
+
+/** The person said yes or no: the page says so, then sends the browser back to the client, which waits for it. */
+function goBack(redirect: string, title: string, text: Array<string | Node>, signal: AbortSignal) {
+  if (!signal.aborted) card(h("h1", {}, title), h("p", {}, ...text));
+  // The client waits for the answer even if the person has since left the page
+  location.href = redirect;
+}
+
+/**
+ * Someone asks to connect: the CLI of a machine ("Connect the CLI?"), or an app through OAuth (renderAppAuthorize).
+ * The person's yes or no goes back to whoever asked.
+ */
 async function renderAuthorize(q: URLSearchParams, signal: AbortSignal) {
+  if (q.get("client_id") !== CLI_CLIENT_ID) return renderAppAuthorize(q, signal);
   document.title = `Connect the CLI · ${APP_NAME}`;
   const machine = (q.get("machine") || "a computer").slice(0, 80);
   const info = await api.instance(signal).catch(() => null);
@@ -818,21 +835,138 @@ async function renderAuthorize(q: URLSearchParams, signal: AbortSignal) {
     cancel,
   );
   const answer = async (approve: boolean) => {
-    const body: Record<string, string | boolean> = { approve };
-    for (const k of ["client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "machine"]) {
-      const v = q.get(k);
-      if (v !== null) body[k] = v;
-    }
-    const { redirect } = await api.authorize(body);
-    if (!signal.aborted) {
-      card(h("h1", {}, approve ? "Connected" : "Not connected"), h("p", {}, approve ? "You can go back to the terminal." : "The CLI was told no. You can close this page."));
-    }
-    // The CLI is waiting for the decision even if the person has since left the form.
-    location.href = redirect;
+    const { redirect } = await api.authorize(requestOf(q), { approve });
+    goBack(redirect, approve ? "Connected" : "Not connected", [approve ? "You can go back to the terminal." : "The CLI was told no. You can close this page."], signal);
   };
   onSubmit(form, connect, error, () => answer(true));
   cancel.addEventListener("click", () => answer(false).catch((err) => (error.textContent = messageOf(err))));
   connect.focus();
+}
+
+/**
+ * An app asks to connect through OAuth (an MCP client such as claude.ai): who it is (first the host its document is
+ * on, the part that was checked, then the name it gives itself), where the answer goes back (with a warning for an app on this
+ * computer, or one that goes back somewhere else than where it comes from), as whom, and what the person gives it:
+ * which workspaces (no default: it is the choice that matters), whether it also writes (only reading to start with,
+ * as a token; writing only when it asks), and until when. Never remembered: each connection asks again.
+ */
+async function renderAppAuthorize(q: URLSearchParams, signal: AbortSignal) {
+  document.title = `Connect an app · ${APP_NAME}`;
+  const fields = requestOf(q);
+  let req: AuthorizationRequest;
+  try {
+    // Each field once (RFC 6749 §3.1): a request that says two things is never read as one of them
+    const repeated = REQUEST_FIELDS.find((k) => q.getAll(k).length > 1);
+    if (repeated) throw new ApiError(400, "invalid_request", `The request names ${repeated} more than once, so it can’t be trusted.`);
+    req = await api.authorization(new URLSearchParams(fields), signal);
+  } catch (e) {
+    if (signal.aborted) return;
+    // A client or an address back that isn't its own hears nothing; anything else, the app hears back where it asked
+    const back = e instanceof ApiError ? (e.details as { redirect?: string } | undefined)?.redirect : undefined;
+    const form = card(
+      h("h1", {}, "This app can’t connect"),
+      h("p", {}, messageOf(e)),
+      back
+        ? h("p", { class: "muted small" }, "The app is told why when you go back to it.")
+        : h("p", { class: "muted small" }, "Nothing was sent back to it. If you were connecting an app, tell whoever makes it. You can close this page."),
+      back ? h("a", { class: "secondary pressable", href: back }, "Go back to the app") : null,
+    );
+    form.classList.add("wide");
+    return;
+  }
+  if (signal.aborted) return;
+  const { client, redirect } = req;
+  const host = (text: string) => h("strong", { class: "app-host" }, text);
+  const radio = (group: string, value: string, label: string, checked = false) => h("label", {}, h("input", { type: "radio", name: group, value, checked }), label);
+  const boxes = h(
+    "div",
+    { class: "sub", hidden: true },
+    ...req.workspaces.map((w) => h("label", {}, h("input", { type: "checkbox", name: "ws", value: w.slug }), w.name || w.slug)),
+  );
+  const reach = h(
+    "fieldset",
+    { class: "choices", id: "app-ws", "aria-labelledby": "app-ws-l" },
+    radio("app-ws", "all", "All your workspaces, also the ones you join later"),
+    radio("app-ws", "some", "Only these:"),
+    boxes,
+  );
+  // Only reading to start with, as a token: writing is the person's choice, and only when the app asks for it
+  const access = h(
+    "fieldset",
+    { class: "choices", id: "app-access", "aria-labelledby": "app-access-l" },
+    radio("app-access", "read", "Read only", true),
+    req.asks === "write" ? radio("app-access", "write", "Read and write") : null,
+  );
+  const days = h("select", { id: "app-days" }, ...LIFETIMES.map(([n, label]) => h("option", { value: String(n), selected: n === req.days.default }, label)));
+  const chosen = (group: HTMLElement) => group.querySelector<HTMLInputElement>("input[type=radio]:checked")?.value ?? null;
+  reach.addEventListener("change", () => (boxes.hidden = chosen(reach) !== "some"));
+  const error = h("p", { class: "form-error", role: "alert" });
+  const allow = h("button", { class: "primary pressable", type: "submit" }, "Allow");
+  const deny = h("button", { class: "secondary pressable", type: "button" }, "Don’t allow");
+  const where = redirect.loopback
+    ? h(
+        "div",
+        { class: "notice" },
+        h("p", {}, "It runs on this computer: your answer goes back to ", h("code", {}, redirect.host), ". Any program here could ask with this name, so allow it only if you just started it."),
+      )
+    : redirect.sameHost
+      ? h("p", { class: "muted small" }, "Your answer goes back to ", host(redirect.host), ". Allow it only if you just started connecting it from there.")
+      : h("div", { class: "notice" }, h("p", {}, "It comes from ", host(client.host), " but your answer goes to ", host(redirect.host), ". Allow it only if you know both."));
+  const form = card(
+    h("h1", {}, `Connect an app to ${APP_NAME}?`),
+    h(
+      "p",
+      {},
+      "An app from ",
+      host(client.host),
+      ", which calls itself ",
+      h("strong", {}, h("bdi", {}, client.name)),
+      `, wants to work on ${APP_NAME} as `,
+      h("strong", {}, state.me?.user.email ?? "you"),
+      ", through MCP.",
+    ),
+    where,
+    h("label", { id: "app-ws-l" }, "Workspaces"),
+    reach,
+    h("label", { id: "app-access-l" }, "Access"),
+    access,
+    h(
+      "p",
+      { class: "muted small" },
+      req.asks === "write"
+        ? "Even with write, it never manages a workspace, changes its protected files (AGENTS.md, skills…), your account or the server."
+        : "It asks only to read. It never manages a workspace, your account or the server.",
+    ),
+    h("label", { for: "app-days" }, "Ends in"),
+    days,
+    error,
+    h("div", { class: "consent-actions" }, allow, deny),
+    h("p", { class: "muted small" }, "You can disconnect it at any time in Your account, or with ", h("code", {}, "fontego account apps disconnect ID"), "."),
+  );
+  form.classList.add("wide");
+  onSubmit(form, allow, error, async () => {
+    const which = chosen(reach);
+    const ticked = [...boxes.querySelectorAll<HTMLInputElement>("input:checked")].map((b) => b.value);
+    if (!which) throw new ApiError(400, "choose", "Say which workspaces it reaches: all of yours, or only some.");
+    if (which === "some" && !ticked.length) throw new ApiError(400, "choose", "Tick at least one workspace, or choose all of yours.");
+    const { redirect: back } = await api.authorize(fields, {
+      approve: true,
+      ...(which === "all" ? { all: true as const } : { workspaces: ticked }),
+      access: chosen(access) === "write" ? "write" : "read",
+      expiresInDays: Number(days.value),
+    });
+    goBack(back, "Connected", [h("bdi", {}, client.name), ` can now use ${APP_NAME}. Going back to `, redirect.loopback ? "the app" : host(redirect.host), "…"], signal);
+  });
+  deny.addEventListener("click", async () => {
+    deny.disabled = true;
+    try {
+      const { redirect: back } = await api.authorize(fields, { approve: false });
+      goBack(back, "Not connected", [h("bdi", {}, client.name), " was told no. You can close this page."], signal);
+    } catch (err) {
+      error.textContent = messageOf(err);
+      deny.disabled = false;
+    }
+  });
 }
 
 /** For a machine without a browser: type the code it shows, then connect it. */

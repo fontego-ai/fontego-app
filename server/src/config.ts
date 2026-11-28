@@ -123,6 +123,26 @@ function loadPinned(env: Record<string, string | undefined>, file: Record<string
   return out;
 }
 
+/**
+ * Why an address can't be the public URL, or null. The web app, the API (/v1), the MCP (/mcp), its metadata
+ * (/.well-known/) and every link the server makes hang from the root of the address, and OAuth's issuer is its origin:
+ * a path, a query or a fragment would make all of them wrong.
+ */
+export function publicUrlProblem(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return `"${url}" isn't a URL`;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "it must be an https:// (or http://) address";
+  if (u.username || u.password) return "it can't carry a user name or a password";
+  if (u.pathname !== "/") return `it has a path (${u.pathname}), and Fontego can't be served under one`;
+  if (u.search || url.includes("?")) return "it has a query (?)";
+  if (u.hash || url.includes("#")) return "it has a fragment (#)";
+  return null;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const file = fromToml(env.FONTEGO_CONFIG);
   const pick = (key: string, envKey: string): unknown => env[envKey] ?? file[key];
@@ -144,6 +164,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const importFile = (file.import ?? {}) as Record<string, unknown>;
   const importPrivate = env.FONTEGO_IMPORT_PRIVATE_NETWORKS ?? importFile.privateNetworks;
 
+  const publicUrl = String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`);
+  const publicProblem = publicUrlProblem(publicUrl);
+  if (publicProblem) {
+    throw new Error(
+      `Invalid FONTEGO_PUBLIC_URL (or publicUrl): ${publicProblem}. Fontego is served at the root of its address: give only the scheme, the host and maybe the port, like https://fontego.example.org.`,
+    );
+  }
+
   const maxFileBytes = Number(env.FONTEGO_MAX_FILE_BYTES ?? policyFile.maxFileBytes ?? DEFAULT_POLICY.maxFileBytes);
   const blockSecretsRaw = env.FONTEGO_BLOCK_SECRETS ?? policyFile.blockSecrets;
   const blockSecrets = blockSecretsRaw === undefined ? DEFAULT_POLICY.blockSecrets : String(blockSecretsRaw) !== "false";
@@ -153,7 +181,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     host,
     port,
     // Listening on every interface (0.0.0.0, as in the container) is no address to open: localhost is.
-    publicUrl: String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`),
+    publicUrl,
     published: env.FONTEGO_BIND?.trim() || null,
     storage: { type: "disk" },
     identity: { type: "local" },

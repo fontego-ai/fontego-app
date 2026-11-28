@@ -419,39 +419,47 @@ describe("signing in to the MCP", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     });
 
-  test("without a credential, or with one that doesn't work: 401, and what to do", async () => {
+  test("without a credential, or with one that doesn't work: 401, what to do, and where this server's authorization server is", async () => {
+    const origin = new URL(s.ctx.config.publicUrl).origin;
+    const metadata = `resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read write"`;
     const none = await post();
     expect(none.status).toBe(401);
-    expect(none.headers.get("www-authenticate")).toBe("Bearer");
+    expect(none.headers.get("www-authenticate")).toBe(`Bearer ${metadata}`);
     expect(((await none.json()) as any).error.hint).toContain("fontego mcp add");
     const bad = await post({ authorization: "Bearer fontego_pat_nothing" });
     expect(bad.status).toBe(401);
-    expect(bad.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
+    expect(bad.headers.get("www-authenticate")).toBe(`Bearer error="invalid_token", ${metadata}`);
     // The web app's cookie isn't a credential here.
     expect((await post({ cookie: "fontego_session=whatever" })).status).toBe(401);
   });
 
-  test("with an authorization server: the 401 says where its metadata is, and the metadata says who issues access", async () => {
+  test("this server is its own authorization server: the metadata names it, and its metadata is there", async () => {
     const origin = new URL(s.ctx.config.publicUrl).origin;
-    expect((await fetch(`${s.url}/.well-known/oauth-protected-resource/mcp`)).status).toBe(404);
-    s.ctx.authorization = { issuer: origin, scopesSupported: ["read", "write"], challengeScope: "read write" };
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
+      const m = await fetch(s.url + path);
+      expect(m.headers.get("access-control-allow-origin")).toBe("*");
+      expect(await m.json()).toEqual({
+        resource: `${origin}/mcp`,
+        authorization_servers: [origin],
+        scopes_supported: ["read", "write"],
+        bearer_methods_supported: ["header"],
+        resource_name: "Fontego",
+        resource_documentation: "https://docs.fontego.ai/guides/mcp/",
+      });
+    }
+    // What a client reads next, as the MCP specification has it: the issuer is the one the resource named
+    expect(((await (await fetch(`${s.url}/.well-known/oauth-authorization-server`)).json()) as any).issuer).toBe(origin);
+  });
+
+  test("without an authorization server, nothing names one", async () => {
+    const as = s.ctx.authorization;
+    s.ctx.authorization = null;
     try {
-      const r = await post({ authorization: "Bearer fontego_pat_nothing" });
-      expect(r.headers.get("www-authenticate")).toBe(`Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read write"`);
-      for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
-        const m = await fetch(s.url + path);
-        expect(m.headers.get("access-control-allow-origin")).toBe("*");
-        expect(await m.json()).toEqual({
-          resource: `${origin}/mcp`,
-          authorization_servers: [origin],
-          scopes_supported: ["read", "write"],
-          bearer_methods_supported: ["header"],
-          resource_name: "Fontego",
-          resource_documentation: "https://docs.fontego.ai/guides/mcp/",
-        });
-      }
+      expect((await fetch(`${s.url}/.well-known/oauth-protected-resource/mcp`)).status).toBe(404);
+      expect((await post()).headers.get("www-authenticate")).toBe("Bearer");
+      expect((await post({ authorization: "Bearer fontego_pat_nothing" })).headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
     } finally {
-      s.ctx.authorization = null;
+      s.ctx.authorization = as;
     }
   });
 

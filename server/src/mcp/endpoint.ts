@@ -77,9 +77,12 @@ export function createMcp(ctx: Context, api: Api, operations: Operation[]): Mcp 
     server.setRequestHandler("tools/call", async (request, hctx) => {
       const tool = catalog.get(request.params.name);
       if (!tool) throw new ProtocolError(INVALID_PARAMS, `There is no tool "${request.params.name}". tools/list gives the ones you can use.`);
-      // The agent: the header the person's config sends, else (2026-07-28) the client's name on this very request.
+      // The agent: the header the person's config sends, else (2026-07-28) the client's name on this very request; and
+      // a connected app that names itself nowhere is an agent all the same, under its name (or "mcp"), so what it
+      // writes never reads as its person's own
       const envelope = (hctx.mcpReq as { envelope?: Record<string, { name?: unknown } | undefined> }).envelope;
-      const agent = who.agent ?? agentLabel(envelope?.[CLIENT_INFO_META_KEY]?.name);
+      const credential = who.me.credential;
+      const agent = who.agent ?? agentLabel(envelope?.[CLIENT_INFO_META_KEY]?.name) ?? (credential.type === "app" ? (agentLabel(credential.label) ?? "mcp") : null);
       let result;
       try {
         result = await callTool(api, tool, request.params.arguments ?? {}, { me: who.me, client: "mcp", agent, server: who.server }, origin, { url: publicUrl });

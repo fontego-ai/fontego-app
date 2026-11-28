@@ -4,7 +4,7 @@
 // `ids` keeps the highest id each of these tables has ever given (a trigger moves it up on every insert, whoever
 // inserts), and a new row takes the next one from there.
 
-export type IdTable = "users" | "sessions" | "tokens" | "workspaces";
+export type IdTable = "users" | "sessions" | "tokens" | "workspaces" | "apps";
 
 /** SQL for the id of a new row of `table`, to put in its INSERT: one more than the highest it has ever given. */
 export const nextId = (table: IdTable) => `(SELECT MAX(last, COALESCE((SELECT MAX(id) FROM ${table}), 0)) + 1 FROM ids WHERE name = '${table}')`;

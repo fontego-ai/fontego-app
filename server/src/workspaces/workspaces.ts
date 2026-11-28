@@ -273,6 +273,18 @@ export class Workspaces {
   }
 
   /**
+   * The ids of the workspaces a person may give a credential with a scope (a token they make, an app they connect):
+   * ones they are a member of, not archived, as they themselves are, never as a server admin. One that isn't theirs
+   * is the 404 of anyone who isn't a member: nothing tells them it exists.
+   */
+  givableIds(userId: number, slugs: string[]): number[] {
+    const theirs = this.visibleTo({ user: { id: userId, isAdmin: false }, scope: null }, { slugs });
+    const missing = slugs.find((slug) => !theirs.some((w) => w.slug === slug));
+    if (missing) throw noWorkspace(missing);
+    return theirs.map((w) => w.id);
+  }
+
+  /**
    * What someone may do in one workspace through a credential (reach): `role`, capped for a token; `person`, their
    * own role, to tell "you can't" from "this token can't". Null when it doesn't reach it: not a member, or out of a
    * token's scope; to them it doesn't exist. Archived ones too: members still read them.

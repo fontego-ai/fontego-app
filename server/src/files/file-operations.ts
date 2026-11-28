@@ -28,7 +28,7 @@ import { applyEdits, EditMismatch, EditTooLarge, wellFormed } from "./edits.ts";
 import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
 import { reply, type Reply } from "../http/respond.ts";
-import type { Principal } from "../identity.ts";
+import { scopedAs, type Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { writeChanges } from "./write.ts";
 
@@ -282,7 +282,7 @@ export const fileWriteOperations = [
       const current = head ? await ctx.repos.entry(slug, head, path) : null;
       if (current?.type === "tree") throw badRequest("is_folder", `${path} is a folder.`, `Edit one of its files: fontego ls ${slug} ${path}`);
       // A path this caller may not write says so first, before the old text is looked for: then nothing else matters
-      ctx.pathRules.guard(workspace.row, workspace.role, { token: me.credential.type === "token" })(path, "write", current?.mode === "120000");
+      ctx.pathRules.guard(workspace.row, workspace.role, { scoped: scopedAs(me) })(path, "write", current?.mode === "120000");
       if (current?.mode === "120000") throw notText(path, "is a symbolic link");
       // The version the edits apply to: the one named, or the latest. The write that follows names it as its base, so
       // whatever changed since (another write while this one was being made, too) is merged, or is a conflict.

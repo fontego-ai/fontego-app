@@ -1,5 +1,5 @@
 // Tokens: each person's own, for CI and scripts that run without anyone in front (2026-11-21). Machines and their
-// agents don't use them: they sign in as their person with a code (sessions/oauth.ts), and each one is a session.
+// agents don't use them: they sign in as their person with a code (oauth/codes.ts), and each one is a session.
 //
 // A token always ends, a year after it is made at the latest. It reaches every workspace of its person (now and
 // later) or a list of them, and only reads unless it also writes; in each, never more than its person can, and never
@@ -13,7 +13,7 @@ import { now, sha256 } from "../db/database.ts";
 import { nextId } from "../db/ids.ts";
 import { ApiError, notFound } from "../errors.ts";
 import type { Principal } from "../identity.ts";
-import { noWorkspace, type Workspaces } from "../workspaces/workspaces.ts";
+import type { Workspaces } from "../workspaces/workspaces.ts";
 
 /** What a token starts with, so it is told from a session's secrets and a scanner can spot one left in a file */
 export const TOKEN_PREFIX = "fontego_pat_";
@@ -89,14 +89,7 @@ export class Tokens {
    * themselves, a server admin, or null on the server's own machine (fontego-server).
    */
   issue(userId: number, req: z.output<typeof CreateTokenBody>, by: number | null): NewToken {
-    let workspaceIds: number[] | null = null;
-    if (!req.all) {
-      const wanted = req.workspaces ?? [];
-      const theirs = this.workspaces.visibleTo({ user: { id: userId, isAdmin: false }, scope: null }, { slugs: wanted });
-      const missing = wanted.find((slug) => !theirs.some((w) => w.slug === slug));
-      if (missing) throw noWorkspace(missing);
-      workspaceIds = theirs.map((w) => w.id);
-    }
+    const workspaceIds = req.all ? null : this.workspaces.givableIds(userId, req.workspaces ?? []);
     const random = randomBytes(32).toString("base64url");
     const token = TOKEN_PREFIX + random;
     const at = now();

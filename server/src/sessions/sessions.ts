@@ -7,10 +7,10 @@
 
 import type { Database } from "bun:sqlite";
 import type { Credential, SessionInfo } from "@fontego/core";
-import { randomBytes } from "node:crypto";
-import { now, sha256 } from "../db/database.ts";
+import { now } from "../db/database.ts";
 import { nextId } from "../db/ids.ts";
 import type { PolicySource } from "./policies.ts";
+import { RotatingSecrets } from "./secrets.ts";
 
 export type SessionKind = "web" | "cli";
 type SecretKind = "cookie" | "access" | "refresh";
@@ -39,16 +39,19 @@ export interface TokenPair {
 }
 
 const days = (n: number) => n * 86_400_000;
-const secret = (kind: SecretKind) => PREFIX[kind] + randomBytes(32).toString("base64url");
 
 export const secretKind = (value: string): SecretKind | null =>
   (Object.entries(PREFIX).find(([, p]) => value.startsWith(p))?.[0] as SecretKind | undefined) ?? null;
 
 export class Sessions {
+  private readonly secrets: RotatingSecrets<SecretKind>;
+
   constructor(
     private readonly db: Database,
     private readonly policies: PolicySource,
-  ) {}
+  ) {
+    this.secrets = new RotatingSecrets(db, { table: "session_secrets", owner: "session_id" }, PREFIX);
+  }
 
   /**
    * When a session ends if nothing else happens: unused for the policy's idleDays, or at its maximum. The maximum is
@@ -91,7 +94,7 @@ export class Sessions {
   /** Opens a session. Returns it with its first secret: a cookie for the web, a token pair for the CLI. */
   openWeb(userId: number, label: string): { session: SessionRow; cookie: string } {
     const session = this.create(userId, "web", label);
-    return { session, cookie: this.issue(session.id, "cookie").value };
+    return { session, cookie: this.issue(session.id, "cookie") };
   }
 
   openCli(userId: number, label: string): { session: SessionRow; tokens: TokenPair } {
@@ -108,26 +111,24 @@ export class Sessions {
     return this.get(Number(r.lastInsertRowid))!;
   }
 
-  private issue(sessionId: number, kind: SecretKind): { value: string; expiresAt: string | null } {
-    const value = secret(kind);
-    const expiresAt = kind === "access" ? new Date(Date.now() + ACCESS_TOKEN_SECONDS * 1000).toISOString() : null;
-    this.db.query("INSERT INTO session_secrets (hash, session_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(sha256(value), sessionId, kind, now(), expiresAt);
-    return { value, expiresAt };
+  private issue(sessionId: number, kind: SecretKind): string {
+    return this.secrets.issue(sessionId, kind, kind === "access" ? new Date(Date.now() + ACCESS_TOKEN_SECONDS * 1000).toISOString() : null);
   }
 
-  private pair(sessionId: number): TokenPair {
-    const access = this.issue(sessionId, "access");
-    return { accessToken: access.value, accessExpiresAt: access.expiresAt!, refreshToken: this.issue(sessionId, "refresh").value };
+  /** An access token and a refresh token; `parent`: the refresh token they were given for, when renewing. */
+  private pair(sessionId: number, parent: string | null = null): TokenPair {
+    const accessExpiresAt = new Date(Date.now() + ACCESS_TOKEN_SECONDS * 1000).toISOString();
+    return {
+      accessToken: this.secrets.issue(sessionId, "access", accessExpiresAt, parent),
+      accessExpiresAt,
+      refreshToken: this.secrets.issue(sessionId, "refresh", null, parent),
+    };
   }
 
   /** The live session a cookie or an access token belongs to; using it keeps it alive. */
   find(value: string, kind: "cookie" | "access"): SessionRow | null {
-    const row = this.db
-      .query(
-        `SELECT s.* FROM session_secrets x JOIN sessions s ON s.id = x.session_id
-         WHERE x.hash = ? AND x.kind = ? AND (x.expires_at IS NULL OR x.expires_at > ?)`,
-      )
-      .get(sha256(value), kind, now()) as SessionRow | null;
+    const id = this.secrets.liveOwner(value, kind);
+    const row = id === null ? null : this.get(id);
     if (!row || !this.isActive(row)) return null;
     this.touch(row);
     return row;
@@ -139,34 +140,32 @@ export class Sessions {
   }
 
   /**
-   * Swaps a refresh token for a new pair. Null if it isn't valid; "reused" if it was already swapped, in which case
-   * the session is closed: one of the two holders isn't the person.
+   * Swaps a refresh token for a new pair (the same one again for a retry within the grace: secrets.ts). Null if it
+   * isn't valid; "reused" if it was already swapped, in which case the session is closed: one of the two holders isn't
+   * the person.
    */
   refresh(refreshToken: string): { session: SessionRow; tokens: TokenPair } | "reused" | null {
-    const row = this.db
-      .query("SELECT session_id, used_at FROM session_secrets WHERE hash = ? AND kind = 'refresh'")
-      .get(sha256(refreshToken)) as { session_id: number; used_at: string | null } | null;
-    if (!row) return null;
-    const session = this.get(row.session_id);
+    const spent = this.secrets.spend(refreshToken, "refresh");
+    if (!spent) return null;
+    const session = this.get(spent.owner);
     if (!session || !this.isActive(session)) return null;
-    if (row.used_at) {
+    if (spent.reused) {
       this.revoke(session.id, "a refresh token was used twice");
       return "reused";
     }
-    const spent = this.db.query("UPDATE session_secrets SET used_at = ? WHERE hash = ? AND used_at IS NULL").run(now(), sha256(refreshToken));
-    if (spent.changes !== 1) {
-      this.revoke(session.id, "a refresh token was used twice");
-      return "reused";
-    }
+    // A retry of the same request (secrets.ts): the same pair, never a second one
+    if (spent.again !== null) return { session, tokens: JSON.parse(spent.again) as TokenPair };
     this.db.query("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(now(), session.id);
-    this.db.query("DELETE FROM session_secrets WHERE session_id = ? AND kind = 'access' AND expires_at < ?").run(session.id, now());
-    return { session: this.get(session.id)!, tokens: this.pair(session.id) };
+    this.secrets.forgetEnded(session.id, "access");
+    const tokens = this.pair(session.id, spent.parent);
+    this.secrets.remember(session.id, refreshToken, JSON.stringify(tokens));
+    return { session: this.get(session.id)!, tokens };
   }
 
   /** The session behind any of its secrets, live or not (to close it). */
   bySecret(value: string): SessionRow | null {
-    const row = this.db.query("SELECT session_id FROM session_secrets WHERE hash = ?").get(sha256(value)) as { session_id: number } | null;
-    return row ? this.get(row.session_id) : null;
+    const id = this.secrets.ownerOf(value);
+    return id === null ? null : this.get(id);
   }
 
   revoke(id: number, reason: string) {

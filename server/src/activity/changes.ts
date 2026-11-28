@@ -16,6 +16,7 @@ export interface GateWriter {
   userId: number;
   tokenId: number | null;
   sessionId: number | null;
+  appId: number | null;
   agent: string | null;
   client: string;
 }
@@ -41,11 +42,11 @@ export function gateWriters(db: Database, workspace: string, commits: Commit[]):
   const out = new Map<string, GateWriter>();
   for (const ids of slices([...claims.keys()])) {
     const rows = db
-      .query(`SELECT commit_id, user_id, token_id, session_id, agent, client FROM changes WHERE workspace = ? AND commit_id IN (${marks(ids.length)})`)
-      .all(workspace, ...ids) as Array<{ commit_id: string; user_id: number; token_id: number | null; session_id: number | null; agent: string | null; client: string }>;
+      .query(`SELECT commit_id, user_id, token_id, session_id, app_id, agent, client FROM changes WHERE workspace = ? AND commit_id IN (${marks(ids.length)})`)
+      .all(workspace, ...ids) as Array<{ commit_id: string; user_id: number; token_id: number | null; session_id: number | null; app_id: number | null; agent: string | null; client: string }>;
     for (const r of rows) {
       if (claims.get(r.commit_id) !== r.user_id) continue;
-      out.set(r.commit_id, { userId: r.user_id, tokenId: r.token_id, sessionId: r.session_id, agent: r.agent, client: r.client });
+      out.set(r.commit_id, { userId: r.user_id, tokenId: r.token_id, sessionId: r.session_id, appId: r.app_id, agent: r.agent, client: r.client });
     }
   }
   return out;
@@ -63,17 +64,19 @@ export const secondsOf = (date: string) => {
   return Number.isFinite(at) ? at : 0;
 };
 
-/** Who made each change, in order: the accounts, sessions and tokens of all of them in at most three queries per 500. */
+/** Who made each change, in order: the accounts, sessions, tokens and apps of all of them in at most four queries per 500. */
 export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
   const userIds = new Set<number>();
   const emails = new Set<string>();
   const sessionIds = new Set<number>();
   const tokenIds = new Set<number>();
+  const appIds = new Set<number>();
   for (const { writer, authorEmail } of items) {
     if (writer) {
       userIds.add(writer.userId);
       if (writer.sessionId !== null) sessionIds.add(writer.sessionId);
       if (writer.tokenId !== null) tokenIds.add(writer.tokenId);
+      if (writer.appId !== null) appIds.add(writer.appId);
     } else if (authorEmail) emails.add(authorEmail.toLowerCase());
   }
   type User = { id: number; name: string; email: string; photo: string | null; disabled: number };
@@ -95,6 +98,10 @@ export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
   for (const ids of slices([...tokenIds])) {
     for (const t of db.query(`SELECT id, label FROM tokens WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) tokens.set(t.id, t);
   }
+  const apps = new Map<number, Cred>();
+  for (const ids of slices([...appIds])) {
+    for (const a of db.query(`SELECT id, name AS label FROM apps WHERE id IN (${marks(ids.length)})`).all(...ids) as Cred[]) apps.set(a.id, a);
+  }
   // A change shows the same to every reader: no photo for a disabled account (photos.ts)
   const person = (u: User | undefined) => (u ? { id: u.id, name: u.name, email: u.email, photoUrl: sharedPhotoUrl(u) } : null);
   return items.map(({ writer, authorEmail }): ChangeBy => {
@@ -103,7 +110,8 @@ export function whoMade(db: Database, items: WhoInput[]): ChangeBy[] {
     const user = byId.get(writer.userId);
     const s = user && writer.sessionId !== null ? sessions.get(writer.sessionId) : undefined;
     const t = user && writer.tokenId !== null ? tokens.get(writer.tokenId) : undefined;
-    const credential = s ? { type: "session" as const, ...s } : t ? { type: "token" as const, ...t } : null;
+    const a = user && writer.appId !== null ? apps.get(writer.appId) : undefined;
+    const credential = s ? { type: "session" as const, ...s } : t ? { type: "token" as const, ...t } : a ? { type: "app" as const, ...a } : null;
     return { user: person(user), agent: writer.agent, client: writer.client || null, credential };
   });
 }

@@ -6,6 +6,7 @@ import { buildContext, startServer } from "../src/server.ts";
 import type { Context } from "../src/context.ts";
 import type { SmtpSettings } from "../src/mail/settings.ts";
 import type { OutgoingMail } from "../src/mail/transport.ts";
+import type { DocumentFetcher } from "../src/oauth/fetch-client.ts";
 
 export interface TestServer {
   ctx: Context;
@@ -95,15 +96,18 @@ export function serveDir(dir: string, env: Record<string, string> = {}) {
 /**
  * `mail: true` gives the server an SMTP whose messages land in `sent` instead of going out; `smtp` sets real SMTP
  * settings (for a test SMTP server). Without either there is no SMTP, and mail waits in the outbox. `env` adds
- * FONTEGO_* variables, which pin settings.
+ * FONTEGO_* variables, which pin settings. `clientDocuments` reads apps' metadata documents instead of the internet.
  */
-export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env?: Record<string, string> } = {}): TestServer {
+export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env?: Record<string, string>; clientDocuments?: DocumentFetcher } = {}): TestServer {
   const dir = tempDir();
   const smtp = opts.smtp ?? (opts.mail ? { host: "smtp.example.org", port: 587, secure: false, from: "Fontego <no-reply@example.org>" } : null);
   const config = testConfig(dir, { ...(smtp ? smtpEnv(smtp) : {}), ...opts.env });
   const sent: OutgoingMail[] = [];
   const boot = () => {
-    const ctx = buildContext(config, opts.mail ? { transport: () => ({ send: async (m) => void sent.push(m), close() {} }) } : {});
+    const ctx = buildContext(config, {
+      ...(opts.mail ? { transport: () => ({ send: async (m: OutgoingMail) => void sent.push(m), close() {} }) } : {}),
+      ...(opts.clientDocuments ? { clientDocuments: opts.clientDocuments } : {}),
+    });
     return { ctx, server: startServer(ctx) };
   };
   let running = boot();

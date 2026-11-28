@@ -13,6 +13,32 @@ describe("config", () => {
     expect(loadConfig({ FONTEGO_HOST: "0.0.0.0", FONTEGO_PUBLIC_URL: "https://fontego.example.org" }).publicUrl).toBe("https://fontego.example.org");
   });
 
+  test("the public URL is the root of an address: a path, a query or a fragment stops the server, saying what to give", () => {
+    expect(loadConfig({ FONTEGO_PUBLIC_URL: "https://fontego.example.org/" }).publicUrl).toBe("https://fontego.example.org/");
+    expect(loadConfig({ FONTEGO_PUBLIC_URL: "https://fontego.example.org:8443" }).publicUrl).toBe("https://fontego.example.org:8443");
+    for (const [url, says] of [
+      ["https://example.org/fontego", "it has a path (/fontego)"],
+      ["https://example.org/fontego/", "it has a path (/fontego/)"],
+      ["https://fontego.example.org/?x=1", "it has a query"],
+      ["https://fontego.example.org/#top", "it has a fragment"],
+      ["https://user@fontego.example.org", "user name"],
+      ["ftp://fontego.example.org", "https:// (or http://)"],
+      ["fontego.example.org", "isn't a URL"],
+    ]) {
+      expect(() => loadConfig({ FONTEGO_PUBLIC_URL: url! })).toThrow(says!);
+      expect(() => loadConfig({ FONTEGO_PUBLIC_URL: url! })).toThrow("give only the scheme, the host and maybe the port");
+    }
+    // ...and the same from the config file
+    const dir = tempDir();
+    try {
+      const file = join(dir, "fontego.toml");
+      writeFileSync(file, 'publicUrl = "https://example.org/fontego"\n');
+      expect(() => loadConfig({ FONTEGO_CONFIG: file })).toThrow("Invalid FONTEGO_PUBLIC_URL (or publicUrl): it has a path (/fontego)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("nothing set pins nothing: admins manage every setting", () => {
     expect(loadConfig({}).pinned).toEqual({});
   });

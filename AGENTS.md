@@ -36,7 +36,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `operation.ts` (what an operation declares: its route, access, input, CLI command and handler), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the operations) |
 | `server/src/operations.ts` | Every operation, in one list |
-| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, `/me`, each person's photo in `photos.ts` and what is kept of it in `images.ts`, who sees whom in `people.ts`: the directory, one person, a workspace's members, the list admins manage; each person's tokens in `tokens.ts`, their operations in `token-operations.ts`, the mail a week before one ends in `token-notices.ts`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, what goes in each top-level folder in `folders.ts`, the categories in `categories.ts`, each one's icon in `icons.ts` and tags in `tags.ts`, the templates and what each brings in `templates.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with folder and zip readers in `import/sources.ts`, common file checks in `import/checks.ts` and Git access in `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting, moving and editing by pieces one file without a copy in `file-operations.ts` (the pieces in `edits.ts`), every write through `write.ts`, which also publishes each commit and who wrote it, the last change of each entry in `last-change.ts`), `activity/` (the changes of every workspace someone reads in `operations.ts`, from the commit index in `history.ts`; who made a change and which of its files a workspace rejects, the same for history, activity and last changes, in `changes.ts`), `live/` (what happens now: the bus every live event goes through in `bus.ts`, the open event streams in `streams.ts`, who is in each workspace in `presence.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `preferences/` (each person's own preferences, from core's closed list), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, `/me`, each person's photo in `photos.ts` and what is kept of it in `images.ts`, who sees whom in `people.ts`: the directory, one person, a workspace's members, the list admins manage; each person's tokens in `tokens.ts`, their operations in `token-operations.ts`, the mail a week before one ends in `token-notices.ts`), `sessions/` (browser and CLI sessions with their lifetime, and the secrets that rotate, theirs and connected apps', in `secrets.ts`), `oauth/` (the OAuth authorization server, one for every client: its metadata and the MCP resource in `metadata.ts`, who a client is in `clients.ts` (the CLI, or an app by its client ID metadata document, read safely by `fetch-client.ts`), the request checks in `requests.ts`, codes and the device flow in `codes.ts`, connected apps in `apps.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, what goes in each top-level folder in `folders.ts`, the categories in `categories.ts`, each one's icon in `icons.ts` and tags in `tags.ts`, the templates and what each brings in `templates.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with folder and zip readers in `import/sources.ts`, common file checks in `import/checks.ts` and Git access in `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting, moving and editing by pieces one file without a copy in `file-operations.ts` (the pieces in `edits.ts`), every write through `write.ts`, which also publishes each commit and who wrote it, the last change of each entry in `last-change.ts`), `activity/` (the changes of every workspace someone reads in `operations.ts`, from the commit index in `history.ts`; who made a change and which of its files a workspace rejects, the same for history, activity and last changes, in `changes.ts`), `live/` (what happens now: the bus every live event goes through in `bus.ts`, the open event streams in `streams.ts`, who is in each workspace in `presence.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `preferences/` (each person's own preferences, from core's closed list), `admin/` (for server admins: everyone's sessions, tokens and connected apps, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
 | `server/src/mcp/` | The MCP at `/mcp`, the only part that loads the official SDK (`@modelcontextprotocol/server`): `endpoint.ts` (who calls, the 401, the Origin, the SDK's handler for both eras of the protocol), `tools.ts` (each operation's tool, made from its command, and who sees which), `call.ts` (a call through the router, and its answer: data, the CLI's text, cuts), `resource.ts` (its address and its protected resource metadata, RFC 9728), `instructions.ts` (what it tells a client when it connects) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
@@ -148,7 +148,8 @@ one. The resource is the public URL's origin and `/mcp` (`mcpResource`). Machine
 `fontego mcp add` (fontego-cli).
 
 **Installing without questions** (`server/src/install/`), so an agent can install Fontego from start to finish. What
-the server needs before it starts (address, public URL, data folder, `[storage]` and `[identity]`, each a table so S3
+the server needs before it starts (address, public URL (the root of an address: a path, a query or a fragment stops
+the server, `publicUrlProblem` in `config.ts`), data folder, `[storage]` and `[identity]`, each a table so S3
 and OIDC can bring their keys; only `disk` and `local` exist) is the config's: `FONTEGO_*` variables or the TOML file
 in `FONTEGO_CONFIG`. What lives in the database comes from `fontego-server init EMAIL`: the server admin and a link
 to set their password (`--token` also prints a token), the visible name to start with (`--display-name`; an admin can
@@ -249,9 +250,15 @@ is kept: to keep another part, it is cropped square first (the CLI guide says ho
   the API; with the cookie, changes also need `X-Requested-With: fontego-web`. Every API answer carries nosniff, a CSP
   with `sandbox`, CORP same-origin and no-referrer, so a file's bytes never run in a browser; the web app has its own
   strict CSP. Both say noindex, and `/robots.txt` disallows everything.
-- A Git import through the API only reaches the public internet: every address the host resolves to must be public,
-  git is pinned to them (`http.curloptResolve`) and follows no redirect (`publicHost` in `workspaces/git-source.ts`).
-  `[import] privateNetworks` allows private ones. `fontego-server` on the machine itself takes any URL or path.
+- A Git import through the API only reaches the public internet: every address the host resolves to must be public
+  (`isPrivateAddress` in `network.ts`: IPv6 only within global unicast, less 2001::/23 and documentation, and an IPv4
+  address carried inside an IPv6 one judged as itself), git is pinned to them (`http.curloptResolve`) and follows no redirect
+  (`publicHost` in `workspaces/git-source.ts`). `[import] privateNetworks` allows private ones. `fontego-server` on the
+  machine itself takes any URL or path.
+- An app's client ID metadata document is read the same way (`oauth/fetch-client.ts`): https only, every address
+  public and pinned for the connection (node:https's `lookup`), no redirect, a JSON 200, 5 KB and 5 seconds at most;
+  only when a signed-in person is shown the app's page, 20 per person in ten minutes and four at a time. Nothing
+  lets it reach a private network: tests give the context their own reader (`clientDocuments`).
 - `.git` and `.fontego` are reserved path segments at any depth (`normalizePath` in core): `.fontego` holds each synced
   copy's own state. So are the names Windows and macOS take for them, as Git's protectNTFS and protectHFS check:
   trailing dots and spaces, a stream after a colon (`.git::$INDEX_ALLOCATION`), the short names `GIT~1` and
@@ -265,9 +272,13 @@ is kept: to keep another part, it is cropped square first (the CLI guide says ho
 `maxDays` (30 and 90 by default, for both; they are settings, below). Lowering either shortens open sessions at once;
 raising `maxDays` doesn't stretch a session past the maximum it opened with. Only hashes of their secrets are
 stored: the browser's cookie, and the CLI's access token (one hour) and refresh token, which is swapped for a new one
-on every use; a refresh token used twice closes the session. The CLI signs in with OAuth for native apps
-(`sessions/oauth.ts`): an authorization code with PKCE and a loopback redirect, or the device flow (RFC 8628) on
-machines without a browser. Only a signed-in browser can approve either. Every machine an agent works on signs in this
+on every use; a refresh token used twice closes the session, unless it is a retry (`sessions/secrets.ts`: within a
+minute, while nothing it gave has been used, the same token gets the same answer again, kept sealed with a key only the
+token gives, one per session or app; never a second pair, so a replay can't start a chain of its own; the MCP SDK's
+client asks twice at once when two calls meet an ended access token). The CLI signs in with OAuth for native apps
+(`oauth/codes.ts`): an authorization code with PKCE and a loopback redirect, or the device flow (RFC 8628) on
+machines without a browser. Only a signed-in browser can approve either. A code used twice closes what it gave, and
+every answer back through the browser says who issued it (`iss`). Every machine an agent works on signs in this
 way, as its person. A session is named after its browser, or the machine the CLI says (`fontego login --name`, else
 its hostname); its owner renames it (one line, 80 characters at most, `SessionName` in core), never a server admin. A client may say which agent runs it (`fontego-agent` header); the access log and the commits
 note it, as a label, not as trust.
@@ -287,6 +298,31 @@ router's 404, a write with a read token 403 `token_scope`, anything else 403 `to
 `server/test/tokens.test.ts` goes through every operation. Every answer to a token carries `fontego-token-expires`;
 one that ended is 401 `token_expired`; a week before the end its person gets a mail (`TokenNotices`, hourly, claimed
 in the database). Making and revoking one name it in the access log (`target`, set through `logAs`).
+
+**Connected apps** (`oauth/`, 2026-11-22): this server is the OAuth authorization server of its MCP endpoint, for
+apps that can't sign in otherwise (claude.ai, Claude Desktop; Claude Code can too). One server for every client: its
+metadata at `/.well-known/oauth-authorization-server` (issuer: the public URL's origin), the same `/oauth/authorize`
+page, token and revocation endpoints and codes as the CLI. Any client but the CLI is known by its client ID metadata
+document (CIMD: its `client_id` is the https URL of a JSON document), as a public client; there is no dynamic
+registration. Requests are checked in an order that decides what may go back to the client (`oauth/requests.ts`): an
+unknown client, or an address back its document doesn't declare (exactly; on loopback, the port aside), shows only on
+the page; anything else (PKCE `S256`, `code`, the scopes `read` and `write`, `resource` = `<origin>/mcp`, RFC 8707)
+goes back with its `state` and `iss`. What the person gives on the page is a connected app (`oauth/apps.ts`): a
+token's scope (which workspaces, reading or writing, never more than asked) and end (1 to 365 days, 90 by default),
+an access token of an hour (`fontego_mcp_at_`) that works only on `/mcp` (anywhere else 401 `mcp_only`) and a
+refresh token (`fontego_mcp_rt_`, refused in workspaces as a secret) that rotates and, used twice, disconnects it.
+`/mcp` takes only `Authorization: Bearer`, never the web app's cookie (`identity.ts`). `Context.authorization` is this
+server (`authorizationOf`), so the MCP's 401 and its protected resource metadata name it; the MCP's address is one
+function, `mcpResource` in `mcp/resource.ts`; and an app that doesn't name itself writes as an agent under its own
+name (`mcp/endpoint.ts`). `server/test/oauth-mcp.test.ts` runs the whole flow with the MCP SDK's own client. Disabling an account also
+refuses its codes not swapped yet; revoking closes an app only with a secret it can still use and its own
+`client_id`; a refresh is checked for its client and scope before anything is spent. Its `Principal` has `isAdmin`
+false and a `scope`, and everything that held a token back (the router's `session` and
+`serverAdmin` levels, protected paths, the preferences event) asks `me.scope`, so it holds an app back too. Commits
+carry `App` and `App-Id`, and the logs, the commit index and the activity name it. `/me/apps` and `/admin/apps`
+(`fontego account apps`, `admin apps`) list and disconnect them; disabling an account disconnects its apps, changing a
+password doesn't (as tokens). `server/test/oauth.test.ts` goes through the flow, what must fail, and every operation;
+`server/test/client-documents.test.ts` the reader against a local https server; `web/test/oauth.browser.ts` the page.
 
 **Settings** (`server/src/settings/`): the visible name, SMTP, session lifetimes, the default path rules and the
 categories. Each value comes from the first of three places that has it: the server's config (a `FONTEGO_*` variable or

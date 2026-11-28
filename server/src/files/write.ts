@@ -2,7 +2,7 @@
 // paths, then the commit in the change log, with who wrote it, how they had signed in and from which agent, the live
 // event that tells everyone's copies to sync, and the writer shown as working there (live/presence.ts).
 //
-// The commit itself carries who wrote it, by id (User-Id, and Session-Id or Token-Id), in its last paragraph, which is
+// The commit itself carries who wrote it, by id (User-Id, and Session-Id, Token-Id or App-Id), in its last paragraph, which is
 // always the server's. So if the change log can't take the row once the commit is in, the write still stands and is
 // answered as written, and the row is rebuilt from the commit, exactly: before the next write to that workspace, and
 // when the server starts. Labels can repeat; ids can't. Commits that didn't come through here (an imported history)
@@ -12,14 +12,17 @@ import type { ChangeSet, ChangeSetResult, Commit, Credential, Role } from "@font
 import type { AuditCredential } from "../audit/audit.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
-import type { Principal } from "../identity.ts";
+import { scopedAs, type Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { notifyLive } from "../live/live.ts";
 import { applyChangeSet, commitSubject } from "./changes.ts";
 
-/** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: CI of the website". */
+/** The commit trailer that says how the writer signed in: "Session: cli joel-laptop", "Token: CI of the website", "App: Claude". */
 export const credentialTrailer = (c: Credential): Record<string, string> =>
-  c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: c.label || String(c.id) };
+  c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : c.type === "token" ? { Token: c.label || String(c.id) } : { App: c.label || String(c.id) };
+
+/** The trailer that names a credential by id, which labels can't do */
+const ID_TRAILER = { session: "Session-Id", token: "Token-Id", app: "App-Id" } as const;
 
 /** Who writes, for the change log: the person, how they signed in (null on the server itself) and from where. */
 export interface Writer {
@@ -29,14 +32,14 @@ export interface Writer {
   agent: string | null;
 }
 
-/** The trailers of a commit the server writes: for people (Client, Session or Token, Agent), and the exact ids. */
+/** The trailers of a commit the server writes: for people (Client, Session, Token or App, Agent), and the exact ids. */
 export function writerTrailers(who: Writer): Record<string, string> {
   return {
     Client: who.client,
     ...(who.by ? credentialTrailer(who.by) : {}),
     ...(who.agent ? { Agent: who.agent } : {}),
     "User-Id": String(who.user.id),
-    ...(who.by ? { [who.by.type === "session" ? "Session-Id" : "Token-Id"]: String(who.by.id) } : {}),
+    ...(who.by ? { [ID_TRAILER[who.by.type]]: String(who.by.id) } : {}),
   };
 }
 
@@ -51,11 +54,12 @@ export function writerOf(c: Commit): { userId: number; by: AuditCredential | nul
   const id = (v: string | undefined) => (v && /^[1-9][0-9]*$/.test(v) ? Number(v) : null);
   const userId = id(t["User-Id"]);
   if (userId === null) return null;
-  const session = id(t["Session-Id"]);
-  const token = id(t["Token-Id"]);
+  const by = (Object.entries(ID_TRAILER) as Array<[AuditCredential["type"], string]>)
+    .map(([type, trailer]) => ({ type, id: id(t[trailer]) }))
+    .find((c): c is AuditCredential => c.id !== null);
   return {
     userId,
-    by: session !== null ? { type: "session", id: session } : token !== null ? { type: "token", id: token } : null,
+    by: by ?? null,
     client: t.Client ?? "",
     agent: t.Agent ?? null,
   };
@@ -87,7 +91,7 @@ export async function writeChanges(
     { name: me.user.name || me.user.email, email: me.user.email },
     writerTrailers(who),
     ctx.config.policy,
-    ctx.pathRules.guard(workspace.row, workspace.role, { token: me.credential.type === "token" }),
+    ctx.pathRules.guard(workspace.row, workspace.role, { scoped: scopedAs(me) }),
   );
   if (result.status === "committed") {
     // The commit is in: whatever happens to its row, it was written, and the answer says so.

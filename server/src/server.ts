@@ -22,13 +22,17 @@ import { LocalIdentity } from "./identity.ts";
 import { createLive } from "./live/live.ts";
 import { Mailer } from "./mail/mailer.ts";
 import { createMcp } from "./mcp/endpoint.ts";
-import { MCP_PATH } from "./mcp/resource.ts";
+import { MCP_PATH, mcpResource } from "./mcp/resource.ts";
 import { Outbox } from "./mail/outbox.ts";
 import type { TransportFactory } from "./mail/transport.ts";
+import { Apps } from "./oauth/apps.ts";
+import { ClientDirectory } from "./oauth/clients.ts";
+import { Codes } from "./oauth/codes.ts";
+import { fetchClientDocument, type DocumentFetcher } from "./oauth/fetch-client.ts";
+import { authorizationOf, issuerOf, oauthWellKnown } from "./oauth/metadata.ts";
 import { OPERATIONS } from "./operations.ts";
 import { PreferenceStore } from "./preferences/preferences.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
-import { OAuth } from "./sessions/oauth.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
@@ -37,8 +41,8 @@ import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
 
-/** `transport` replaces SMTP, for tests. */
-export function buildContext(config: Config, opts: { transport?: TransportFactory } = {}): Context {
+/** `transport` replaces SMTP, and `clientDocuments` reading apps' metadata documents from the internet, for tests. */
+export function buildContext(config: Config, opts: { transport?: TransportFactory; clientDocuments?: DocumentFetcher } = {}): Context {
   // Only the server's user may enter it: it holds every workspace and the database (doctor checks it).
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const db = openDatabase(join(config.dataDir, "gate.db"));
@@ -53,7 +57,9 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const tokens = new Tokens(db, workspaces);
   const audit = new Audit(db);
   const repos = new GitDiskStore(join(config.dataDir, "repos"));
-  const identity = new LocalIdentity(tokens, sessions, (id) => users.byId(id));
+  const apps = new Apps(db);
+  const codes = new Codes(db, sessions, apps, config);
+  const identity = new LocalIdentity(tokens, sessions, apps, (id) => users.byId(id), () => mcpResource(config));
   return {
     config,
     settings,
@@ -63,8 +69,10 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     tokenNotices: new TokenNotices(tokens, mailer, settings, config),
     sessions,
     policies,
-    oauth: new OAuth(db, sessions),
-    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer, photos),
+    codes,
+    clients: new ClientDirectory(opts.clientDocuments ?? ((url) => fetchClientDocument(url)), () => [issuerOf(config), mcpResource(config)]),
+    apps,
+    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer, photos, apps, codes),
     people: new People(db, sessions),
     photos,
     loginCodes: new LoginCodes(db),
@@ -77,7 +85,8 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     history: new HistoryIndex(db, repos, workspaces, audit),
     lastChanges: new LastChanges(repos),
     identity,
-    authorization: null,
+    // This server is the authorization server of its MCP (oauth/): one for every client, the CLI included
+    authorization: authorizationOf(config),
     live: createLive({ workspaces, users, isOpen: (p) => identity.isOpen(p) }),
     queue: new WriteQueue(),
     mailer,
@@ -96,6 +105,7 @@ export function startServer(ctx: Context) {
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
   const mcp = createMcp(ctx, api, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
+  const wellKnown = oauthWellKnown(ctx.config);
   return Bun.serve({
     hostname: ctx.config.host,
     port: ctx.config.port,
@@ -105,7 +115,7 @@ export function startServer(ctx: Context) {
       const path = new URL(req.url).pathname;
       if (path === "/v1" || path.startsWith("/v1/")) return api(req, server);
       if (path === MCP_PATH) return mcp.fetch(req, server);
-      return mcp.wellKnown(req) ?? web(req);
+      return mcp.wellKnown(req) ?? wellKnown(req) ?? web(req);
     },
   });
 }

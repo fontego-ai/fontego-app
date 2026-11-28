@@ -25,6 +25,9 @@ load balancer. Then:
   Cloudflare, `x-real-ip` for nginx). Without it, every caller has the proxy's address and they all share its limits.
   Set it only if all traffic comes through the proxy, or a caller could choose their own address.
 
+For claude.ai and Claude Desktop to connect ([Connected apps](/guides/connected-apps/)), the public URL must be on the
+internet, over HTTPS on port 443: they call from Anthropic's cloud, never from people's computers.
+
 ## Mail
 
 Fontego sends mail for invitations and new passwords. Set the SMTP settings (`FONTEGO_SMTP_HOST`, `_PORT`, `_USER`,
@@ -78,5 +81,7 @@ What the server already does, so you don't have to:
 - **Not indexed.** Every page says `noindex`, and `/robots.txt` disallows everything.
 - **Git imports through the API reach only the public internet**, so nobody can make the server fetch from your
   private network. `[import] privateNetworks` allows it.
+- **An app's description is read only from the public internet** (when someone is shown its connection page): https,
+  public addresses only, no redirects, 5 KB at most.
 
 Accounts are only ever created by an admin; there is no sign-up page.

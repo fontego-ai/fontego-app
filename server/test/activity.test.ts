@@ -358,10 +358,14 @@ describe("the commit index", () => {
 
   test("a database from before: the first start reads every history, and says so until it has", async () => {
     const before = await allPages(s.adminToken, "archived=1", 7);
-    // As the migration that brought the index leaves it: its tables, empty (later migrations stay as they are)
+    // As the migration that brought the index leaves it: its tables, empty, with the columns later migrations added to
+    // them (the rest of those migrations stays as it is)
     const indexMigration = MIGRATIONS.find((m) => m.includes("CREATE TABLE commits"))!;
     s.ctx.db.run("DROP TABLE commits; DROP TABLE commit_index");
     s.ctx.db.run(indexMigration);
+    for (const later of MIGRATIONS.slice(MIGRATIONS.indexOf(indexMigration) + 1)) {
+      for (const alter of later.match(/ALTER TABLE (commits|commit_index) [^;]+;/g) ?? []) s.ctx.db.run(alter);
+    }
     s.restart();
     expect(s.ctx.history.pending()).toEqual(["imported", "notes", "old", "restart", "team"]);
     for (let i = 0; i < 200 && s.ctx.history.pending().length; i++) await Bun.sleep(25);

@@ -22,6 +22,9 @@ any moment. A session that is used doesn't end by itself until the instance's ma
 
 A token is for what runs where nobody can approve anything: a CI pipeline, a scheduled script, a webhook.
 
+An app like claude.ai or Claude Desktop doesn't need one either: it connects with OAuth, and you give it what it reaches
+on a page of your Fontego ([Connected apps](/guides/connected-apps/)).
+
 ## Make one
 
 In the web app: **Your account › Tokens**. Or from a computer where you are signed in:

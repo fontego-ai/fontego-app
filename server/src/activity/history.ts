@@ -37,6 +37,7 @@ export interface CommitRow {
   user_id: number | null;
   token_id: number | null;
   session_id: number | null;
+  app_id: number | null;
   agent: string | null;
   client: string | null;
   files: string;
@@ -84,7 +85,7 @@ export function commitOf(r: CommitRow, withFiles: boolean): Commit {
 
 /** What the change log said of a row's commit, if the gate wrote it. */
 export const writerOfRow = (r: CommitRow): GateWriter | null =>
-  r.user_id === null ? null : { userId: r.user_id, tokenId: r.token_id, sessionId: r.session_id, agent: r.agent, client: r.client ?? "" };
+  r.user_id === null ? null : { userId: r.user_id, tokenId: r.token_id, sessionId: r.session_id, appId: r.app_id, agent: r.agent, client: r.client ?? "" };
 
 /** Where a workspace's history ends: its head and the commit there, as the commit index has them */
 export interface HeadOf {
@@ -246,8 +247,8 @@ export class HistoryIndex {
     const writers = gateWriters(this.db, slug, commits);
     const stmt = this.db.query(
       `INSERT OR IGNORE INTO commits (workspace_id, commit_id, parents, at, date, author_name, author_email, message, trailers,
-         user_id, token_id, session_id, agent, client, files, files_total)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         user_id, token_id, session_id, app_id, agent, client, files, files_total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.db.transaction(() => {
       for (const c of commits) {
@@ -265,6 +266,7 @@ export class HistoryIndex {
           w?.userId ?? null,
           w?.tokenId ?? null,
           w?.sessionId ?? null,
+          w?.appId ?? null,
           w?.agent ?? null,
           w ? w.client : null,
           JSON.stringify(c.files ?? []),

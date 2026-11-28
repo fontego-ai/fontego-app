@@ -18,7 +18,9 @@ import type { Mailer } from "./mail/mailer.ts";
 import type { AuthorizationServer } from "./mcp/resource.ts";
 import type { Outbox } from "./mail/outbox.ts";
 import type { LoginCodes } from "./sessions/login-codes.ts";
-import type { OAuth } from "./sessions/oauth.ts";
+import type { Apps } from "./oauth/apps.ts";
+import type { ClientDirectory } from "./oauth/clients.ts";
+import type { Codes } from "./oauth/codes.ts";
 import type { PreferenceStore } from "./preferences/preferences.ts";
 import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
@@ -48,8 +50,12 @@ export interface Context {
   /** Signed-in browsers and CLIs, and how long they last */
   sessions: Sessions;
   policies: PolicySource;
-  /** How the CLI signs in through the browser */
-  oauth: OAuth;
+  /** OAuth's codes: the CLI signing in through the browser, and apps a person connects */
+  codes: Codes;
+  /** Who a client of OAuth is: the CLI, or an app by its metadata document */
+  clients: ClientDirectory;
+  /** The apps people connected through OAuth (MCP clients): what each reaches, until when */
+  apps: Apps;
   workspaces: Workspaces;
   /** The paths each workspace protects or rejects */
   pathRules: PathRules;

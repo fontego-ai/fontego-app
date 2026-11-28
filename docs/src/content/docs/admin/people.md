@@ -1,6 +1,6 @@
 ---
 title: People and accounts
-description: Invite people, manage server admins, sessions and tokens, and read who did what.
+description: Invite people, manage server admins, sessions, tokens and connected apps, and read who did what.
 ---
 
 Each instance has its own accounts, and only a server admin brings people in: there is no sign-up page. Everything
@@ -122,6 +122,20 @@ the access log, with which token (`fontego admin audit`).
 
 Tokens from before tokens had an end became their person's, reaching everything and writing, for a year from the
 upgrade. `fontego admin users add EMAIL` creates an account without a password, whose tokens a server admin makes.
+
+## Connected apps
+
+Apps such as claude.ai connect with OAuth, and each person chooses, on a page of this Fontego, what an app reaches and
+until when ([Connected apps](/guides/connected-apps/)). **Admin › Sessions and tokens** lists everyone's that still
+work, and a server admin disconnects any:
+
+```sh
+fontego admin apps --user ana@example.org
+fontego admin apps disconnect ID
+```
+
+A connected app follows a token's rules: never more than its person, never a server admin, an end of a year at most.
+Disabling an account disconnects its apps; disconnecting one stays in the access log, with which app.
 
 ## Who did what
 

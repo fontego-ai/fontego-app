@@ -29,6 +29,8 @@ curl -H "Authorization: Bearer $FONTEGO_TOKEN" https://fontego.example.org/v1/wo
 - **A CLI's session** signs in with OAuth for native apps (an authorization code with PKCE, or the device flow) and gets
   an access token that lasts an hour, plus a refresh token that is swapped for a new one on every use. A refresh token
   used twice closes the session.
+- **A connected app** (claude.ai, another MCP client; [Connected apps](/guides/connected-apps/)) gets, through the same
+  OAuth server, an access token for the MCP endpoint only: sent to `/v1`, it answers 401 `mcp_only`.
 
 The web app uses a session cookie instead. With the cookie, every change also needs the header
 `X-Requested-With: fontego-web`, which a page on another site can't send.
@@ -48,8 +50,8 @@ Errors come as:
 
 | Status | When |
 |---|---|
-| 401 | no token, or one that isn't valid any more; `token_expired` when a token ended, with how to make another |
-| 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route); with a token, `token_scope` (it only reads) or `token_not_allowed` (only a session does that) |
+| 401 | no token, or one that isn't valid any more; `token_expired` when a token ended, with how to make another; `mcp_only` for a connected app's token, which works only on the MCP endpoint |
+| 403 | signed in, but not allowed (a reader writing, a non-admin on an admin route); with a token or a connected app, `token_scope` (it only reads) or `token_not_allowed` (only a session does that) |
 | 404 | not found, also for a workspace you aren't a member of, or that your token doesn't reach |
 | 409 | a conflict: the file changed meanwhile, or the workspace is archived |
 | 413 | a photo over its limits (`photo_too_large`) |

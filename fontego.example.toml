@@ -7,7 +7,8 @@
 host = "127.0.0.1"                         # FONTEGO_HOST; 0.0.0.0 in the container
 port = 8740                                # FONTEGO_PORT
 dataDir = "/var/lib/fontego"               # FONTEGO_DATA_DIR: every workspace and the database; only the server's user may enter it
-publicUrl = "https://fontego.example.org"  # FONTEGO_PUBLIC_URL: the address people and their CLIs use, behind a proxy with HTTPS
+publicUrl = "https://fontego.example.org"  # FONTEGO_PUBLIC_URL: the address people and their CLIs use, behind a proxy with HTTPS;
+                                           # the root of an address: no path, query or fragment
 # templatesDir = "/etc/fontego/templates"  # FONTEGO_TEMPLATES_DIR: this instance's own templates, one folder each
 # clientIpHeader = "cf-connecting-ip"      # FONTEGO_CLIENT_IP_HEADER: the header the proxy in front puts the caller's
                                            #   address in (x-real-ip for nginx). Set it behind a proxy, or every caller

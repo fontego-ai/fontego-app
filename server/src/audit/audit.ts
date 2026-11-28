@@ -7,16 +7,19 @@ import { now } from "../db/database.ts";
 
 /** Enough of a credential to say which one it was */
 export interface AuditCredential {
-  type: "session" | "token";
+  type: "session" | "token" | "app";
   id: number;
 }
 
 /** How often someone's last activity is written, at most: People says "Active 12 min ago", not to the second */
 export const ACTIVITY_EVERY_MS = 60_000;
 
-/** token_id and session_id, for the log's two columns */
-const ids = (c: AuditCredential | undefined): [number | null, number | null] =>
-  !c ? [null, null] : c.type === "token" ? [c.id, null] : [null, c.id];
+/** token_id, session_id and app_id, for the log's three columns */
+const ids = (c: AuditCredential | undefined): [number | null, number | null, number | null] => [
+  c?.type === "token" ? c.id : null,
+  c?.type === "session" ? c.id : null,
+  c?.type === "app" ? c.id : null,
+];
 
 export class Audit {
   /** Workspaces whose change log may lack commits at the top: a row that failed, or a start (files/write.ts) */
@@ -40,7 +43,7 @@ export class Audit {
     at?: string;
   }) {
     this.db
-      .query("INSERT INTO changes (workspace, commit_id, parent, user_id, token_id, session_id, agent, client, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .query("INSERT INTO changes (workspace, commit_id, parent, user_id, token_id, session_id, app_id, agent, client, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(c.workspace, c.commit, c.parent, c.userId, ...ids(c.by ?? undefined), c.agent ?? null, c.client, JSON.stringify(c.paths), c.at ?? now());
   }
 
@@ -77,7 +80,7 @@ export class Audit {
     const due = new Date(Date.parse(at) - ACTIVITY_EVERY_MS).toISOString();
     this.db.transaction(() => {
       this.db
-        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, client, method, route, workspace, target, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .query("INSERT INTO access_log (at, user_id, token_id, session_id, app_id, agent, client, method, route, workspace, target, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.client ?? null, a.method, a.route, a.workspace ?? null, a.target ?? null, a.status);
       if (a.userId !== undefined) {
         this.db.query("UPDATE users SET last_active_at = ?1 WHERE id = ?2 AND (last_active_at IS NULL OR last_active_at <= ?3)").run(at, a.userId, due);
@@ -95,11 +98,12 @@ export class Audit {
     const rows = this.db
       .query(
         `SELECT a.at, u.email, a.method, a.route, a.workspace, a.target, a.status, a.agent, a.client,
-                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label
+                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label, p.name AS p_name, p.client_id AS p_client
          FROM access_log a
          LEFT JOIN users u ON u.id = a.user_id
          LEFT JOIN sessions s ON s.id = a.session_id
          LEFT JOIN tokens t ON t.id = a.token_id
+         LEFT JOIN apps p ON p.id = a.app_id
          ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
          ORDER BY a.id DESC LIMIT ?`,
       )
@@ -127,11 +131,12 @@ export class Audit {
     const rows = this.db
       .query(
         `SELECT c.created_at AS at, c.workspace, c.commit_id, u.email, c.agent, c.client, c.paths,
-                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label
+                s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label, p.name AS p_name, p.client_id AS p_client
          FROM changes c
          LEFT JOIN users u ON u.id = c.user_id
          LEFT JOIN sessions s ON s.id = c.session_id
          LEFT JOIN tokens t ON t.id = c.token_id
+         LEFT JOIN apps p ON p.id = c.app_id
          ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
          ORDER BY c.id DESC LIMIT ?`,
       )
@@ -149,9 +154,10 @@ export class Audit {
   }
 }
 
-/** "cli joel-laptop", "web Firefox on Linux" or "token CI of the website", from the joined columns. */
+/** "cli joel-laptop", "web Firefox on Linux", "token CI of the website" or "app Claude (claude.ai)", from the joined columns. */
 function describe(r: Record<string, string | number | null>): string | null {
   if (r.s_kind) return `${r.s_kind} ${r.s_label ?? ""}`.trim();
   if (r.t_id !== null && r.t_id !== undefined) return `token ${r.t_label || "unnamed"}`;
+  if (r.p_client) return `app ${r.p_name} (${new URL(String(r.p_client)).host})`;
   return null;
 }

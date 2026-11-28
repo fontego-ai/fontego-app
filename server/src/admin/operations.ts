@@ -1,8 +1,21 @@
-// What only server admins see and do, beyond inviting people (accounts/) and mail (mail/): everyone's sessions and
-// tokens, every workspace, the activity, and the weightier changes to someone's account. The web app's admin pages
+// What only server admins see and do, beyond inviting people (accounts/) and mail (mail/): everyone's sessions,
+// tokens and connected apps, every workspace, the activity, and the weightier changes to someone's account. The web app's admin pages
 // call these same operations, and each has its fontego admin command.
 
-import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput, type PersonRef, type RevokedToken } from "@fontego/core";
+import {
+  AuditQuery,
+  ByUserQuery,
+  ConfirmBody,
+  DeleteWorkspaceBody,
+  type AdminApp,
+  type AdminSession,
+  type AdminToken,
+  type AdminWorkspace,
+  type CommandOutput,
+  type DisconnectedApp,
+  type PersonRef,
+  type RevokedToken,
+} from "@fontego/core";
 import { invitationOutput, USER } from "../accounts/operations.ts";
 import { tokenColumns } from "../accounts/token-operations.ts";
 import type { Context } from "../context.ts";
@@ -10,6 +23,7 @@ import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { ANY_WORKSPACE } from "../http/args.ts";
 import { everyWorkspaceChanged, peopleChanged, workspacesChanged } from "../live/live.ts";
+import { appColumns } from "../oauth/operations.ts";
 import { sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
@@ -227,6 +241,49 @@ export const adminOperations = [
       const id = ctx.tokens.revoke(params.id);
       logAs.target = `token ${id}`;
       return { revoked: id };
+    },
+  }),
+
+  operation({
+    method: "GET",
+    path: "/admin/apps",
+    summary: "Connected apps that still work (MCP clients people let in through OAuth), of everyone or of one person: what each reaches and when it ends",
+    access: "serverAdmin",
+    query: ByUserQuery,
+    cli: {
+      command: {
+        name: "admin apps",
+        summary: "Connected apps of everyone (claude.ai, Claude Desktop...): what each reaches and when it ends",
+        group: GROUP,
+        admin: true,
+        flags: [USER_FLAG],
+        output: { kind: "table", rows: "apps", columns: [{ header: "PERSON", value: "{user.email}" }, ...appColumns], empty: "(no connected apps)" },
+      },
+    },
+    answers: answer<{ apps: AdminApp[] }>(),
+    handler: ({ ctx, query }) => ({ apps: ctx.apps.list(userFilter(ctx, query.user)) }),
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/apps/{id}",
+    summary: "Disconnect anyone's connected app: its tokens stop working at once",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin apps disconnect",
+        summary: "Disconnect anyone's connected app: it can't reach anything from then on",
+        group: GROUP,
+        admin: true,
+        args: [{ name: "ID", to: "path.id", description: "From fontego admin apps" }],
+        output: { kind: "message", text: "App {disconnected} disconnected: it can't reach anything now." },
+      },
+    },
+    answers: answer<DisconnectedApp>(),
+    handler: ({ ctx, params, logAs }) => {
+      const id = ctx.apps.disconnect(params.id, "disconnected by a server admin");
+      logAs.target = `app ${id}`;
+      return { disconnected: id };
     },
   }),
 

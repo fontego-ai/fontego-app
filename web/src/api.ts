@@ -2,6 +2,7 @@
 
 import type {
   ActivityRequest,
+  AppGrantRequest,
   CreateTokenRequest,
   CreateWorkspaceRequest,
   RenameSessionRequest,
@@ -13,13 +14,17 @@ import type {
   AccessEntry,
   AccountEdit,
   ActivityResponse,
+  AdminApp,
   AdminSession,
   AdminToken,
   AdminWorkspace,
+  AppsResponse,
+  AuthorizationRequest,
   CategoriesResponse,
   ChangeSetResult,
   ClosedSession,
   Commit,
+  DisconnectedApp,
   ErrorBody,
   FoldersResponse,
   InstanceInfo,
@@ -109,6 +114,9 @@ export const api = {
   /** A new token: the only answer with its secret */
   createToken: (body: CreateTokenRequest) => call<NewToken>("POST", "/v1/me/tokens", body),
   revokeMyToken: (id: number) => call<RevokedToken>("DELETE", `/v1/me/tokens/${id}`),
+  /** The apps you connected through OAuth (claude.ai...) that still work */
+  myApps: (signal?: AbortSignal) => get<AppsResponse>("/v1/me/apps", signal).then((r) => r.apps),
+  disconnectMyApp: (id: number) => call<DisconnectedApp>("DELETE", `/v1/me/apps/${id}`),
   /** Everyone with an account, with the workspaces each shares with you (for a server admin: all, and their account) */
   people: (signal?: AbortSignal) => get<PeopleResponse>("/v1/people", signal).then((r) => r.people),
   person: (id: PersonRef, signal?: AbortSignal) => get<PersonDetail>(`/v1/people/${id}`, signal),
@@ -118,8 +126,11 @@ export const api = {
   useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),
   requestReset: (email: string) => call<{ ok: true }>("POST", "/v1/password-reset", { email }),
   instance: (signal?: AbortSignal) => get<InstanceInfo>("/v1/instance", signal),
-  /** Connect a CLI, or refuse: the answer says where to send the browser back (the CLI, on this computer) */
-  authorize: (body: Record<string, string | boolean>) => call<{ redirect: string }>("POST", "/v1/oauth/authorize", body),
+  /** An app asking to connect, as the page shows it: who, where the answer goes, what it asks, your workspaces */
+  authorization: (query: URLSearchParams, signal?: AbortSignal) => get<AuthorizationRequest>(`/v1/oauth/authorize?${query}`, signal),
+  /** Connect a CLI or an app (with what you give it), or refuse: the answer says where to send the browser back */
+  authorize: (request: Record<string, string>, answer: { approve: boolean } & Partial<AppGrantRequest>) =>
+    call<{ redirect: string }>("POST", "/v1/oauth/authorize", { ...request, ...answer }),
   deviceInfo: (code: string, signal?: AbortSignal) => get<{ machine: string; requestedAt: string; expiresAt: string }>(`/v1/oauth/device/${enc(code)}`, signal),
   deviceDecide: (code: string, approve: boolean) => call<{ ok: true }>("POST", `/v1/oauth/device/${enc(code)}`, { approve }),
   signOut: () => call<{ ok: true }>("DELETE", "/v1/session"),
@@ -187,6 +198,8 @@ export const api = {
     closeSession: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/sessions/${id}`),
     tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
     revokeToken: (id: number) => call<RevokedToken>("DELETE", `/v1/admin/tokens/${id}`),
+    apps: () => call<{ apps: AdminApp[] }>("GET", "/v1/admin/apps").then((r) => r.apps),
+    disconnectApp: (id: number) => call<DisconnectedApp>("DELETE", `/v1/admin/apps/${id}`),
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
     createWorkspace: (body: Omit<CreateWorkspaceRequest, "git" | "branch" | "history">) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
     /** The templates a new workspace can start from, with what each brings besides its files */

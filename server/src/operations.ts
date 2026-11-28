@@ -9,6 +9,7 @@ import { fileOperations } from "./files/operations.ts";
 import type { Operation } from "./http/operation.ts";
 import { liveOperations } from "./live/operations.ts";
 import { mailOperations } from "./mail/operations.ts";
+import { oauthOperations } from "./oauth/operations.ts";
 import { preferenceOperations } from "./preferences/operations.ts";
 import { sessionOperations } from "./sessions/operations.ts";
 import { settingOperations } from "./settings/operations.ts";
@@ -21,4 +22,4 @@ import { workspaceOperations } from "./workspaces/operations.ts";
 import { tagOperations } from "./workspaces/tag-operations.ts";
 
 export const OPERATIONS: Operation[] = [];
-OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...tokenOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...tagOperations, ...iconOperations, ...fileOperations, ...fileWriteOperations, ...activityOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);
+OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...oauthOperations, ...tokenOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...tagOperations, ...iconOperations, ...fileOperations, ...fileWriteOperations, ...activityOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);

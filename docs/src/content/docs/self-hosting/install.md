@@ -31,7 +31,7 @@ These variables, in the environment or in a `.env` file next to `compose.yaml`, 
 | Variable | Default | |
 |---|---|---|
 | `FONTEGO_BIND` | `127.0.0.1:8740` | Where the port is published on the machine. Keep it on `127.0.0.1` and put a proxy with HTTPS in front |
-| `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use, the one their browser opens; it goes in every link the server sends |
+| `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use, the one their browser opens; it goes in every link the server sends. Only the scheme, the host and maybe the port (`https://fontego.example.org`): Fontego is served at the root of its address, so the server doesn't start with a path, a query or a fragment |
 | `FONTEGO_PORT` | `8740` | The port inside the container. You don't need to change it: the machine's port is `FONTEGO_BIND`'s |
 | `FONTEGO_MEMORY` | `1g` | Memory limit; raise it for big workspaces |
 | `FONTEGO_CPUS` | `1.0` | CPU limit |

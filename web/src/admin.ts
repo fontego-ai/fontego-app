@@ -7,6 +7,7 @@ import type { AdminSession, Me, SettingEntry, SettingValue } from "../../core/sr
 import { api } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
 import { ADMIN_TABS, hrefs, type AdminTab } from "./routes.ts";
+import { adminAppsSection } from "./apps.ts";
 import { tokensTable } from "./tokens.ts";
 import { act, cliLine, copyable, dateText, messageOf, section, table, takeNotice } from "./ui.ts";
 
@@ -132,7 +133,7 @@ function renameButton(
 // --- the tabs ---
 
 async function sessions(page: AdminHost): Promise<HTMLElement> {
-  const [open, tokens] = await Promise.all([api.admin.sessions(page.signal), api.admin.tokens()]);
+  const [open, tokens, apps] = await Promise.all([api.admin.sessions(page.signal), api.admin.tokens(), api.admin.apps()]);
   return h(
     "div",
     {},
@@ -153,6 +154,7 @@ async function sessions(page: AdminHost): Promise<HTMLElement> {
       tokensTable(tokens, { whose: true, run: (action) => act(page.signal, page.redraw, action), revoke: (t) => api.admin.revokeToken(t.id) }),
       cliLine("fontego admin tokens revoke ID"),
     ),
+    adminAppsSection(apps, (action) => act(page.signal, page.redraw, action)),
   );
 }
 

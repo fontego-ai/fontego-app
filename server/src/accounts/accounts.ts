@@ -16,6 +16,8 @@ import { AttemptLimiter } from "./limiter.ts";
 import { linkUrl, type Links } from "./links.ts";
 import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
 import { photoUrl, type Photos } from "./photos.ts";
+import type { Apps } from "../oauth/apps.ts";
+import type { Codes } from "../oauth/codes.ts";
 import type { Sessions } from "../sessions/sessions.ts";
 import type { Tokens } from "./tokens.ts";
 import { EmailTaken, type UserRow, type Users } from "./users.ts";
@@ -64,6 +66,8 @@ export class Accounts {
     private readonly links: Links,
     private readonly mailer: Mailer,
     private readonly photos: Photos,
+    private readonly apps: Apps,
+    private readonly codes: Codes,
   ) {}
 
   status(u: UserRow): AccountStatus {
@@ -179,7 +183,7 @@ export class Accounts {
 
   // --- disabling ---
 
-  /** Stops someone from signing in, and closes their sessions, CLI logins and agent tokens at once. */
+  /** Stops someone from signing in, and closes their sessions, CLI logins, tokens, connected apps and codes not swapped yet at once. */
   disable(email: string, by: Principal): UserSummary {
     const u = this.user(email);
     if (u.id === by.user.id) throw new ApiError(409, "self", "You can't disable your own account.", "Ask another server admin.");
@@ -189,6 +193,8 @@ export class Accounts {
     this.users.setDisabled(u.id, true);
     this.sessions.revokeAll(u.id, "the account was disabled");
     this.tokens.revokeAll(u.id);
+    this.apps.revokeAll(u.id, "the account was disabled");
+    this.codes.denyAll(u.id);
     this.links.revokeAll(u.id);
     return this.summary(this.users.byId(u.id)!);
   }

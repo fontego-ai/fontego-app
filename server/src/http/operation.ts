@@ -79,7 +79,7 @@ export interface Call<P extends string, Q, B, A extends Access> {
 /** What an operation adds to its row of the access log (Call.logAs). */
 export interface LogAs {
   userId?: number;
-  by?: { type: "session" | "token"; id: number };
+  by?: { type: "session" | "token" | "app"; id: number };
   target?: string;
 }
 

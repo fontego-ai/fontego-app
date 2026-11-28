@@ -85,6 +85,8 @@ describe("the CLI signs in through the browser", () => {
     expect(r.status).toBe(200);
     expect(r.url!.origin + r.url!.pathname).toBe(REDIRECT);
     expect(r.url!.searchParams.get("state")).toBe("xyz");
+    // Who issued it (RFC 9207), as for every client
+    expect(r.url!.searchParams.get("iss")).toBe(new URL(s.ctx.config.publicUrl).origin);
     const code = r.url!.searchParams.get("code")!;
 
     expect((await form({ grant_type: "authorization_code", code, code_verifier: verifier(), redirect_uri: REDIRECT, client_id: "fontego-cli" })).data.error).toBe("invalid_grant");
@@ -95,7 +97,10 @@ describe("the CLI signs in through the browser", () => {
     expect(t.data.access_token).toStartWith("fontego_at_");
     expect(t.data.refresh_token).toStartWith("fontego_rt_");
     expect((await me(t.data.access_token)).data.credential).toMatchObject({ type: "session", kind: "cli", label: "ana-laptop" });
+    // Used again: someone else has the code, so the session it gave closes too (RFC 6749 §4.1.2)
     expect((await form({ grant_type: "authorization_code", code, code_verifier: v, redirect_uri: REDIRECT, client_id: "fontego-cli" })).data.error).toBe("invalid_grant");
+    expect((await me(t.data.access_token)).status).toBe(401);
+    expect((await form({ grant_type: "refresh_token", refresh_token: t.data.refresh_token })).data.error).toBe("invalid_grant");
   });
 
   test("only a signed-in browser approves, and only back to the CLI on this machine", async () => {
@@ -104,7 +109,10 @@ describe("the CLI signs in through the browser", () => {
     expect((await post("/v1/oauth/authorize", base, { authorization: `Bearer ${s.adminToken}` })).status).toBe(403);
     expect((await post("/v1/oauth/authorize", { ...base, redirect_uri: "https://evil.example.org/cb" }, browser())).status).toBe(400);
     expect((await post("/v1/oauth/authorize", { ...base, code_challenge_method: "plain" }, browser())).status).toBe(400);
-    expect((await post("/v1/oauth/authorize", { ...base, client_id: "someone-else" }, browser())).status).toBe(401);
+    // A client this server doesn't know: the page says so, and nothing goes back to it
+    const unknown = await post("/v1/oauth/authorize", { ...base, client_id: "someone-else" }, browser());
+    expect([unknown.status, unknown.data.error.code]).toEqual([400, "invalid_client"]);
+    expect(unknown.data.error.details).toBeUndefined();
     const denied = await post("/v1/oauth/authorize", { ...base, approve: false, state: "s" }, browser());
     expect(new URL(denied.data.redirect).searchParams.get("error")).toBe("access_denied");
   });
@@ -116,11 +124,42 @@ describe("the CLI signs in through the browser", () => {
     const second = (await form({ grant_type: "refresh_token", refresh_token: first.refresh_token })).data;
     expect(second.refresh_token).not.toBe(first.refresh_token);
     expect((await me(second.access_token)).status).toBe(200);
+    const third = (await form({ grant_type: "refresh_token", refresh_token: second.refresh_token })).data;
 
+    // The first again, once the chain went on from what it gave: someone else has a copy
     const replay = await form({ grant_type: "refresh_token", refresh_token: first.refresh_token });
     expect(replay.data.error).toBe("invalid_grant");
+    expect((await me(third.access_token)).status).toBe(401);
+    expect((await form({ grant_type: "refresh_token", refresh_token: third.refresh_token })).data.error).toBe("invalid_grant");
+  });
+
+  test("a client that asks twice for one refresh token, at once or after a lost answer, gets the same answer again", async () => {
+    const v = verifier();
+    const code = (await approve(v)).url!.searchParams.get("code")!;
+    const first = (await form({ grant_type: "authorization_code", code, code_verifier: v, redirect_uri: REDIRECT, client_id: "fontego-cli" })).data;
+    const [a, b] = await Promise.all([1, 2].map(() => form({ grant_type: "refresh_token", refresh_token: first.refresh_token })));
+    // A retry, not a second chain: the very same pair
+    expect([a!.status, b!.status]).toEqual([200, 200]);
+    expect([b!.data.access_token, b!.data.refresh_token]).toEqual([a!.data.access_token, a!.data.refresh_token]);
+    const next = (await form({ grant_type: "refresh_token", refresh_token: a!.data.refresh_token })).data;
+    expect((await me(next.access_token)).status).toBe(200);
+    // Once the chain went on, the first one again is a copy: the session closes
+    expect((await form({ grant_type: "refresh_token", refresh_token: first.refresh_token })).data.error).toBe("invalid_grant");
+    expect((await me(next.access_token)).status).toBe(401);
+  });
+
+  test("a refresh token used again more than a minute later is a copy, even if nothing it gave was used", async () => {
+    const v = verifier();
+    const code = (await approve(v)).url!.searchParams.get("code")!;
+    const first = (await form({ grant_type: "authorization_code", code, code_verifier: v, redirect_uri: REDIRECT, client_id: "fontego-cli" })).data;
+    const second = (await form({ grant_type: "refresh_token", refresh_token: first.refresh_token })).data;
+    s.ctx.db.query("UPDATE session_secrets SET used_at = ? WHERE used_at IS NOT NULL").run(new Date(Date.now() - 61_000).toISOString());
+    expect((await form({ grant_type: "refresh_token", refresh_token: first.refresh_token })).data.error).toBe("invalid_grant");
     expect((await me(second.access_token)).status).toBe(401);
-    expect((await form({ grant_type: "refresh_token", refresh_token: second.refresh_token })).data.error).toBe("invalid_grant");
+    // ...and its answer isn't kept any more; a session keeps one at most, the last
+    expect(s.ctx.db.query("SELECT COUNT(*) AS n FROM session_secrets WHERE session_id = ? AND reply IS NOT NULL").get(second.session.id)).toEqual({ n: 0 });
+    const counts = s.ctx.db.query("SELECT session_id, COUNT(*) AS n FROM session_secrets WHERE reply IS NOT NULL GROUP BY session_id HAVING n > 1").all();
+    expect(counts).toEqual([]);
   });
 
   test("the device flow: a short code typed in a browser, the CLI asking until it's approved", async () => {

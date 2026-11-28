@@ -1,10 +1,11 @@
 // Your account, from the foot of the sidebar: your photo and your name (yours to change) and your email (a server admin
-// changes it), a link to set a new password, where you are signed in, your tokens for CI and scripts, and how to
-// connect another computer.
+// changes it), a link to set a new password, where you are signed in, the apps you connected (claude.ai...), your
+// tokens for CI and scripts, and how to connect another computer.
 
 import { PHOTO_LIMITS } from "../../core/src/photo.ts";
 import { sessionsTable } from "./admin.ts";
 import { api } from "./api.ts";
+import { appsSection } from "./apps.ts";
 import { append, clear, h } from "./dom.ts";
 import { firstTimeSteps } from "./connect.ts";
 import { forgetPeople } from "./people.ts";
@@ -136,10 +137,11 @@ export async function renderAccount(page: Page) {
   const { main, me, signal } = page;
   const admin = me.user.isAdmin;
   // The workspaces a token of yours can reach: the ones you are a member of (your own row in People), not archived
-  const [sessions, mail, tokens, self] = await Promise.all([
+  const [sessions, mail, tokens, apps, self] = await Promise.all([
     api.mySessions(signal),
     admin ? api.admin.mail(signal).catch(() => null) : Promise.resolve(null),
     api.myTokens(signal),
+    api.myApps(signal),
     api.person(me.user.id, signal),
   ]);
   if (signal.aborted) return;
@@ -182,6 +184,7 @@ export async function renderAccount(page: Page) {
         cliLine("fontego account sessions rename ID NAME"),
         cliLine("fontego account sessions close ID"),
       ),
+      appsSection(apps, (action) => act(signal, page.redraw, action)),
       tokensSection({
         tokens,
         mine: self.workspaces.filter((w) => !w.archivedAt).map((w) => ({ slug: w.slug, name: w.name })),

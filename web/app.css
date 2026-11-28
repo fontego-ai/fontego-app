@@ -463,6 +463,18 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .login-card a { color: var(--accent); }
 .secondary { min-height: 40px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
 .form-error { color: var(--danger); min-height: 1.2em; font-size: 14px; }
+/* An app asks to connect: a little wider, for the workspaces to choose from */
+.login-card.wide { width: min(480px, 100%); }
+.login-card .choices label { margin-top: 0; font-weight: 400; font-size: 15px; }
+.login-card .choices input { min-height: 0; width: auto; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }
+.login-card .choices .sub { flex-direction: column; gap: 0; }
+.login-card select { min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.login-card .notice { margin: 4px 0 0; }
+.login-card .notice p { margin: 0; }
+.consent-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.app-host { font-family: var(--mono); font-size: 13px; }
+/* A way back to the app, as a button */
+.login-card a.secondary { display: grid; place-items: center; color: var(--text); text-decoration: none; }
 
 /* --- admin pages --- */
 .admin-link { margin-top: 14px; }

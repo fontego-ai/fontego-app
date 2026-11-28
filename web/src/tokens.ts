@@ -12,7 +12,7 @@ const DAY = 86_400_000;
 /** The last week of a token says so: its end is close */
 const SOON_DAYS = 7;
 /** What the form offers; the default is the server's (90), the most a year */
-const LIFETIMES: Array<[number, string]> = [
+export const LIFETIMES: Array<[number, string]> = [
   [7, "7 days"],
   [30, "30 days"],
   [90, "90 days"],
@@ -20,11 +20,11 @@ const LIFETIMES: Array<[number, string]> = [
   [365, "1 year"],
 ];
 
-const workspacesText = (scope: TokenInfo["scope"]) => (scope.workspaces === "all" ? "All" : scope.workspaces.join(", "));
-const accessText = (scope: TokenInfo["scope"]) => (scope.access === "write" ? "Read and write" : "Read only");
+export const workspacesText = (scope: TokenInfo["scope"]) => (scope.workspaces === "all" ? "All" : scope.workspaces.join(", "));
+export const accessText = (scope: TokenInfo["scope"]) => (scope.access === "write" ? "Read and write" : "Read only");
 
-/** When a token ends, and under it how much is left; the last week also says so. */
-function endsCell(iso: string): Node[] {
+/** When a token (or a connected app) ends, and under it how much is left; the last week also says so. */
+export function endsCell(iso: string): Node[] {
   const left = Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / DAY));
   return [
     document.createTextNode(dateText(iso)),
