@@ -8,7 +8,9 @@ import { ApiError } from "../src/errors.ts";
 import { addressKey } from "../src/http/client-ip.ts";
 import { ANONYMOUS_CALLS, BIG_BODIES } from "../src/http/router.ts";
 import { isPrivateAddress } from "../src/network.ts";
-import { publicHost } from "../src/workspaces/git-source.ts";
+import { git } from "../src/git.ts";
+import { around, SEARCH_CONTEXT } from "../src/storage/git-disk.ts";
+import { canonicalGitUrl, publicHost } from "../src/workspaces/git-source.ts";
 import { WorkGate } from "../src/work-gate.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
@@ -244,6 +246,78 @@ describe("what a body may hold (2026-11-28)", () => {
   });
 });
 
+describe("a search answers with little, whatever the files hold (2026-11-28)", () => {
+  // Each hit was its whole line: three one-line files of 19.5 MB made one search a 58.5 MB answer.
+  let s: TestServer;
+  beforeAll(async () => {
+    s = startTestServer();
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "min" });
+    const line = "x".repeat(3 * 1024 * 1024) + " needle " + "y".repeat(1024 * 1024);
+    const ops = ["a.js", "b.js", "c.js"].map((path) => ({ op: "put", path, content: line, baseHash: null }));
+    expect((await s.call(s.adminToken, "POST", "/v1/workspaces/min/changes", { baseCommit: null, ops: [...ops, { op: "put", path: "short.md", content: "a short needle here\n", baseHash: null }] })).status).toBe(201);
+  });
+  afterAll(() => s.stop());
+
+  test("a hit shows its line around the match, and an answer stays small", async () => {
+    const r = await s.call(s.adminToken, "GET", "/v1/workspaces/min/search?q=needle&limit=1000");
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.data).length).toBeLessThan(64 * 1024);
+    const short = r.data.hits.find((h: any) => h.path === "short.md");
+    expect(short.text).toBe("a short needle here");
+    // A long line keeps its start (the match may be far in), cut and marked
+    for (const h of r.data.hits.filter((h: any) => h.path !== "short.md")) expect(h.text.length).toBeLessThan(1000);
+    const q = await s.call(s.adminToken, "GET", `/v1/workspaces/min/search?q=${"x".repeat(1001)}`);
+    expect([q.status, q.data.error.code]).toEqual([400, "invalid_query"]);
+  });
+
+  test("the match shows with what is around it", () => {
+    const text = "a".repeat(1000) + "Needle" + "b".repeat(1000);
+    const shown = around(text, "needle");
+    expect(shown).toBe(`…${"a".repeat(SEARCH_CONTEXT)}Needle${"b".repeat(SEARCH_CONTEXT)}…`);
+    expect(around("short needle", "needle")).toBe("short needle");
+  });
+});
+
+describe("a write that waited its turn is checked again when it comes (2026-11-28)", () => {
+  // The router checks access when a write arrives; a write then waits for the workspace's queue, and before, nothing
+  // was checked again: taken out of the workspace, or the workspace archived meanwhile, it went through.
+  let s: TestServer;
+  let ed: { token: string; id: number };
+  beforeAll(async () => {
+    s = startTestServer();
+    ed = s.person("ed@example.org", "Ed");
+    for (const slug of ["one", "two"]) {
+      await s.call(s.adminToken, "POST", "/v1/workspaces", { slug });
+      await s.call(s.adminToken, "PUT", `/v1/workspaces/${slug}/members/ed@example.org`, { role: "editor" });
+    }
+  });
+  afterAll(() => s.stop());
+
+  const held = async (slug: string, meanwhile: () => Promise<unknown>) => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const holding = s.ctx.queue.run(slug, () => gate);
+    const write = s.call(ed.token, "PUT", `/v1/workspaces/${slug}/files/late.md`, { content: "late\n" });
+    await Bun.sleep(100);
+    await meanwhile();
+    release();
+    await holding;
+    return write;
+  };
+
+  test("taken out meanwhile: the write is refused as if the workspace weren't there", async () => {
+    const r = await held("one", () => s.call(s.adminToken, "DELETE", "/v1/workspaces/one/members/ed@example.org"));
+    expect(r.status).toBe(404);
+    expect(await s.ctx.repos.head("one")).toBeNull();
+  });
+
+  test("archived meanwhile: the write is refused", async () => {
+    const r = await held("two", () => s.call(s.adminToken, "PUT", "/v1/admin/workspaces/two/archived"));
+    expect([r.status, r.data.error.code]).toEqual([409, "archived"]);
+    expect(await s.ctx.repos.head("two")).toBeNull();
+  });
+});
+
 describe("what browsers may do with the API", () => {
   let s: TestServer;
   beforeAll(async () => {
@@ -347,6 +421,45 @@ describe("Git imports through the API reach only the public internet", () => {
       expect([git, r.status, r.data.error.code]).toEqual([git, 422, "private_address"]);
     }
     expect(s.ctx.workspaces.find("inside")).toBeNull();
+  });
+
+  test("nor by writing the URL so that git reads another host than the check (2026-11-28)", async () => {
+    // In http://8.8.8.8\@127.0.0.1/ URL read the public host and git's curl the loopback one, which the pin doesn't cover
+    let hits = 0;
+    const inside = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => (hits++, new Response("internal-only answer")) });
+    try {
+      for (const git of [`http://8.8.8.8\\@127.0.0.1:${inside.port}/x`, `http://8.8.8.8 @127.0.0.1:${inside.port}/x`, `http://140.82.121.4\t@127.0.0.1:${inside.port}/x`]) {
+        const r = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "inside", git });
+        // (a control character is already refused as a line: invalid_body)
+        expect([JSON.stringify(git), r.status, ["invalid_url", "invalid_body"].includes(r.data.error.code)]).toEqual([JSON.stringify(git), 400, true]);
+      }
+      expect(hits).toBe(0);
+      // What git gets is the URL as it was checked: a user name can't hide another host
+      expect(canonicalGitUrl("http://a@b@140.82.121.4/x.git")).toBe("http://a%40b@140.82.121.4/x.git");
+    } finally {
+      inside.stop(true);
+    }
+  });
+
+  test("git asked from outside gets nothing of the server's proxy, home folder or SSH agent", async () => {
+    const saved = { ALL_PROXY: process.env.ALL_PROXY, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+    process.env.ALL_PROXY = "http://127.0.0.1:9";
+    process.env.SSH_AUTH_SOCK = "/tmp/agent.sock";
+    try {
+      // Only whether each is there, never the environment itself in a failure's message
+      const has = async (isolated: boolean) => {
+        const env = new TextDecoder().decode((await git(["-c", "alias.showenv=!env", "showenv"], { isolated })).stdout).split("\n");
+        return { proxy: env.includes("ALL_PROXY=http://127.0.0.1:9"), agent: env.includes("SSH_AUTH_SOCK=/tmp/agent.sock"), emptyHome: env.includes("HOME=/nonexistent") };
+      };
+      expect(await has(true)).toEqual({ proxy: false, agent: false, emptyHome: true });
+      // fontego-server on the machine itself keeps them (an ssh:// import with the machine's keys)
+      expect(await has(false)).toEqual({ proxy: true, agent: true, emptyHome: false });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   test("an instance whose config allows private networks tries them", async () => {

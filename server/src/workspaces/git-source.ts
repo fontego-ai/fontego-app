@@ -7,11 +7,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApiError } from "../errors.ts";
-import { git, GitError, gitText, ObjectReader, splitNul } from "../git.ts";
+import { git, GitError, gitStream, gitText, ObjectReader, splitNul } from "../git.ts";
 import { isPrivateAddress, lookupAll } from "../network.ts";
 
 /** Why a URL can't be imported through the API, or null. */
 export function gitUrlProblem(url: string): string | null {
+  // A backslash, a space or a control character is read one way by URL here and another by git's curl: in
+  // http://8.8.8.8\@127.0.0.1/ URL sees the public host and curl the loopback one (2026-11-28)
+  if (/[\\\s\u0000-\u001f\u007f]/.test(url)) return "it has a backslash, a space or a control character";
   let u: URL;
   try {
     u = new URL(url);
@@ -21,6 +24,12 @@ export function gitUrlProblem(url: string): string | null {
   if (u.protocol !== "https:" && u.protocol !== "http:") return "only https:// (or http://) URLs can be imported through the API";
   return null;
 }
+
+/**
+ * The URL git gets for an import through the API: as URL writes it out (gitUrlProblem passed), so the host git
+ * connects to is the very one publicHost checked and pinned, whatever else the string held.
+ */
+export const canonicalGitUrl = (url: string) => new URL(url).href;
 
 /**
  * For an import through the API: checks that the URL's host is on the public internet, and returns how to pin it
@@ -80,9 +89,10 @@ export class GitSource {
   /**
    * Clones one branch (default: the repository's own), without tags; throws GitError with what git said. `pin`, for
    * imports through the API, holds the addresses checked by publicHost: git connects only to them and follows no
-   * redirect, which could lead anywhere.
+   * redirect, which could lead anywhere. `outside` (through the API): nothing of the server's proxy, home folder or
+   * SSH agent.
    */
-  static async clone(url: string, branch?: string, pin?: string[]): Promise<GitSource> {
+  static async clone(url: string, branch?: string, pin?: string[], outside = !!pin): Promise<GitSource> {
     const tmp = await mkdtemp(join(tmpdir(), "fontego-import-"));
     const dir = join(tmp, "source.git");
     try {
@@ -103,7 +113,7 @@ export class GitSource {
         "--",
         url,
         dir,
-      ]);
+      ], { isolated: outside });
       const ref = (await gitText(["symbolic-ref", "HEAD"], { gitDir: dir })).trim();
       const r = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { gitDir: dir, ok: [0, 1, 128] });
       const tip = r.code === 0 ? new TextDecoder().decode(r.stdout).trim() : null;
@@ -128,6 +138,18 @@ export class GitSource {
       const [mode = "", type = "", hash = "", size = "-"] = rec.slice(0, tab).split(/ +/);
       return { path: rec.slice(tab + 1), mode, type, hash, size: size === "-" ? 0 : Number(size) };
     });
+  }
+
+  /** The first `max` bytes of a blob, without reading the rest (a rules file counts only for its first MiB) */
+  async readStart(hash: string, max: number): Promise<Uint8Array> {
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of gitStream(["cat-file", "blob", hash], { gitDir: this.dir })) {
+      parts.push(chunk);
+      size += chunk.length;
+      if (size >= max) break;
+    }
+    return Buffer.concat(parts).subarray(0, max);
   }
 
   async commitCount(): Promise<number> {

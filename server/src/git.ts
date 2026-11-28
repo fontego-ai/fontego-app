@@ -28,14 +28,25 @@ export interface GitOptions {
   env?: Record<string, string>;
   /** Exit codes that are not errors (default [0]) */
   ok?: number[];
+  /** Nothing of the server's own network setup or home folder (OUTSIDE_ENV): for what someone outside asked */
+  isolated?: boolean;
 }
 
+/**
+ * What an `isolated` git never takes from the server's environment (an import through the API, for someone outside):
+ * a proxy, which would resolve the host again and undo its pin to the addresses checked (git-source.ts); and the
+ * home folder's files and the SSH agent, such as curl's .netrc, whose credentials would go to any host that matches.
+ */
+const OUTSIDE_ENV = /^(https?_proxy|all_proxy|no_proxy|HOME|XDG_CONFIG_HOME|CURL_HOME|NETRC|SSH_.*)$/i;
+
 /** A clean environment: no user or system git config, no prompts, literal pathspecs, stable output. */
-function baseEnv(): Record<string, string> {
+function baseEnv(isolated = false): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.startsWith("GIT_")) env[k] = v;
+    if (v !== undefined && !k.startsWith("GIT_") && !(isolated && OUTSIDE_ENV.test(k))) env[k] = v;
   }
+  // A home with nothing in it
+  if (isolated) env.HOME = "/nonexistent";
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = "/dev/null";
   env.GIT_TERMINAL_PROMPT = "0";
@@ -45,7 +56,7 @@ function baseEnv(): Record<string, string> {
 }
 
 export async function git(args: string[], opts: GitOptions = {}): Promise<GitResult> {
-  const env = { ...baseEnv(), ...(opts.env ?? {}) };
+  const env = { ...baseEnv(opts.isolated), ...(opts.env ?? {}) };
   if (opts.gitDir) env.GIT_DIR = opts.gitDir;
   const input = typeof opts.input === "string" ? new TextEncoder().encode(opts.input) : opts.input;
   const proc = Bun.spawn(["git", ...args], {

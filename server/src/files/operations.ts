@@ -278,6 +278,7 @@ export const fileOperations = [
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       if (query.q.trim().length < 2) throw badRequest("invalid_query", "Search for at least 2 characters.");
+      if (query.q.length > 1000) throw badRequest("invalid_query", "Search for at most 1,000 characters.");
       const head = await ctx.repos.head(slug);
       if (!head) return { hits: [] };
       return { hits: await ctx.repos.grep(slug, head, query.q, asPrefix(query.path), limit(query.limit, 100, 1000)) };

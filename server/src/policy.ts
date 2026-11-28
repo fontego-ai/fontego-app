@@ -28,10 +28,15 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bxkeysib-[a-f0-9]{20,}/, "a Brevo API key"],
   [/\bfontego_pat_[A-Za-z0-9_-]{43}/, "a Fontego token"],
   [/\bfontego_mcp_rt_[A-Za-z0-9_-]{43}/, "a Fontego app's refresh token"],
+  [/\bfontego_mcp_at_[A-Za-z0-9_-]{43}/, "a Fontego app's access token"],
+  [/\bfontego_rt_[A-Za-z0-9_-]{43}/, "a Fontego session's refresh token"],
+  [/\bfontego_at_[A-Za-z0-9_-]{43}/, "a Fontego session's access token"],
+  [/\bfontego_ws_[A-Za-z0-9_-]{43}/, "a Fontego browser session"],
 ];
 
 function isEnvFile(path: string): boolean {
-  const name = path.split("/").pop() ?? "";
+  // Whatever its case: on macOS and Windows .ENV is the same file as .env
+  const name = (path.split("/").pop() ?? "").toLowerCase();
   if (name === ".env") return true;
   if (!name.startsWith(".env.")) return false;
   return !/\.(example|sample|template|dist)$/.test(name);

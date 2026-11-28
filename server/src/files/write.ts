@@ -15,6 +15,7 @@ import { ApiError } from "../errors.ts";
 import { scopedAs, type Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { notifyLive } from "../live/live.ts";
+import { archivedError, workspaceAccess } from "../http/router.ts";
 import { applyChangeSet, commitSubject } from "./changes.ts";
 
 /** The commit trailer that says how the writer signed in: "Session: cli joel-laptop", "Token: CI of the website", "App: Claude". */
@@ -91,7 +92,14 @@ export async function writeChanges(
     { name: me.user.name || me.user.email, email: me.user.email },
     writerTrailers(who),
     ctx.config.policy,
-    ctx.pathRules.guard(workspace.row, workspace.role, { scoped: scopedAs(me) }),
+    undefined,
+    // A write that waited its turn is checked again when it comes: its writer may have been taken out, or the
+    // workspace archived, meanwhile (before 2026-11-28 it went through all the same)
+    () => {
+      const now = workspaceAccess(ctx, me, slug, "editor");
+      if (now.row.archived) throw archivedError(slug);
+      return ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me) });
+    },
   );
   if (result.status === "committed") {
     // The commit is in: whatever happens to its row, it was written, and the answer says so.

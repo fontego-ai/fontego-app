@@ -127,6 +127,17 @@ describe("importing into a new workspace", () => {
     expect(await s.ctx.repos.head("from-git")).toBe(head);
   });
 
+  test("from Git: only the first MiB of a rules file counts, and no more of it is read (2026-11-28)", async () => {
+    const repo = join(src, "big-rules");
+    // Past the first MiB, a rule that would leave docs/ out: it must not count
+    const rules = "build/\n" + "#".repeat(2 * 1024 * 1024) + "\ndocs/\n";
+    makeGitRepo(repo, [{ message: "Start", files: { ".fontegoignore": rules, "build/out.js": "x", "docs/a.md": "a\n" } }]);
+    const { imported } = await createWorkspace(s.ctx, "from-big-rules", {}, sourceFrom({ git: repo, history: false }), who());
+    // (the rules file itself is over this server's limit for a file, so it stays out too)
+    expect(skippedCodes(imported)).toEqual({ "build/": "ignored", ".fontegoignore": "file_too_large" });
+    expect(await tree("from-big-rules")).toContain("100644 docs/a.md");
+  });
+
   test("from Git: a secret or a hook anywhere in the history is left out of every commit, and isn't stored", async () => {
     const repo = join(src, "dirty");
     const secret = "aws = AKIAABCDEFGHIJKLMNOP\n";

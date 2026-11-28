@@ -99,6 +99,10 @@ export function workspaceAccess(ctx: Context, me: Principal, slug: string, neede
   return { row, role: found.role };
 }
 
+/** What a change to an archived workspace gets: it can be read, not changed. */
+export const archivedError = (slug: string) =>
+  new ApiError(409, "archived", `Workspace "${slug}" is archived: it can be read, not changed.`, `A server admin can bring it back: \`fontego admin workspaces unarchive ${slug}\`.`);
+
 /** The agent a client says it runs under: a short label, or nothing. */
 export function agentOf(req: Request): string | null {
   const v = req.headers.get("fontego-agent")?.trim().toLowerCase() ?? "";
@@ -285,14 +289,7 @@ export function createApi(ctx: Context, operations: Operation[]): Api {
       }
       const workspace = typeof r.access === "object" ? workspaceAccess(ctx, me!, params.workspace!, r.access.workspace) : undefined;
       // An archived workspace is read-only: its files, its description and its members stay as they were.
-      if (workspace?.row.archived && !["GET", "HEAD"].includes(r.method)) {
-        throw new ApiError(
-          409,
-          "archived",
-          `Workspace "${workspace.row.slug}" is archived: it can be read, not changed.`,
-          `A server admin can bring it back: \`fontego admin workspaces unarchive ${workspace.row.slug}\`.`,
-        );
-      }
+      if (workspace?.row.archived && !["GET", "HEAD"].includes(r.method)) throw archivedError(workspace.row.slug);
       const query = r.query ? validate(r, r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
       // A body that may be big is read only once its caller is known and allowed, and waits for its turn: parsed, it
       // takes several times its size in memory

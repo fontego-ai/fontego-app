@@ -610,4 +610,14 @@ describe("what an app reaches, checked for every operation", () => {
     const r = await s.call(ana.token, "PUT", "/v1/workspaces/team/files/env.sh", { content: `export T=${c.refresh_token}\n` });
     expect([r.status, r.data.error.code]).toEqual([422, "secret_content"]);
   });
+
+  test("so is every secret of a session or an app, and a browser's cookie (2026-11-28)", async () => {
+    const c = await connect();
+    const cli = s.ctx.sessions.openCli(ana.id, "laptop").tokens;
+    const web = s.ctx.sessions.openWeb(ana.id, "Firefox on Linux").cookie;
+    for (const [what, value] of [["app access", c.access_token], ["session access", cli.accessToken], ["session refresh", cli.refreshToken], ["cookie", web]]) {
+      const r = await s.call(ana.token, "PUT", `/v1/workspaces/team/files/${what.replace(" ", "-")}.txt`, { content: `token: ${value}\n` });
+      expect([what, r.status, r.data.error?.code]).toEqual([what, 422, "secret_content"]);
+    }
+  });
 });

@@ -82,6 +82,11 @@ export interface RepoStore {
   resolve(ws: string, rev: string): Promise<string | null>;
   isAncestor(ws: string, ancestor: string, descendant: string): Promise<boolean>;
   entry(ws: string, rev: string, path: string): Promise<Entry | null>;
+  /**
+   * What each path is at `rev` ("blob", "tree", "commit" for a submodule, with its hash), or null where nothing is: many
+   * at once, in one read, whatever their number.
+   */
+  kinds(ws: string, rev: string, paths: string[]): Promise<Array<{ type: string; hash: string } | null>>;
   tree(ws: string, rev: string, prefix: string, recursive: boolean): Promise<TreeEntry[]>;
   hasBlob(ws: string, hash: string): Promise<boolean>;
   readBlob(ws: string, hash: string): Promise<Uint8Array>;

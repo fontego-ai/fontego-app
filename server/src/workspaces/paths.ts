@@ -11,7 +11,7 @@
 // Changing a workspace's protected list takes one of its admins; its rejected list, a server admin.
 
 import type { Database } from "bun:sqlite";
-import { matchPath, pathPatternError, patternReachesBelow, type PathRule, type Role } from "@fontego/core";
+import { MAX_PATH_PATTERNS, matchPath, pathPatternError, patternReachesBelow, type PathRule, type Role } from "@fontego/core";
 import { ApiError, badRequest } from "../errors.ts";
 import type { Settings } from "../settings/settings.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
@@ -48,6 +48,9 @@ export class PathRules {
     const problem = pathPatternError(pattern);
     if (problem) throw badRequest("invalid_pattern", `"${pattern}": ${problem}.`, "For example **/AGENTS.md, or .claude/**.");
     const { patterns } = this.of(row, kind);
+    if (!patterns.includes(pattern) && patterns.length >= MAX_PATH_PATTERNS) {
+      throw new ApiError(409, "too_many_patterns", `"${row.slug}" already has ${MAX_PATH_PATTERNS} ${kind} paths, the most a list holds.`, `Remove one first, or use ** to cover several: fontego workspace paths ${row.slug}.`);
+    }
     if (!patterns.includes(pattern)) this.save(row, kind, [...patterns, pattern]);
     else if (row[COLUMN[kind]] === null) this.save(row, kind, patterns);
   }

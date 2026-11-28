@@ -22,7 +22,8 @@ fontego search notes "opening hours"  # text in the workspace's files
 `ls` and `cat` take `--rev REV` to look at an earlier version. `cat --lines` takes `120-200`, `120-` to the end, or
 `120` alone; with `--json` it says which lines came (`lines`) and how many the file has (`totalLines`), and its hash is
 still the whole file's. A listing of the top shows, next to each folder, the
-line its admins wrote to say what goes in it. [History and activity](/guides/activity/) has the rest.
+line its admins wrote to say what goes in it. `search` gives each line that has the text (ignoring case), with up to
+200 characters each side of it in a long line. [History and activity](/guides/activity/) has the rest.
 
 ## Write
 

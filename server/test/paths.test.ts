@@ -67,6 +67,19 @@ describe("rejected paths", () => {
     expect((await put(s.adminToken, "notes/.claude.md")).status).toBe(201);
   });
 
+  test("by default, also the files that make other agents, npm, Yarn or Bun run code from a folder (2026-11-28)", async () => {
+    for (const path of [".codex/config.toml", "app/.codex/config.toml", ".gemini/settings.json", "bunfig.toml", "tools/BunFig.toml",
+      ".cursor/hooks.json", ".github/hooks/guard.json", ".roo/mcp.json", ".kiro/settings/mcp.json", ".amazonq/mcp.json", ".amazonq/default.json", ".npmrc", "web/.npmrc", ".yarnrc.yml"]) {
+      const r = await put(s.adminToken, path, "x = 1\n");
+      expect([path, r.status, r.data.error.code]).toEqual([path, 422, "path_rejected"]);
+    }
+    // Only those files: the rest of those folders are content
+    expect((await put(s.adminToken, ".codex/notes.md")).status).toBe(201);
+    expect((await put(s.adminToken, "docs/bunfig.toml.md")).status).toBe(201);
+    expect((await put(s.adminToken, ".github/hooks/README.md")).status).toBe(201);
+    expect((await put(s.adminToken, ".kiro/steering/notes.md")).status).toBe(201);
+  });
+
   test("a symlink can't bring one in from an ordinary folder", async () => {
     await put(s.adminToken, "stuff/settings.json", "{}\n");
     expect(codeOf(await put(s.adminToken, ".claude", "stuff", "120000"))).toBe("path_rejected");
@@ -130,4 +143,52 @@ describe("changing a workspace's lists", () => {
     expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/paths/protected/x/**")).data.error.code).toBe("archived");
     await s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/team/archived");
   });
+});
+
+describe("names another file system opens otherwise, and patterns that would take long (2026-11-28)", () => {
+  let t: TestServer;
+  let ed: { token: string };
+  let ad: { token: string };
+  beforeAll(async () => {
+    t = startTestServer();
+    ed = t.person("ed@example.org", "Ed");
+    ad = t.person("ada@example.org", "Ada");
+    await t.call(t.adminToken, "POST", "/v1/workspaces", { slug: "w" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ed@example.org", { role: "editor" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ada@example.org", { role: "admin" });
+  });
+  afterAll(() => t.stop());
+  const write = (token: string, path: string) => t.call(token, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path, content: "{}\n", baseHash: null }] });
+
+  test("a Windows short name can't stand for a protected or rejected folder: none is taken", async () => {
+    // On a Windows machine with short names, CLAUDE~1 opens .claude, MCP~1.JSO opens .mcp.json
+    for (const path of ["CLAUDE~1/settings.json", "MCP~1.JSO", "AGENTS~1.MD"]) {
+      const r = await write(ed.token, path);
+      expect([path, r.status, r.data.error.code]).toEqual([path, 400, "invalid_path"]);
+    }
+  });
+
+  test("a name Windows or macOS opens as a protected or rejected one counts as that one", async () => {
+    for (const [path, code] of [
+      [".github/ınstructions/a.md", "path_protected"], // Windows upcases ı to I
+      [".cl‌aude/settings.json", "path_rejected"], // HFS+ skips the invisible character
+      ["docs/AGENTS.md.", "path_protected"], // Windows drops the trailing dot
+    ] as const) {
+      const r = await write(ed.token, path);
+      expect([path, r.status, r.data.error?.code]).toEqual([path, 422, code]);
+    }
+    // The rejected list binds a workspace's admins too
+    const admin = await write(ad.token, ".claude/settıngs.json");
+    expect([admin.status, admin.data.error?.code]).toEqual([422, "path_rejected"]);
+  });
+
+  test("a workspace's admin can't make every write slow (one pattern froze the server 17 s), nor keep endless lists", async () => {
+    expect((await t.call(ad.token, "PUT", "/v1/workspaces/w/paths/protected/*a*a*a*a*a*a*a*a*a*ab")).status).toBe(200);
+    const t0 = performance.now();
+    expect((await write(ed.token, "a".repeat(250))).status).toBe(201);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    for (let i = 0; i < 199; i++) await t.call(ad.token, "PUT", `/v1/workspaces/w/paths/protected/p${i}/**`);
+    const more = await t.call(ad.token, "PUT", "/v1/workspaces/w/paths/protected/one-more/**");
+    expect([more.status, more.data.error.code]).toEqual([409, "too_many_patterns"]);
+  }, 30_000);
 });

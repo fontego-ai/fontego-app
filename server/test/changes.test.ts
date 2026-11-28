@@ -177,3 +177,35 @@ describe("change sets", () => {
     expect((await store.tree(WS, head, "many", false)).length).toBe(12);
   });
 });
+
+describe("a file inside a file (2026-11-28)", () => {
+  const NEST = "nest";
+  const put = (path: string, content = "x\n") => ({ op: "put" as const, path, content, baseHash: null });
+  const send = (ops: ChangeSet["ops"]) => applyChangeSet(store, queue, NEST, { message: "test", baseCommit: null, ops }, author, { Client: "test" }, DEFAULT_POLICY);
+  const reasons = async (p: Promise<unknown>) => ((await expectError(p, "conflict")).details as any).conflicts.map((c: any) => [c.path, c.message]);
+  beforeAll(() => store.create(NEST));
+
+  test("in one change set, under a folder nobody has yet, one of them was lost: now it is a conflict", async () => {
+    expect(await reasons(send([put("x/y"), put("x/y/z")]))).toEqual([["x/y/z", "x/y is a file in this change set; x/y/z can't be inside it."]]);
+  });
+
+  test("a file at the head is in the way of what goes inside it, unless the change set deletes it", async () => {
+    await send([put("a/b"), put("deep/1/2/3/file")]);
+    const head = (await store.head(NEST))!;
+    const b = (await store.entry(NEST, head, "a/b"))!;
+    const e = await expectError(send([put("a/b/c")]), "conflict");
+    expect((e.details as any).conflicts).toEqual([{ path: "a/b/c", reason: "exists", currentHash: b.hash, message: "a/b is a file; a/b/c can't be inside it." }]);
+    expect(await reasons(send([put("deep/1/2/3/file/more"), put("deep/1/x")]))).toEqual([["deep/1/2/3/file/more", "deep/1/2/3/file is a file; deep/1/2/3/file/more can't be inside it."]]);
+    const r = await send([{ op: "delete", path: "a/b", baseHash: b.hash }, put("a/b/c")]);
+    expect(r.status).toBe("committed");
+  });
+
+  test("folders hundreds deep are checked in a few reads, not a git call each (50 files took 42 s)", async () => {
+    const chain = Array(300).fill("d").join("/");
+    await send([put(`${chain}/first`)]);
+    const t0 = performance.now();
+    const r = await send(Array.from({ length: 50 }, (_, i) => put(`${chain}/${i}/f`)));
+    expect(r.status).toBe("committed");
+    expect(performance.now() - t0).toBeLessThan(3000);
+  }, 20_000);
+});

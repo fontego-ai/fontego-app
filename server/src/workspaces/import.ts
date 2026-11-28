@@ -9,7 +9,7 @@
 // and may say what a workspace made from it starts with besides its files: its icon, tags and folder lines
 // (templates.ts).
 
-import { IgnoreRules, rulesOnDisk, type WorkspaceImport } from "@fontego/core";
+import { IgnoreRules, MAX_RULES_BYTES, rulesOnDisk, type WorkspaceImport } from "@fontego/core";
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Context } from "../context.ts";
@@ -31,7 +31,16 @@ export type ImportSource =
   | { kind: "template"; name: string }
   | { kind: "folder"; path: string }
   | { kind: "zip"; path: string }
-  | { kind: "git"; url: string; branch?: string; history: boolean; pin?: string[] };
+  | {
+      kind: "git";
+      url: string;
+      branch?: string;
+      history: boolean;
+      /** The addresses the host was checked at (publicHost), for an import through the API */
+      pin?: string[];
+      /** Asked through the API: git gets nothing of the server's own network setup or home folder (git.ts) */
+      outside?: boolean;
+    };
 
 /** Reads `--template`, `--from PATH` (a folder or a .zip) and `--git URL`: at most one of them. */
 export function sourceFrom(opts: { template?: string; from?: string; git?: string; branch?: string; history?: boolean }): ImportSource {
@@ -118,7 +127,8 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, templ
   const tipByPath = new Map(tipFiles.map((f) => [f.path, f]));
   const rules = await IgnoreRules.load(async (p) => {
     const f = tipByPath.get(p);
-    return f && f.type === "blob" && isPlain(f.mode) ? new TextDecoder().decode(await src.objects.read(f.hash)) : null;
+    // Only its first MiB counts, so no more is read: a rules file of 300 MB took an import to 1.3 GB (2026-11-28)
+    return f && f.type === "blob" && isPlain(f.mode) ? new TextDecoder().decode(await src.readStart(f.hash, MAX_RULES_BYTES)) : null;
   });
   const label = `${redactUrl(source.url)} (${src.branch})`;
 
@@ -208,7 +218,7 @@ export async function createWorkspace(
   let git: GitSource | null = null;
   if (source.kind === "git") {
     try {
-      git = await GitSource.clone(source.url, source.branch, source.pin);
+      git = await GitSource.clone(source.url, source.branch, source.pin, source.outside);
     } catch (e) {
       if (e instanceof GitError) throw new ApiError(422, "clone_failed", `Couldn't clone ${redactUrl(source.url)}: ${e.message}`, "Check the URL and the branch, and that this server can reach it.");
       throw e;

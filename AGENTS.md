@@ -260,8 +260,11 @@ is kept: to keep another part, it is cropped square first (the CLI guide says ho
 - A Git import through the API only reaches the public internet: every address the host resolves to must be public
   (`isPrivateAddress` in `network.ts`: IPv6 only within global unicast, less 2001::/23 and documentation, and an IPv4
   address carried inside an IPv6 one judged as itself), git is pinned to them (`http.curloptResolve`) and follows no redirect
-  (`publicHost` in `workspaces/git-source.ts`). `[import] privateNetworks` allows private ones. `fontego-server` on the
-  machine itself takes any URL or path.
+  (`publicHost` in `workspaces/git-source.ts`). Git gets the URL as `URL` writes it out (`canonicalGitUrl`), and one
+  with a backslash, a space or a control character is refused, since curl reads those otherwise (`http://8.8.8.8\@127.0.0.1/`
+  was the public host here and the loopback one for curl); and it runs `isolated` (`git.ts`): no proxy (which would
+  resolve the host again), an empty home (no `.netrc`), no SSH agent. `[import] privateNetworks` allows private ones.
+  `fontego-server` on the machine itself takes any URL or path, with the machine's environment.
 - An app's client ID metadata document is read the same way (`oauth/fetch-client.ts`): https only, every address
   public and pinned for the connection (node:https's `lookup`), no redirect, a JSON 200, 5 KB and 5 seconds at most;
   only when a signed-in person is shown the app's page, 20 per person in ten minutes and four at a time. Nothing

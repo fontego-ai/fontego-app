@@ -3,7 +3,7 @@
 // can have. One list says, for each, its type, its default, and where the server's own config can pin it.
 // Settings that need a restart (address, port, data folder, storage...) stay in config.ts.
 
-import { MAX_CATEGORY, pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
+import { MAX_CATEGORY, MAX_PATH_PATTERNS, pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
 
 export interface SettingDef {
   key: string;
@@ -35,6 +35,7 @@ const days = (v: SettingValue) => ((v as number) > 0 && (v as number) <= 3650 ? 
 const sender = (v: SettingValue) => (/^[^<>@\s]+@[^<>@\s]+$|<[^<>@\s]+@[^<>@\s]+>$/.test(String(v)) ? null : 'an address, or "Name <address>"');
 
 const patterns = (v: SettingValue) => {
+  if ((v as string[]).length > MAX_PATH_PATTERNS) return `at most ${MAX_PATH_PATTERNS} patterns`;
   for (const p of v as string[]) {
     const problem = pathPatternError(p);
     if (problem) return `"${p}": ${problem}`;
@@ -67,6 +68,23 @@ const DEFAULT_REJECTED = [
   "**/opencode.jsonc",
   "**/.opencode/plugin/**",
   "**/.opencode/plugins/**",
+  // Codex's and Gemini CLI's project settings (MCP servers, hooks), and Bun's, whose preload runs code with any bun
+  // command in that folder (2026-11-25)
+  "**/.codex/config.toml",
+  "**/.gemini/settings.json",
+  "**/bunfig.toml",
+  // Other agents' hooks and MCP server lists, each as its own docs give it (2026-11-28): Cursor's project hooks,
+  // Copilot's repository hooks (CLI and cloud agent), and the project MCP lists of Roo Code, Kiro and Amazon Q
+  "**/.cursor/hooks.json",
+  "**/.github/hooks/*.json",
+  "**/.roo/mcp.json",
+  "**/.kiro/settings/mcp.json",
+  "**/.amazonq/mcp.json",
+  "**/.amazonq/default.json",
+  // npm's node-options reach every lifecycle script (`--require ./x.js`), and Yarn runs the binary yarnPath names in
+  // place of its own for any command in that folder
+  "**/.npmrc",
+  "**/.yarnrc.yml",
 ];
 
 /** At most this many categories, each a name of at most MAX_CATEGORY characters (the API's limit on a category). */

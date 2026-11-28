@@ -20,7 +20,7 @@ import { workspacesChanged } from "../live/live.ts";
 import { checkCategory } from "./categories.ts";
 import { checkIcon } from "./icons.ts";
 import { hasTags } from "./tags.ts";
-import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
+import { canonicalGitUrl, gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, sourceFrom } from "./import.ts";
 import { listTemplates, templateInfo } from "./templates.ts";
 import { workspaceInfo, workspaceInfos } from "./workspaces.ts";
@@ -125,7 +125,8 @@ export const workspaceOperations = [
       }
       // Cloning and checking a history can take longer than a request usually may.
       if (body.git || body.template) server?.timeout?.(req, 0);
-      let source = sourceFrom({ template: body.template, git: body.git, branch: body.branch, history: body.history });
+      let source = sourceFrom({ template: body.template, git: body.git && canonicalGitUrl(body.git), branch: body.branch, history: body.history });
+      if (source.kind === "git") source = { ...source, outside: true };
       // The server may sit next to other services: through the API, a repository on the public internet only.
       if (source.kind === "git" && !ctx.config.importPrivateNetworks) source = { ...source, pin: await publicHost(source.url) };
       const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client, agent });

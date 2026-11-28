@@ -193,6 +193,20 @@ async function* parseLog(chunks: AsyncIterable<Uint8Array>, maxFiles: number | u
   if (current) yield current;
 }
 
+/** A search hit keeps this much of its line at most, the most an answer's text holds, and how much shows each side of the match */
+export const SEARCH_LINE_BYTES = 16 * 1024;
+export const SEARCH_BYTES = 1024 * 1024;
+export const SEARCH_CONTEXT = 200;
+
+/** A line as a hit shows it: the match with up to SEARCH_CONTEXT characters each side, … where it was cut. */
+export function around(text: string, query: string): string {
+  if (text.length <= 2 * SEARCH_CONTEXT + query.length) return text;
+  const at = Math.max(0, text.toLowerCase().indexOf(query.toLowerCase()));
+  const start = Math.max(0, at - SEARCH_CONTEXT);
+  const end = Math.min(text.length, at + query.length + SEARCH_CONTEXT);
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
 export class GitDiskStore implements RepoStore {
   readonly kind = "disk";
 
@@ -240,6 +254,18 @@ export class GitDiskStore implements RepoStore {
   async entry(ws: string, rev: string, path: string): Promise<Entry | null> {
     const out = await gitText(["ls-tree", "-z", "-l", rev, "--", path], { gitDir: this.dir(ws) });
     return parseLsTree(out).find((e) => e.path === path) ?? null;
+  }
+
+  async kinds(ws: string, rev: string, paths: string[]): Promise<Array<{ type: string; hash: string } | null>> {
+    if (!paths.length) return [];
+    if (!/^[0-9a-f]{40}$/.test(rev)) throw new Error(`kinds needs a commit id, not ${rev}`);
+    // One line per path (a workspace's paths hold no line break), one answer per line: "<type> <hash>" or "<what> missing"
+    const out = await gitText(["cat-file", "--batch-check=%(objecttype) %(objectname)"], { gitDir: this.dir(ws), input: paths.map((p) => `${rev}:${p}\n`).join("") });
+    const lines = out.split("\n");
+    return paths.map((_, i) => {
+      const [type = "", hash = ""] = (lines[i] ?? "").split(" ");
+      return /^(blob|tree|commit)$/.test(type) && /^[0-9a-f]{40}$/.test(hash) ? { type, hash } : null;
+    });
   }
 
   async tree(ws: string, rev: string, prefix: string, recursive: boolean): Promise<TreeEntry[]> {
@@ -297,20 +323,50 @@ export class GitDiskStore implements RepoStore {
     return changes;
   }
 
+  /**
+   * Lines that hold the text, at most `limit`. Git's output is read as it comes and git stopped once there are enough:
+   * a hit keeps the first SEARCH_LINE_BYTES of its line, shown around the match (SEARCH_CONTEXT characters each side),
+   * and an answer at most SEARCH_BYTES of text. Before (2026-11-28) each hit was its whole line: three one-line files
+   * of 19.5 MB made one search a 58.5 MB answer, and five at once took the server to 1.75 GB.
+   */
   async grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]> {
     const args = ["grep", "-z", "-n", "-I", "-F", "-i", `--max-count=${limit}`, "-e", query, rev];
     if (prefix) args.push("--", prefix);
-    const r = await git(args, { gitDir: this.dir(ws), ok: [0, 1] });
     const hits: SearchHit[] = [];
     const lead = `${rev}:`;
-    for (const line of new TextDecoder().decode(r.stdout).split("\n")) {
-      if (!line) continue;
-      // "<rev>:<path>\0<line>\0<text>"
-      const [where = "", num = "0", ...rest] = line.split("\0");
-      hits.push({ path: where.startsWith(lead) ? where.slice(lead.length) : where, line: Number(num), text: rest.join("\0") });
-      if (hits.length >= limit) break;
+    const decoder = new TextDecoder();
+    let budget = SEARCH_BYTES;
+    // The record being read ("<rev>:<path>\0<line>\0<text>\n"), no more than its first SEARCH_LINE_BYTES
+    let kept: Uint8Array[] = [];
+    let size = 0;
+    const take = (bytes: Uint8Array) => {
+      const room = SEARCH_LINE_BYTES - size;
+      if (room <= 0) return;
+      const part = bytes.length > room ? bytes.subarray(0, room) : bytes;
+      kept.push(part);
+      size += part.length;
+    };
+    const finish = () => {
+      const record = decoder.decode(Buffer.concat(kept));
+      kept = [];
+      size = 0;
+      const [where = "", num = "0", ...rest] = record.split("\0");
+      const text = around(rest.join("\0"), query);
+      hits.push({ path: where.startsWith(lead) ? where.slice(lead.length) : where, line: Number(num), text });
+      budget -= text.length + where.length;
+    };
+    for await (const chunk of gitStream(args, { gitDir: this.dir(ws), ok: [0, 1] })) {
+      let from = 0;
+      for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, from)) {
+        take(chunk.subarray(from, at));
+        finish();
+        from = at + 1;
+        if (hits.length >= limit || budget <= 0) return hits;
+      }
+      take(chunk.subarray(from));
     }
-    return hits;
+    if (size) finish();
+    return hits.slice(0, limit);
   }
 
   async importHistory(ws: string, source: HistorySource, keep: KeepFile): Promise<ImportedHistory> {

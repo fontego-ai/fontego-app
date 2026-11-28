@@ -211,29 +211,52 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
     }
   }
 
-  // A file can't sit where a folder is, or inside a file: Git would silently drop one of them.
-  const puts = [...changes.values()].filter((c) => c.kind === "put").map((c) => c.path);
-  const deleted = new Set([...changes.values()].filter((c) => c.kind === "delete").map((c) => c.path));
-  const putSet = new Set(puts);
-  for (const path of puts) {
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const ancestor = parts.slice(0, i).join("/");
-      if (putSet.has(ancestor)) {
-        conflicts.push({ path, reason: "exists", currentHash: null, message: `${ancestor} is a file in this change set; ${path} can't be inside it.` });
-        break;
-      }
-      if (deleted.has(ancestor)) continue;
-      const e = await entryAtHead(ancestor);
-      if (e?.type === "blob") {
-        conflicts.push({ path, reason: "exists", currentHash: e.hash, message: `${ancestor} is a file; ${path} can't be inside it.` });
-        break;
-      }
-      if (!e) break; // the folder doesn't exist yet, so nothing deeper does either
-    }
-  }
-
+  conflicts.push(...(await filesAbove(store, ws, head, changes)));
   return { changes, conflicts, merged };
+}
+
+/**
+ * A file can't sit inside a file, one at the head or one this change set puts: Git would silently drop one of them.
+ * The change set is looked at first, every folder of every path (before 2026-11-28 a file put inside another put in
+ * the same change set, under a folder the head didn't have, got through, and the commit lost one). The head is asked
+ * in a few reads for all the paths at once, never a git call per folder (300 folders deep, 50 files took 42 seconds):
+ * along a path the folders the head has come first, then at most one file, then nothing, so for each path a binary
+ * search finds where its folders end and only that one is looked at.
+ */
+async function filesAbove(store: RepoStore, ws: string, head: string | null, changes: Map<string, WriteChange>): Promise<Conflict[]> {
+  const puts = [...changes.values()].filter((c) => c.kind === "put").map((c) => c.path);
+  const putSet = new Set(puts);
+  const deleted = new Set([...changes.values()].filter((c) => c.kind === "delete").map((c) => c.path));
+  const conflicts: Conflict[] = [];
+  // Each path's folders, from the top: folders[i - 1] is its first i names
+  const foldersOf = (path: string) => [...path.matchAll(/\//g)].map((m) => path.slice(0, m.index));
+  // Each path still to look at in the head: its first `known` folders are folders there, and none past `upTo` can be
+  const searching: Array<{ path: string; folders: string[]; known: number; upTo: number }> = [];
+  for (const path of puts) {
+    const folders = foldersOf(path);
+    const inSet = folders.find((f) => putSet.has(f));
+    if (inSet !== undefined) {
+      conflicts.push({ path, reason: "exists", currentHash: null, message: `${inSet} is a file in this change set; ${path} can't be inside it.` });
+      continue;
+    }
+    if (head && folders.length) searching.push({ path, folders, known: 0, upTo: folders.length });
+  }
+  if (!head) return conflicts;
+  for (let open = searching.filter((p) => p.known < p.upTo); open.length; open = open.filter((p) => p.known < p.upTo)) {
+    const mids = open.map((p) => Math.ceil((p.known + p.upTo) / 2));
+    const kinds = await store.kinds(ws, head, open.map((p, k) => p.folders[mids[k]! - 1]!));
+    open.forEach((p, k) => (kinds[k]?.type === "tree" ? (p.known = mids[k]!) : (p.upTo = mids[k]! - 1)));
+  }
+  // Where each path's folders end at the head: a file there, unless this change set deletes it, is in the way
+  const ends = searching.filter((p) => p.known < p.folders.length);
+  const kinds = await store.kinds(ws, head, ends.map((p) => p.folders[p.known]!));
+  ends.forEach((p, k) => {
+    const at = p.folders[p.known]!;
+    if (kinds[k]?.type === "blob" && !deleted.has(at)) {
+      conflicts.push({ path: p.path, reason: "exists", currentHash: kinds[k]!.hash, message: `${at} is a file; ${p.path} can't be inside it.` });
+    }
+  });
+  return conflicts;
 }
 
 /** The message of a change set sent without one */
@@ -251,8 +274,14 @@ export async function applyChangeSet(
   trailers: Record<string, string>,
   policy: Policy,
   guard: PathGuard = () => {},
+  /**
+   * Asked once the write's turn in the queue comes, and what it gives is the guard: whether the writer may still
+   * write there then (still a member, the workspace not archived meanwhile), and with which role. It throws when not.
+   */
+  admit?: () => PathGuard,
 ): Promise<ChangeSetResult> {
   return queue.run(ws, async () => {
+    const check = admit ? admit() : guard;
     for (let attempt = 0; ; attempt++) {
       const head = await store.head(ws);
       if (req.baseCommit) {
@@ -261,7 +290,7 @@ export async function applyChangeSet(
           throw new ApiError(409, "unknown_base", `baseCommit ${req.baseCommit} is not in this workspace.`, "Sync again and resend your changes.");
         }
       }
-      const p = await plan(store, ws, head, req, policy, guard);
+      const p = await plan(store, ws, head, req, policy, check);
       if (p.conflicts.length) {
         throw new ApiError(409, "conflict", `${p.conflicts.length} file(s) conflict; nothing was written.`, "Read the current versions, merge, and send again.", {
           head,

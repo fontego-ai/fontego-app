@@ -61,6 +61,8 @@ describe("writing one file", () => {
     expect((await write(ana.token, "logo.bin", { contentBase64: Buffer.from([0, 255, 1]).toString("base64") })).status).toBe(201);
     expect((await write(ana.token, "both.md", { content: "x", contentBase64: "eA==" })).data.error.code).toBe("invalid_op");
     expect((await write(ana.token, ".env", { content: "API_KEY=1\n" })).data.error.code).toBe("secret_file");
+    // Whatever its case: on macOS and Windows it is the same file
+    expect((await write(ana.token, "app/.ENV", { content: "API_KEY=1\n" })).data.error.code).toBe("secret_file");
     expect((await write(ana.token, "AGENTS.md", { content: "# Mine\n" })).data.error.code).toBe("path_protected");
     expect((await write(s.adminToken, ".mcp.json", { content: "{}\n" })).data.error.code).toBe("path_rejected");
     expect((await write(carl.token, "carl.md", { content: "hi\n" })).status).toBe(403);
