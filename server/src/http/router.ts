@@ -64,6 +64,12 @@ function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role
   return { row, role };
 }
 
+/** The agent a client says it runs under: a short label, or nothing. */
+function agentOf(req: Request): string | null {
+  const v = req.headers.get("fontego-agent")?.trim().toLowerCase() ?? "";
+  return /^[a-z0-9][a-z0-9-]{0,39}$/.test(v) ? v : null;
+}
+
 function validate(schema: z.ZodType, value: unknown, code: string, where: string): unknown {
   const r = schema.safeParse(value);
   if (r.success) return r.data;
@@ -82,8 +88,9 @@ export function createApi(ctx: Context, routes: Route[]) {
     const rest = parts.slice(1); // drop "v1"
     let found: { route: Route; params: Record<string, string> } | null = null;
     let me: Principal | null = null;
-    const logAs: { userId?: number; tokenId?: number } = {};
+    const logAs: { userId?: number; by?: { type: "session" | "token"; id: number } } = {};
     let status = 500;
+    const agent = agentOf(req);
     try {
       if (parts[0] !== "v1") throw notFound("The API lives under /v1.");
       const allowed = new Set<string>();
@@ -117,7 +124,7 @@ export function createApi(ctx: Context, routes: Route[]) {
       const query = r.query ? validate(r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
       const body = r.body ? validate(r.body, await readJson(req), "invalid_body", "body") : undefined;
 
-      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, logAs } as never);
+      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, logAs } as never);
       const res = out instanceof Response ? out : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
       status = res.status;
@@ -134,7 +141,8 @@ export function createApi(ctx: Context, routes: Route[]) {
       if (found?.route.log !== false) {
         ctx.audit.logAccess({
           userId: me?.user.id ?? logAs.userId,
-          tokenId: me?.token.id ?? logAs.tokenId,
+          by: me?.credential ?? logAs.by,
+          agent,
           method: req.method,
           route: found ? found.route.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
           workspace: found?.params.workspace ?? (rest[0] === "workspaces" ? rest[1] : undefined),

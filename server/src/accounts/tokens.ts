@@ -7,9 +7,6 @@ import type { Principal } from "../identity.ts";
 
 export type TokenKind = "person" | "agent";
 
-/** The label of the token behind a browser session (sessions/routes.ts). */
-export const WEB_SESSION = "web session";
-
 export class Tokens {
   constructor(private readonly db: Database) {}
 
@@ -29,13 +26,6 @@ export class Tokens {
   /** Every token of a person: their sessions, their CLI and their agents. */
   revokeAll(userId: number) {
     this.db.query("UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now(), userId);
-  }
-
-  /** The browser sessions of a person, except maybe one; their CLI and agents keep working. */
-  revokeWebSessions(userId: number, except?: number) {
-    this.db
-      .query("UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND label = ? AND kind = 'person' AND revoked_at IS NULL AND id != ?")
-      .run(now(), userId, WEB_SESSION, except ?? -1);
   }
 
   list(userId: number) {
@@ -59,7 +49,7 @@ export class Tokens {
     this.db.query("UPDATE tokens SET last_used_at = ? WHERE id = ?").run(now(), row.token_id);
     return {
       user: { id: row.user_id, email: row.email, name: row.name, isAdmin: row.is_admin === 1 },
-      token: { id: row.token_id, label: row.label, kind: row.kind },
+      credential: { type: "token", id: row.token_id, kind: row.kind, label: row.label, expiresAt: null },
     };
   }
 }

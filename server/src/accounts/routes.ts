@@ -29,10 +29,13 @@ export const accountRoutes = [
         name: "whoami",
         summary: "Who you are on this Fontego, and with which token",
         group: "Account",
-        output: { kind: "message", text: '{user.email}{user.isAdmin|if: (server admin)} on {$url} · token "{token.label}" ({token.kind})' },
+        output: {
+          kind: "message",
+          text: '{user.email}{user.isAdmin|if: (server admin)} on {$url} · {credential.kind} {credential.type} "{credential.label}"{credential.expiresAt|if: · ends }{credential.expiresAt|datetime}',
+        },
       },
     },
-    handler: ({ me }) => ({ user: me.user, token: me.token }),
+    handler: ({ me }) => ({ user: me.user, credential: me.credential }),
   }),
 
   route({

@@ -44,8 +44,10 @@ export interface Call<P extends string, Q, B, A extends Access> {
   workspace: A extends { workspace: Role } ? { row: WorkspaceRow; role: Role } : undefined;
   /** Lets a long-lived answer (an event stream) lift the idle timeout */
   server?: ServerHandle;
+  /** The agent the client says it runs under ("claude-code"), from the fontego-agent header. For the log, not trust. */
+  agent: string | null;
   /** A public route can say who the caller turned out to be, for the access log */
-  logAs: { userId?: number; tokenId?: number };
+  logAs: { userId?: number; by?: { type: "session" | "token"; id: number } };
 }
 
 export interface RouteDef<P extends string, Q extends z.ZodType | undefined, B extends z.ZodType | undefined, A extends Access> {

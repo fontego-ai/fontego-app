@@ -60,6 +60,11 @@ export function createWeb(config: Config): (req: Request) => Promise<Response> {
     if (path === "/app.css") return send(a.css, "text/css; charset=utf-8");
     if (path === "/favicon.svg") return send(a.icon, "image/svg+xml");
     if (path === "/" || path === "/index.html") return send(a.html, "text/html; charset=utf-8");
+    // Addresses the CLI sends people to; the pages themselves live in the app, under #.
+    const search = new URL(req.url).search;
+    const to = (location: string) => new Response(null, { status: 302, headers: { location, ...SECURITY_HEADERS } });
+    if (path === "/oauth/authorize") return to(`/#/authorize${search}`);
+    if (path === "/device") return to(`/#/device${search}`);
     return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
   };
 }

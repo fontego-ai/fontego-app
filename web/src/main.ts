@@ -1,7 +1,7 @@
 // The web app: a sidebar with every workspace by category, and a main area with the workspaces or the open one.
 // Read-only in this version. Routes live in the URL hash, so Back, reload and shared links work.
 
-import type { LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { looksLikeText } from "../../core/src/paths.ts";
 import { api, ApiError, fileUrl } from "./api.ts";
 import { append, clear, formatSize, h, icon, relativeTime } from "./dom.ts";
@@ -27,6 +27,8 @@ type Route =
   | { name: "login"; code: string | null; next: string | null }
   | { name: "link"; token: string }
   | { name: "forgot" }
+  | { name: "authorize"; query: URLSearchParams; raw: string }
+  | { name: "device"; code: string }
   | { name: "home"; category: string | null }
   | { name: "workspace"; slug: string; view: "files" | "history" | "search"; path: string | null; q: string };
 
@@ -37,10 +39,12 @@ function parseRoute(): Route {
   const parts = pathPart.split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "login") {
     const next = params.get("next");
-    return { name: "login", code: params.get("code"), next: next && /^\/[\w/%.~-]*$/.test(next) ? next : null };
+    return { name: "login", code: params.get("code"), next: next && /^\/[\w/%.~?=&+-]*$/.test(next) ? next : null };
   }
   if (parts[0] === "link" && parts[1]) return { name: "link", token: parts[1] };
   if (parts[0] === "forgot") return { name: "forgot" };
+  if (parts[0] === "authorize") return { name: "authorize", query: params, raw };
+  if (parts[0] === "device") return { name: "device", code: params.get("code") ?? "" };
   if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1] };
   if (parts[0] === "w" && parts[1]) {
     const slug = parts[1];
@@ -547,7 +551,8 @@ function onSubmit(form: HTMLFormElement, submit: HTMLButtonElement, error: HTMLE
   });
 }
 
-function renderLogin(message?: string) {
+/** `next`: where to go once signed in (a page that needed it, such as connecting the CLI). */
+function renderLogin(message?: string, next?: string) {
   document.title = `Sign in · ${APP_NAME}`;
   const email = h("input", { id: "email", type: "email", autocomplete: "username", spellcheck: "false", required: true });
   const password = h("input", { id: "password", type: "password", autocomplete: "current-password", required: true });
@@ -573,11 +578,12 @@ function renderLogin(message?: string) {
       useToken,
     ),
   );
+  const after = next ? `#${next}` : "#/";
   onSubmit(form, submit, error, async () => {
     await api.signIn({ email: email.value.trim(), password: password.value });
     password.value = "";
     state.me = null;
-    go("#/");
+    go(after);
   });
   useToken.addEventListener("click", async () => {
     error.textContent = "";
@@ -585,7 +591,7 @@ function renderLogin(message?: string) {
       await api.signIn({ token: token.value.trim() });
       token.value = "";
       state.me = null;
-      go("#/");
+      go(after);
     } catch (err) {
       error.textContent = messageOf(err);
     }
@@ -667,6 +673,85 @@ async function renderLink(token: string) {
   (askName && !info.name ? name : password).focus();
 }
 
+// --- connecting the CLI: OAuth in the browser ---
+
+function lifetime(info: InstanceInfo | null): string {
+  if (!info) return "until you sign it out.";
+  const p = info.sessions.cli;
+  return `until it goes ${p.idleDays} days unused (${p.maxDays} days at most), or until you sign it out.`;
+}
+
+/** "Connect the CLI of <machine>?": the person's yes or no goes back to the CLI waiting on their computer. */
+async function renderAuthorize(q: URLSearchParams) {
+  document.title = `Connect the CLI · ${APP_NAME}`;
+  const machine = (q.get("machine") || "a computer").slice(0, 80);
+  const info = await api.instance().catch(() => null);
+  const error = h("p", { class: "form-error", role: "alert" });
+  const connect = h("button", { class: "primary pressable", type: "submit" }, "Connect");
+  const cancel = h("button", { class: "secondary pressable", type: "button" }, "Don't connect");
+  const form = card(
+    h("h1", {}, "Connect the CLI?"),
+    h("p", {}, "The fontego command on ", h("strong", {}, machine), ` wants to work on ${APP_NAME} as `, h("strong", {}, state.me?.user.email ?? "you"), "."),
+    h("p", { class: "muted small" }, `It will be able to do everything you can here, ${lifetime(info)} Only connect a computer you are using now.`),
+    error,
+    connect,
+    cancel,
+  );
+  const answer = async (approve: boolean) => {
+    const body: Record<string, string | boolean> = { approve };
+    for (const k of ["client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "machine"]) {
+      const v = q.get(k);
+      if (v !== null) body[k] = v;
+    }
+    const { redirect } = await api.authorize(body);
+    card(h("h1", {}, approve ? "Connected" : "Not connected"), h("p", {}, approve ? "You can go back to the terminal." : "The CLI was told no. You can close this page."));
+    location.href = redirect;
+  };
+  onSubmit(form, connect, error, () => answer(true));
+  cancel.addEventListener("click", () => answer(false).catch((err) => (error.textContent = messageOf(err))));
+  connect.focus();
+}
+
+/** For a machine without a browser: type the code it shows, then connect it. */
+function renderDevice(code: string) {
+  document.title = `Connect a device · ${APP_NAME}`;
+  const input = h("input", { id: "code", type: "text", autocomplete: "off", spellcheck: "false", value: code, required: true, placeholder: "ABCD-EFGH" });
+  const error = h("p", { class: "form-error", role: "alert" });
+  const submit = h("button", { class: "primary pressable", type: "submit" }, "Continue");
+  const form = card(
+    h("h1", {}, "Connect a device"),
+    h("p", { class: "muted" }, "Type the code the terminal shows."),
+    h("label", { for: "code" }, "Code"),
+    input,
+    error,
+    submit,
+  );
+  onSubmit(form, submit, error, async () => {
+    const typed = input.value.trim();
+    const info = await api.deviceInfo(typed);
+    const error2 = h("p", { class: "form-error", role: "alert" });
+    const connect = h("button", { class: "primary pressable", type: "submit" }, "Connect");
+    const cancel = h("button", { class: "secondary pressable", type: "button" }, "Don't connect");
+    const instance = await api.instance().catch(() => null);
+    const confirm = card(
+      h("h1", {}, "Connect the CLI?"),
+      h("p", {}, "The fontego command on ", h("strong", {}, info.machine), ` wants to work on ${APP_NAME} as `, h("strong", {}, state.me?.user.email ?? "you"), "."),
+      h("p", { class: "muted small" }, `It will be able to do everything you can here, ${lifetime(instance)} Only connect it if you started this.`),
+      error2,
+      connect,
+      cancel,
+    );
+    const decide = async (approve: boolean) => {
+      await api.deviceDecide(typed, approve);
+      card(h("h1", {}, approve ? "Connected" : "Not connected"), h("p", {}, approve ? `You can go back to ${info.machine}.` : "The terminal was told no."));
+    };
+    onSubmit(confirm, connect, error2, () => decide(true));
+    cancel.addEventListener("click", () => decide(false).catch((err) => (error2.textContent = messageOf(err))));
+    connect.focus();
+  });
+  input.focus();
+}
+
 // --- main loop ---
 
 let shellReady = false;
@@ -692,6 +777,19 @@ async function render() {
   if (route.name === "link" || route.name === "forgot") {
     shellReady = false;
     return route.name === "link" ? renderLink(route.token) : renderForgot();
+  }
+  if (route.name === "authorize" || route.name === "device") {
+    shellReady = false;
+    if (!state.me) {
+      try {
+        state.me = await api.me();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return renderLogin(undefined, location.hash.replace(/^#/, ""));
+        clear(appEl);
+        return appEl.appendChild(errorPanel(e));
+      }
+    }
+    return route.name === "authorize" ? renderAuthorize(route.query) : renderDevice(route.code);
   }
   if (!state.me) {
     try {

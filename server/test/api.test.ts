@@ -146,13 +146,29 @@ describe("API", () => {
     const t = await s.call(s.adminToken, "POST", "/v1/users/dan@example.org/tokens", { label: "Dan's agent", kind: "agent" });
     expect(t.status).toBe(201);
     const me = await s.call(t.data.token, "GET", "/v1/me");
-    expect(me.data.token).toMatchObject({ kind: "agent", label: "Dan's agent" });
+    expect(me.data.credential).toMatchObject({ type: "token", kind: "agent", label: "Dan's agent" });
+  });
+
+  test("the agent a client says it runs under goes in the log and in the commit", async () => {
+    const res = await fetch(`${s.url}/v1/workspaces/team/changes`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${ana.token}`, "content-type": "application/json", "fontego-agent": "claude-code" },
+      body: JSON.stringify({ baseCommit: null, ops: [{ op: "put", path: "notes/agent.md", content: "by an agent", baseHash: null }] }),
+    });
+    expect(res.status).toBe(201);
+    const commit = (await s.call(ana.token, "GET", "/v1/workspaces/team/history?path=notes/agent.md")).data.commits[0];
+    expect(commit.trailers).toMatchObject({ Agent: "claude-code", Token: "test (person)" });
+    const logged = s.ctx.db.query("SELECT agent FROM access_log WHERE route = 'workspaces/{workspace}/changes' ORDER BY id DESC LIMIT 1").get() as { agent: string };
+    expect(logged.agent).toBe("claude-code");
+    // Anything that isn't a short label is ignored, not stored.
+    await fetch(`${s.url}/v1/me`, { headers: { authorization: `Bearer ${ana.token}`, "fontego-agent": "<script>" } });
+    expect((s.ctx.db.query("SELECT agent FROM access_log WHERE route = 'me' ORDER BY id DESC LIMIT 1").get() as { agent: string | null }).agent).toBeNull();
   });
 
   test("every call is in the access log", async () => {
     const rows = s.ctx.db.query("SELECT COUNT(*) AS n FROM access_log WHERE workspace = 'team'").get() as { n: number };
     expect(rows.n).toBeGreaterThan(5);
     const changes = s.ctx.db.query("SELECT COUNT(*) AS n FROM changes WHERE workspace = 'team'").get() as { n: number };
-    expect(changes.n).toBe(3);
+    expect(changes.n).toBe(4);
   });
 });

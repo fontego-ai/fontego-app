@@ -1,6 +1,6 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { Commit, ErrorBody, LinkInfo, Me, Member, SearchHit, TreeResponse, WorkspaceInfo } from "../../core/src/types.ts";
+import type { Commit, ErrorBody, InstanceInfo, LinkInfo, Me, Member, SearchHit, TreeResponse, WorkspaceInfo } from "../../core/src/types.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -44,6 +44,11 @@ export const api = {
   link: (token: string) => call<LinkInfo>("GET", `/v1/links/${enc(token)}`),
   useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),
   requestReset: (email: string) => call<{ ok: true }>("POST", "/v1/password-reset", { email }),
+  instance: () => call<InstanceInfo>("GET", "/v1/instance"),
+  /** Connect a CLI, or refuse: the answer says where to send the browser back (the CLI, on this computer) */
+  authorize: (body: Record<string, string | boolean>) => call<{ redirect: string }>("POST", "/v1/oauth/authorize", body),
+  deviceInfo: (code: string) => call<{ machine: string; requestedAt: string; expiresAt: string }>("GET", `/v1/oauth/device/${enc(code)}`),
+  deviceDecide: (code: string, approve: boolean) => call<{ ok: true }>("POST", `/v1/oauth/device/${enc(code)}`, { approve }),
   signOut: () => call<{ ok: true }>("DELETE", "/v1/session"),
   workspaces: () => call<{ workspaces: WorkspaceInfo[] }>("GET", "/v1/workspaces").then((r) => r.workspaces),
   workspace: (ws: string) => call<WorkspaceInfo>("GET", `/v1/workspaces/${enc(ws)}`),

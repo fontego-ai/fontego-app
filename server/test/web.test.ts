@@ -44,7 +44,7 @@ describe("browser sessions", () => {
     const cookie = cookieOf(res);
     expect(cookie).not.toContain(ana.token);
     const me = await fetch(`${s.url}/v1/me`, { headers: { cookie } });
-    expect(((await me.json()) as any).token.label).toBe("web session");
+    expect(((await me.json()) as any).credential).toMatchObject({ type: "session", kind: "web" });
   });
 
   test("changes made with the cookie need the app's header", async () => {

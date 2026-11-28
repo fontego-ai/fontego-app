@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { SmtpSettings } from "./mail/settings.ts";
+import { DEFAULT_POLICIES, type SessionPolicies } from "./sessions/policies.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
 
 export interface Config {
@@ -19,6 +20,8 @@ export interface Config {
   policy: Policy;
   /** Where mail goes out; null: no SMTP, and messages wait for an admin (mail/settings.ts) */
   smtp: SmtpSettings | null;
+  /** How long browser and CLI sessions last (sessions/policies.ts) */
+  sessions: SessionPolicies;
 }
 
 export const VERSION = "0.1.0";
@@ -53,6 +56,28 @@ function loadSmtp(env: Record<string, string | undefined>, file: Record<string, 
   return { host, port, secure: secure === undefined ? port === 465 : secure === "true", user: pick("user", "FONTEGO_SMTP_USER"), password, from };
 }
 
+/**
+ * Session lifetimes from the [sessions.web] and [sessions.cli] tables of the config file (idleDays, maxDays) or
+ * FONTEGO_SESSIONS_WEB_IDLE_DAYS, _WEB_MAX_DAYS, _CLI_IDLE_DAYS and _CLI_MAX_DAYS. Unset: 30 days unused, 90 at most.
+ */
+function loadSessions(env: Record<string, string | undefined>, file: Record<string, unknown>): SessionPolicies {
+  const table = (file.sessions ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const days = (kind: "web" | "cli", key: "idleDays" | "maxDays"): number => {
+    const envKey = `FONTEGO_SESSIONS_${kind.toUpperCase()}_${key === "idleDays" ? "IDLE" : "MAX"}_DAYS`;
+    const raw = env[envKey] ?? table[kind]?.[key];
+    if (raw === undefined || raw === "") return DEFAULT_POLICIES[kind][key];
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid ${envKey}: ${raw} (a number of days)`);
+    return n;
+  };
+  const policy = (kind: "web" | "cli") => {
+    const p = { idleDays: days(kind, "idleDays"), maxDays: days(kind, "maxDays") };
+    if (p.idleDays > p.maxDays) throw new Error(`Sessions (${kind}): idleDays can't be longer than maxDays.`);
+    return p;
+  };
+  return { web: policy("web"), cli: policy("cli") };
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const file = fromToml(env.FONTEGO_CONFIG);
   const pick = (key: string, envKey: string): unknown => env[envKey] ?? file[key];
@@ -81,5 +106,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },
     smtp: loadSmtp(env, file),
+    sessions: loadSessions(env, file),
   };
 }

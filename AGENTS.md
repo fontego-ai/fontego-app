@@ -36,7 +36,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `route.ts` (what a route declares), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the routes) |
 | `server/src/routes.ts` | Every route, in one list |
-| `server/src/<area>/` | One folder per area, each with its `routes.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser sessions: a password, a token or a code from `fontego open`), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `routes.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `system/` (index, health, commands) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
@@ -71,6 +71,16 @@ directly, so there is one copy of Zod.
 one-time link to set a password (Argon2id, at least 15 characters). Links carry their secret after `#`, so it never
 reaches a server log, and only its SHA-256 is stored. Signing in and asking for a new password never say whether an
 address has an account. `fontego-server admin-link EMAIL` prints a link when nobody can sign in or there is no mail.
+
+**Sessions:** a browser or a CLI signs in to a session that ends when it goes unused for its `idleDays`, or at its
+`maxDays` (30 and 90 by default, for both; `FONTEGO_SESSIONS_WEB_IDLE_DAYS`, `_WEB_MAX_DAYS`, `_CLI_IDLE_DAYS`,
+`_CLI_MAX_DAYS`, or `[sessions.web]` and `[sessions.cli]` in the config file). Only hashes of their secrets are
+stored: the browser's cookie, and the CLI's access token (one hour) and refresh token, which is swapped for a new one
+on every use; a refresh token used twice closes the session. The CLI signs in with OAuth for native apps
+(`sessions/oauth.ts`): an authorization code with PKCE and a loopback redirect, or the device flow (RFC 8628) on
+machines without a browser. Only a signed-in browser can approve either. Tokens an admin creates are not sessions and
+don't expire. A client may say which agent runs it (`fontego-agent` header); the access log and the commits note it,
+as a label, not as trust.
 
 **Mail:** set `FONTEGO_SMTP_HOST`, `_PORT` (587), `_USER`, `_PASSWORD` (or `_PASSWORD_FILE`), `_FROM` and `_SECURE`
 (true for port 465), or an `[smtp]` table in the config file. Without them nothing breaks: messages wait in

@@ -13,6 +13,7 @@ import { invitationMail, passwordChangedMail, resetMail } from "../mail/messages
 import { AttemptLimiter } from "./limiter.ts";
 import { linkUrl, type Links } from "./links.ts";
 import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
+import type { Sessions } from "../sessions/sessions.ts";
 import type { Tokens } from "./tokens.ts";
 import type { UserRow, Users } from "./users.ts";
 
@@ -29,6 +30,7 @@ export class Accounts {
     private readonly config: Config,
     private readonly users: Users,
     private readonly tokens: Tokens,
+    private readonly sessions: Sessions,
     private readonly links: Links,
     private readonly mailer: Mailer,
   ) {}
@@ -110,7 +112,7 @@ export class Accounts {
     if (name?.trim()) this.users.setName(u.id, name.trim());
     this.links.revokeAll(u.id);
     if (row.purpose === "reset") {
-      this.tokens.revokeWebSessions(u.id);
+      this.sessions.revokeAll(u.id, "the password was changed");
       void this.mailer.send(passwordChangedMail({ instance: this.config.displayName, to: u.email }), { hold: false });
     }
     return u.id;
@@ -159,6 +161,7 @@ export class Accounts {
       throw new ApiError(409, "last_admin", `${email} is the only server admin left.`, "Make someone else a server admin first.");
     }
     this.users.setDisabled(u.id, true);
+    this.sessions.revokeAll(u.id, "the account was disabled");
     this.tokens.revokeAll(u.id);
     this.links.revokeAll(u.id);
     return this.summary(this.users.byId(u.id)!);

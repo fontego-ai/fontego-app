@@ -20,6 +20,9 @@ import { ConfigMailSettings } from "./mail/settings.ts";
 import type { TransportFactory } from "./mail/transport.ts";
 import { ROUTES } from "./routes.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
+import { OAuth } from "./sessions/oauth.ts";
+import { ConfigPolicies } from "./sessions/policies.ts";
+import { Sessions } from "./sessions/sessions.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
 import { createWeb } from "./web.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
@@ -32,17 +35,22 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const tokens = new Tokens(db);
   const outbox = new Outbox(db);
   const mailer = new Mailer(new ConfigMailSettings(config.smtp), outbox, opts.transport);
+  const policies = new ConfigPolicies(config.sessions);
+  const sessions = new Sessions(db, policies);
   return {
     config,
     db,
     users,
     tokens,
-    accounts: new Accounts(config, users, tokens, new Links(db), mailer),
+    sessions,
+    policies,
+    oauth: new OAuth(db, sessions),
+    accounts: new Accounts(config, users, tokens, sessions, new Links(db), mailer),
     loginCodes: new LoginCodes(db),
     workspaces: new Workspaces(db),
     audit: new Audit(db),
     repos: new GitDiskStore(join(config.dataDir, "repos")),
-    identity: new LocalIdentity(tokens),
+    identity: new LocalIdentity(tokens, sessions, (id) => users.byId(id)),
     bus: new EventBus(),
     queue: new WriteQueue(),
     mailer,

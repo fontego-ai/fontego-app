@@ -97,4 +97,67 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX links_user ON links(user_id);
   `,
+  `
+  CREATE TABLE sessions (                        -- a browser or a machine with the CLI, signed in as someone
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('web', 'cli')),
+    label         TEXT NOT NULL DEFAULT '',      -- the browser, or the machine's name
+    created_at    TEXT NOT NULL,
+    last_used_at  TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,                 -- the most it can live: created_at plus the policy's maxDays
+    revoked_at    TEXT,
+    revoke_reason TEXT
+  );
+  CREATE INDEX sessions_user ON sessions(user_id);
+  CREATE TABLE session_secrets (                 -- what proves a session: the browser's cookie, or the CLI's tokens
+    hash        TEXT PRIMARY KEY,                -- sha256 of the secret; the secret itself is never stored
+    session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('cookie', 'access', 'refresh')),
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT,                            -- access tokens: one hour
+    used_at     TEXT                             -- refresh tokens: spent when swapped for new ones
+  );
+  CREATE INDEX session_secrets_session ON session_secrets(session_id);
+  CREATE TABLE changes_new (                     -- who wrote each commit: now a session or a token
+    id          INTEGER PRIMARY KEY,
+    workspace   TEXT NOT NULL,
+    commit_id   TEXT NOT NULL,
+    parent      TEXT,
+    user_id     INTEGER NOT NULL,
+    token_id    INTEGER,
+    session_id  INTEGER,
+    client      TEXT NOT NULL DEFAULT '',
+    paths       TEXT NOT NULL,                    -- JSON
+    created_at  TEXT NOT NULL
+  );
+  INSERT INTO changes_new (id, workspace, commit_id, parent, user_id, token_id, client, paths, created_at)
+    SELECT id, workspace, commit_id, parent, user_id, token_id, client, paths, created_at FROM changes;
+  DROP TABLE changes;
+  ALTER TABLE changes_new RENAME TO changes;
+  ALTER TABLE access_log ADD COLUMN session_id INTEGER;
+  -- Browser sessions were tokens that never expired. They become sessions with a lifetime: sign in once more.
+  UPDATE tokens SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE label = 'web session' AND revoked_at IS NULL;
+  `,
+  `
+  CREATE TABLE oauth_grants (                    -- OAuth authorization codes and device codes, minutes long
+    id              INTEGER PRIMARY KEY,
+    kind            TEXT NOT NULL CHECK (kind IN ('code', 'device')),
+    hash            TEXT NOT NULL UNIQUE,        -- sha256 of the authorization code or the device code
+    user_code_hash  TEXT UNIQUE,                 -- device flow: sha256 of the short code a person types
+    client_id       TEXT NOT NULL,
+    redirect_uri    TEXT,
+    code_challenge  TEXT,
+    machine         TEXT NOT NULL DEFAULT '',
+    user_id         INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'used')),
+    created_at      TEXT NOT NULL,
+    expires_at      TEXT NOT NULL,
+    polled_at       TEXT
+  );
+  `,
+  `
+  ALTER TABLE access_log ADD COLUMN agent TEXT;  -- the agent that ran the client, as the client says (fontego-agent header)
+  ALTER TABLE changes ADD COLUMN agent TEXT;
+  `,
 ];

@@ -12,6 +12,9 @@ import type { IdentityProvider } from "./identity.ts";
 import type { Mailer } from "./mail/mailer.ts";
 import type { Outbox } from "./mail/outbox.ts";
 import type { LoginCodes } from "./sessions/login-codes.ts";
+import type { OAuth } from "./sessions/oauth.ts";
+import type { PolicySource } from "./sessions/policies.ts";
+import type { Sessions } from "./sessions/sessions.ts";
 import type { RepoStore } from "./storage/types.ts";
 import type { Workspaces } from "./workspaces/workspaces.ts";
 
@@ -23,6 +26,11 @@ export interface Context {
   /** Invitations, passwords, one-time links, signing in */
   accounts: Accounts;
   loginCodes: LoginCodes;
+  /** Signed-in browsers and CLIs, and how long they last */
+  sessions: Sessions;
+  policies: PolicySource;
+  /** How the CLI signs in through the browser */
+  oauth: OAuth;
   workspaces: Workspaces;
   audit: Audit;
   repos: RepoStore;

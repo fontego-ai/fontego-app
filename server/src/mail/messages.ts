@@ -47,7 +47,8 @@ export function passwordChangedMail(o: { instance: string; to: string }): Messag
     to: o.to,
     subject: `Your ${o.instance} password was changed`,
     text: [
-      `The password of your account on ${o.instance} was just changed, and your other browser sessions were closed.`,
+      `The password of your account on ${o.instance} was just changed, and every browser and CLI signed in with it was`,
+      "signed out.",
       "",
       `If it wasn't you, tell an admin of ${o.instance} right away.`,
       "",

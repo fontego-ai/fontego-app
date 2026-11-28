@@ -1,11 +1,14 @@
 // Who is calling. The rest of the server only sees a Principal and never knows where it came from.
-// Adapters: "local" (tokens created on this server, stored hashed). Planned: OIDC and other identity providers.
+// Adapters: "local" (sessions and tokens of this server, stored hashed). Planned: OIDC and other identity providers.
 
+import type { Credential } from "@fontego/core";
 import type { Tokens } from "./accounts/tokens.ts";
+import { secretKind, type Sessions } from "./sessions/sessions.ts";
 
 export interface Principal {
   user: { id: number; email: string; name: string; isAdmin: boolean };
-  token: { id: number; label: string; kind: "person" | "agent" };
+  /** A session (a signed-in browser or CLI) or a token */
+  credential: Credential;
 }
 
 export interface IdentityProvider {
@@ -22,7 +25,7 @@ export function bearerToken(request: Request): string | null {
 
 export const SESSION_COOKIE = "fontego_session";
 
-/** The browser session: a token of its own, kept in an HttpOnly cookie that scripts can't read. */
+/** The browser session: a secret of its own, kept in an HttpOnly cookie that scripts can't read. */
 export function cookieToken(request: Request): string | null {
   const h = request.headers.get("cookie");
   if (!h) return null;
@@ -36,11 +39,27 @@ export function cookieToken(request: Request): string | null {
 export class LocalIdentity implements IdentityProvider {
   readonly kind = "local";
 
-  constructor(private readonly tokens: Tokens) {}
+  constructor(
+    private readonly tokens: Tokens,
+    private readonly sessions: Sessions,
+    private readonly userById: (id: number) => { id: number; email: string; name: string; is_admin: number; disabled: number } | null,
+  ) {}
 
   async authenticate(request: Request): Promise<Principal | null> {
-    const token = bearerToken(request) ?? cookieToken(request);
-    if (!token) return null;
-    return this.tokens.principal(token);
+    const bearer = bearerToken(request);
+    const value = bearer ?? cookieToken(request);
+    if (!value) return null;
+    const kind = secretKind(value);
+    // A CLI's access token, or a browser's cookie: a session. Anything else in the header: a token.
+    if (kind === "access" || (kind === "cookie" && !bearer)) {
+      const s = this.sessions.find(value, kind);
+      const u = s ? this.userById(s.user_id) : null;
+      if (!s || !u || u.disabled) return null;
+      return {
+        user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 },
+        credential: { type: "session", id: s.id, kind: s.kind, label: s.label, expiresAt: this.sessions.endsAt(s).toISOString() },
+      };
+    }
+    return bearer ? this.tokens.principal(bearer) : null;
   }
 }
