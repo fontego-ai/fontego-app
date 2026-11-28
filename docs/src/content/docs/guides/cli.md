@@ -8,13 +8,32 @@ sync, write single files and run the instance. It can do anything the web app ca
 
 ## Install
 
-There are no packaged releases of `fontego` yet: it isn't on npm and has no install script. Until the first one, run
-it from its repository, with [Bun](https://bun.sh) 1.3.14 or newer:
+With npm, on any system:
 
 ```sh
-git clone https://github.com/fontego-ai/fontego-cli.git
-cd fontego-cli && bun install
-alias fontego="bun $PWD/cli/src/main.ts"
+npm i -g fontego
+```
+
+Or, on Linux and macOS without npm:
+
+```sh
+curl -fsSL https://fontego.ai/install.sh | sh
+```
+
+Either way you get the same single executable, which needs neither Bun nor Node (with npm, a small Node launcher runs
+it). There is one for Linux and macOS, on x64 and arm64, and for Windows on x64. The script puts it in `~/.local/bin`
+without asking for sudo, after checking it against the release's checksums; `FONTEGO_INSTALL_DIR` puts it elsewhere and
+`FONTEGO_VERSION` picks a version. The executables are also on the
+[releases page](https://github.com/fontego-ai/fontego-cli/releases), with their `SHA256SUMS`. On macOS, the one for
+Apple silicon is signed ad hoc and the Intel one isn't signed; neither is notarized. Check it works with
+`fontego version`; `npm i -g fontego` again updates it.
+
+In a container, for CI jobs and machines without Node, the image `ghcr.io/fontego-ai/fontego` has the same executable
+(Linux, x64 and arm64) and works in `/work`; give it the address and a token ([Tokens](/guides/tokens/)):
+
+```sh
+docker run --rm -e FONTEGO_URL=https://fontego.example.org -e FONTEGO_TOKEN -v "$PWD:/work" \
+  ghcr.io/fontego-ai/fontego clone handbook
 ```
 
 Then teach the AI agents on your machine to use it, with `fontego setup` (see [Agents](/guides/agents/)).

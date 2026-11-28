@@ -24,7 +24,7 @@ export const LLMS_INTRO = `# ${NAME}
 
 > ${DESCRIPTION}
 
-- The CLI has no packaged release yet (it is not on npm): run it from its repository, as in /guides/cli/#install,
+- Install the CLI with \`npm i -g fontego\` (or, on Linux and macOS, \`curl -fsSL https://fontego.ai/install.sh | sh\`),
   then sign in with \`fontego login\` and the Fontego's address.
 - Run \`fontego help --agent\` first: it prints the guide for agents and the commands of that Fontego, for your role.
 - \`fontego setup\` installs a short skill where the agents on the machine look for one.

@@ -1,6 +1,7 @@
 // Serves the web app (packages/web): one HTML page, one bundled script, one stylesheet and the icon.
 // The script is bundled on first request, so a code change only needs a restart.
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { iconSvg } from "../../web/src/brand.ts";
@@ -25,11 +26,19 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 /** The app icon (the symbol on its tile, web/src/brand.ts) with the version in the bottom-right corner. */
 const favicon = (): string => iconSvg(VERSION);
 
+/**
+ * The icon's fingerprint, in its address on the page (`/favicon.svg?v=…`). Browsers keep a site's favicon by its
+ * address for a long time, past reloads, so a new icon (a new logo, or the next version drawn in it) needs a new
+ * address to be shown at all.
+ */
+const fingerprint = (body: string): string => createHash("sha256").update(body).digest("hex").slice(0, 12);
+
 interface Assets {
   html: string;
   js: string;
   css: string;
   icon: string;
+  iconTag: string;
 }
 
 /** `name`: the instance's visible name, read on every page, since an admin can change it while the server runs. */
@@ -39,8 +48,10 @@ export function createWeb(name: () => string): (req: Request) => Promise<Respons
   const load = async (): Promise<Assets> => {
     const build = await Bun.build({ entrypoints: [join(WEB_ROOT, "src/main.ts")], target: "browser", minify: true });
     if (!build.success) throw new Error(`web build failed: ${build.logs.map((l) => l.message).join("; ")}`);
-    const html = readFileSync(join(WEB_ROOT, "index.html"), "utf8").replaceAll("{{VERSION}}", VERSION);
-    return { html, js: await build.outputs[0]!.text(), css: readFileSync(join(WEB_ROOT, "app.css"), "utf8"), icon: favicon() };
+    const icon = favicon();
+    const iconTag = fingerprint(icon);
+    const html = readFileSync(join(WEB_ROOT, "index.html"), "utf8").replaceAll("{{VERSION}}", VERSION).replaceAll("{{ICON}}", iconTag);
+    return { html, js: await build.outputs[0]!.text(), css: readFileSync(join(WEB_ROOT, "app.css"), "utf8"), icon, iconTag };
   };
 
   return async (req) => {
@@ -52,10 +63,14 @@ export function createWeb(name: () => string): (req: Request) => Promise<Respons
     });
     const a = await assets;
     const path = new URL(req.url).pathname;
-    const send = (body: string, type: string) => new Response(body, { headers: { "content-type": type, ...SECURITY_HEADERS } });
+    const send = (body: string, type: string, headers: Record<string, string> = {}) =>
+      new Response(body, { headers: { "content-type": type, ...SECURITY_HEADERS, ...headers } });
     if (path === "/app.js") return send(a.js, "text/javascript; charset=utf-8");
     if (path === "/app.css") return send(a.css, "text/css; charset=utf-8");
-    if (path === "/favicon.svg") return send(a.icon, "image/svg+xml");
+    // Asked for by the address the page gives, it never changes: kept for a year. Without it (or an old one), checked
+    // every time, as the rest.
+    if (path === "/favicon.svg")
+      return send(a.icon, "image/svg+xml", new URL(req.url).searchParams.get("v") === a.iconTag ? { "cache-control": "public, max-age=31536000, immutable" } : {});
     if (path === "/robots.txt") return send("User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8");
     if (path === "/" || path === "/index.html") return send(a.html.replaceAll("{{NAME}}", escapeHtml(name())), "text/html; charset=utf-8");
     // Addresses the CLI sends people to; the pages themselves live in the app, under #.

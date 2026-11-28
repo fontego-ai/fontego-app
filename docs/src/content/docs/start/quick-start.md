@@ -6,7 +6,7 @@ description: A Fontego on your machine in Docker, a first workspace, and a synce
 This runs a Fontego in Docker on your machine, with a first workspace filled from the sample template, and syncs it
 into a local folder. It takes a few minutes.
 
-You need Docker with Compose, git, and [Bun](https://bun.sh) 1.3.14 or newer for the CLI.
+You need Docker with Compose and git, and npm for the CLI (on Linux and macOS, curl will do).
 
 ## 1. Get the code
 
@@ -42,13 +42,12 @@ it also prints a token for scripts and CI ([Tokens](/guides/tokens/)).
 
 ## 4. Install the CLI
 
-There are no packaged releases yet: run `fontego` from its repository.
-
 ```sh
-cd ../fontego-cli && bun install
-alias fontego="bun $PWD/cli/src/main.ts"
+npm i -g fontego
 fontego version
 ```
+
+Without npm, on Linux or macOS: `curl -fsSL https://fontego.ai/install.sh | sh`. More in [The CLI](/guides/cli/#install).
 
 ## 5. Sign in and sync
 

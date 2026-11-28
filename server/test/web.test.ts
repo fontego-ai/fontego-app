@@ -28,7 +28,18 @@ describe("web app", () => {
     expect(js.headers.get("content-type")).toContain("javascript");
     expect((await js.text()).length).toBeGreaterThan(1000);
     expect((await fetch(`${s.url}/app.css`)).status).toBe(200);
-    expect(await (await fetch(`${s.url}/favicon.svg`)).text()).toContain("0.1.0");
+    // The page asks for the icon by its fingerprint, which changes with it, so no browser keeps an old one
+    const iconHref = html.match(/<link rel="icon" href="([^"]+)"/)?.[1] ?? "";
+    expect(iconHref).toMatch(/^\/favicon\.svg\?v=[0-9a-f]{12}$/);
+    const icon = await fetch(`${s.url}${iconHref}`);
+    const svg = await icon.text();
+    expect(svg).toContain("0.1.0");
+    expect(iconHref.endsWith(new Bun.CryptoHasher("sha256").update(svg).digest("hex").slice(0, 12))).toBe(true);
+    expect(icon.headers.get("cache-control")).toContain("immutable");
+    const plain = await fetch(`${s.url}/favicon.svg`);
+    expect(await plain.text()).toBe(svg);
+    expect(plain.headers.get("cache-control")).toBe("no-cache");
+    expect((await fetch(`${s.url}/favicon.svg?v=000000000000`)).headers.get("cache-control")).toBe("no-cache");
     expect((await fetch(`${s.url}/nope`)).status).toBe(404);
   });
 });

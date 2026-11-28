@@ -24,6 +24,8 @@ export function invitationMail(o: { instance: string; url: string; to: string; l
       `  fontego login ${o.url.replace(/\/+$/, "")}`,
       "  fontego setup     (teaches the AI agents on your computer to use it)",
       "",
+      "Without npm, on Linux or macOS: curl -fsSL https://fontego.ai/install.sh | sh",
+      "",
       "If you weren't expecting this, you can ignore it.",
       "",
       `— ${o.instance}`,

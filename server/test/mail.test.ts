@@ -129,5 +129,7 @@ describe("the invitation", () => {
     expect(m.text).toContain("npm i -g fontego");
     expect(m.text).toContain("fontego login https://files.acme.example\n");
     expect(m.text).toContain("fontego setup");
+    // As the web app says it, for whoever has no npm
+    expect(m.text).toContain("Without npm, on Linux or macOS: curl -fsSL https://fontego.ai/install.sh | sh");
   });
 });
