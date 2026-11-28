@@ -1,7 +1,7 @@
 # The server in one container: gate, storage, git and the web app. Data lives in /data (mount a volume there).
 # @fontego/core comes from the fontego-cli repo, passed as a second build context named "fontego-cli":
 #   docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
-# (compose.yaml does it for you.) Inside the image the two sit side by side, as in a checkout.
+# (compose.build.yaml does it for you.) Inside the image the two sit side by side, as in a checkout.
 
 # The dependencies are plain JavaScript, so they are installed once, on the machine that builds, whatever the image's
 # architecture: building for arm64 on x64 emulates only the last stage's apt-get, never Bun.

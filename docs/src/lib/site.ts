@@ -10,8 +10,9 @@ export const DESCRIPTION =
   "Shared folders with permissions, history and sync, for people and their agents. Open source and self-hosted.";
 export const GITHUB = "https://github.com/fontego-ai";
 
-/** Whether the code is on GitHub for anyone to read. Until it is, pages don't link to their source. */
-export const CODE_PUBLIC = false;
+/** Whether the code is on GitHub for anyone to read. Until it is, pages don't link to their source. Publish the site
+ * with this on only once fontego-app is public, or "Open in GitHub" leads to a 404. */
+export const CODE_PUBLIC = true;
 
 /** Where a hand-written page's source lives, for "Open in GitHub". The reference pages are generated, so they have none. */
 export function sourceUrl(path: string): string | undefined {

@@ -1,20 +1,21 @@
-# Fontego in one container. From an empty volume to a working workspace:
+# Fontego in one container, from the published image. From an empty volume to a working workspace:
 #   docker compose up -d --wait
 #   docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
-# then, on your machine: fontego login <public URL> --token <token>, and fontego clone notes.
-# scripts/try-docker.sh does all of it and checks it. Needs the fontego-cli repo next to this one (for @fontego/core).
+# then, on your machine: fontego login <public URL>, and fontego clone notes.
 #
-# The install is the Compose project named after this folder (fontego-app in a plain clone), with its own container,
-# volume and image: a second install on the same machine goes in a folder of another name, or sets its own
-# COMPOSE_PROJECT_NAME and FONTEGO_BIND in the .env next to its compose.yaml. `docker compose ls -a` lists the projects
-# there and the folder of each.
+# This file is all an install needs: every release has it (https://github.com/fontego-ai/fontego-app/releases/latest/
+# download/compose.yaml), with the image of its minor line. To pin one exact version, set FONTEGO_VERSION=0.1.0 in the
+# .env next to it. To update: docker compose pull && docker compose up -d --wait. To build the image from a checkout
+# instead (fontego-cli next to this repo), add compose.build.yaml; scripts/try-docker.sh does that and checks it all.
+#
+# The install is the Compose project named after this folder, with its own container and volume: a second install on
+# the same machine goes in a folder of another name, or sets its own COMPOSE_PROJECT_NAME and FONTEGO_BIND in the .env
+# next to its compose.yaml. `docker compose ls -a` lists the projects there and the folder of each.
 services:
   server:
-    build:
-      context: .
-      additional_contexts:
-        fontego-cli: ../fontego-cli
-    image: fontego-server:${COMPOSE_PROJECT_NAME}
+    # The minor line (0.1) brings each fix with docker compose pull; FONTEGO_VERSION=0.1.0 pins one version. A newer
+    # version may move the database forward, and an older server never opens it then: back up before changing it.
+    image: ghcr.io/fontego-ai/fontego-server:${FONTEGO_VERSION:-0.1}
     restart: unless-stopped
     # Locked down: it writes only to /data and /tmp, holds no Linux capabilities, can't gain privileges, and has a
     # ceiling of memory, CPU and processes, so whatever happens inside stays inside and the machine it shares keeps

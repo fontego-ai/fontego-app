@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # The install, end to end, in Docker: from an empty volume to a workspace and a connected `fontego`, without
-# questions, and checked. It builds the image, starts it on a free port with a volume of its own, runs the first run
-# (fontego-server init with a workspace from the demo template and a token), signs the CLI in with that token, clones
-# the workspace, sends a change and reads it back from the server, and asks doctor. Then it takes everything down,
-# the volume too (KEEP=1 leaves it running). It prints how long each step took.
+# questions, and checked. It builds the image from this checkout (compose.yaml with compose.build.yaml), starts it on a
+# free port with a volume of its own, runs the first run (fontego-server init with a workspace from the demo template
+# and a token), signs the CLI in with that token, clones the workspace, sends a change and reads it back from the
+# server, and asks doctor. Then it takes everything down, the volume too (KEEP=1 leaves it running). It prints how long
+# each step took.
 #
 #   scripts/try-docker.sh            needs docker with compose, bun, and fontego-cli next to this repo
 #   FRESH=1 scripts/try-docker.sh    builds without Docker's cache, as on a new server
+#   PUBLISHED=1 scripts/try-docker.sh
+#                                    the published image instead, as an install pulls it (compose.yaml alone;
+#                                    FONTEGO_VERSION=0.1.0 for one version)
 #
 # Nothing here touches another install: its own compose project, port, volume and CLI config, all thrown away.
 
@@ -24,7 +28,17 @@ URL="http://127.0.0.1:$PORT"
 # server keeps its 8740 (FONTEGO_PORT stays out, so doctor has to tell the two apart).
 export FONTEGO_BIND=127.0.0.1:$PORT FONTEGO_PUBLIC_URL=$URL
 unset FONTEGO_PORT
-compose() { docker compose -f "$APP/compose.yaml" -p "$PROJECT" "$@"; }
+if [[ ${PUBLISHED:-} == 1 ]]; then
+  FILES=(-f "$APP/compose.yaml")
+  # The image an install pulls, removed at the end only if this run pulled it
+  IMAGE=$(docker compose "${FILES[@]}" -p "$PROJECT" config --images)
+  docker image inspect "$IMAGE" >/dev/null 2>&1 && REMOVE= || REMOVE=$IMAGE
+else
+  FILES=(-f "$APP/compose.yaml" -f "$APP/compose.build.yaml")
+  # The image this run builds, by its exact name (compose.build.yaml names it after the project): no other is touched
+  REMOVE=fontego-server:$PROJECT
+fi
+compose() { docker compose "${FILES[@]}" -p "$PROJECT" "$@"; }
 fontego() {
   XDG_CONFIG_HOME=$WORK/config XDG_CACHE_HOME=$WORK/cache FONTEGO_CREDENTIAL_STORE=file FONTEGO_BROWSER=none \
     FONTEGO_URL= FONTEGO_TOKEN= FONTEGO_INSTANCE= "$BUN" "$CLI_DIR/cli/src/main.ts" "$@"
@@ -37,8 +51,7 @@ cleanup() {
     echo "Left running: $URL (compose project $PROJECT; take it down with: docker compose -p $PROJECT down -v)"
   else
     compose down -v --remove-orphans >/dev/null 2>&1 || true
-    # The image this run built, by its exact name (compose.yaml names it after the project): no other is touched
-    docker image rm "fontego-server:$PROJECT" >/dev/null 2>&1 || true
+    [[ -z $REMOVE ]] || docker image rm "$REMOVE" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
   exit $code
@@ -49,12 +62,17 @@ start=$(date +%s)
 step() { printf '%4ss  %s\n' "$(($(date +%s) - start))" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
-if [[ ${FRESH:-} == 1 ]]; then
-  step "build the image without Docker's cache"
-  compose build --no-cache --pull >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "docker compose build"; }
+if [[ ${PUBLISHED:-} == 1 ]]; then
+  step "pull $IMAGE and start it on $URL, with an empty volume"
+  compose up -d --pull always --wait --quiet-pull >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log"; fail "docker compose up"; }
+else
+  if [[ ${FRESH:-} == 1 ]]; then
+    step "build the image without Docker's cache"
+    compose build --no-cache --pull >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "docker compose build"; }
+  fi
+  step "build the image and start it on $URL, with an empty volume"
+  compose up -d --build --wait --quiet-pull >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log"; fail "docker compose up"; }
 fi
-step "build the image and start it on $URL, with an empty volume"
-compose up -d --build --wait --quiet-pull >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log"; fail "docker compose up"; }
 
 step "first run, without questions: the admin, the name, a workspace from the demo template, a token"
 compose exec -T server fontego-server init admin@example.org --admin-name Admin --display-name "Try Fontego" \

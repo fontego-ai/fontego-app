@@ -12,10 +12,12 @@
 # that core, then the image itself with the fontego command's image built from the same commit
 # (scripts/check-image.sh).
 #
+# Once the image is out, compose.yaml goes to the tag's GitHub release, so the guides' link
+# (releases/latest/download/compose.yaml) never names an image that isn't published yet.
+#
 # Needs, in this repository's settings: the variable DOCKERHUB_USERNAME and the secret DOCKERHUB_TOKEN (a Docker Hub
-# access token that can read and write repositories). GHCR takes the workflow's own token. While fontego-cli is
-# private, also the secret FONTEGO_CLI_TOKEN, a token that can read it. To build a release again, re-run this
-# workflow's run for its tag.
+# access token that can read and write repositories). GHCR takes the workflow's own token. To build a release again,
+# re-run this workflow's run for its tag.
 name: Image
 
 on:
@@ -69,7 +71,6 @@ jobs:
           repository: fontego-ai/fontego-cli
           ref: ${{ env.CLI_REF }}
           path: fontego-cli
-          token: ${{ secrets.FONTEGO_CLI_TOKEN || github.token }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -171,3 +172,24 @@ jobs:
             echo
             while IFS= read -r tag; do echo "- \`$tag\`"; done <<<"$TAGS"
           } >>"$GITHUB_STEP_SUMMARY"
+
+  # The release's compose.yaml, the file an install starts from: only after its image is published.
+  compose:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: compose.yaml on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            echo "::error::No GitHub release for $GITHUB_REF_NAME. Make the tag with gh release create, then re-run this job."
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" compose.yaml --clobber --repo "$GITHUB_REPOSITORY"

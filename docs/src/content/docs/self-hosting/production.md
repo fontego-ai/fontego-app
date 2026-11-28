@@ -65,7 +65,8 @@ then checks that every workspace has its repository.
 
 A new version brings the database up to date when it starts. An older version won't run on a database a newer one
 has upgraded: it stops and says so, without touching it. To go back to an older version, restore the backup taken
-before the upgrade.
+before the upgrade. In Docker, a new version is a `docker compose pull` away:
+[Versions and updates](/self-hosting/install/#versions-and-updates).
 
 ## Facing the internet
 

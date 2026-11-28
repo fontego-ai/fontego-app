@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Run fontego-server in Docker or from source, and set up the first admin and workspace without questions.
+description: Run fontego-server from its image or from source, and set up the first admin and workspace without questions.
 ---
 
 Fontego is one server with its data in one folder: every workspace (a Git repository each) and an SQLite database with
@@ -8,19 +8,14 @@ the accounts and the logs. It needs git 2.38 or newer, which the container alrea
 
 ## In Docker
 
-The image builds from two repositories side by side: `fontego-app`, the server, and `fontego-cli`, which holds
-`@fontego/core`, the contract the server shares with every client:
+The server's image is `ghcr.io/fontego-ai/fontego-server` (the same image is `fontego/fontego-server` on Docker Hub),
+for linux/amd64 and linux/arm64. Every release has a `compose.yaml` that runs it. Put it in a folder of its own:
 
 ```sh
-git clone https://github.com/fontego-ai/fontego-app.git
-git clone https://github.com/fontego-ai/fontego-cli.git
-cd fontego-app
+mkdir fontego-server && cd fontego-server
+curl -fsSLO https://github.com/fontego-ai/fontego-app/releases/latest/download/compose.yaml
 docker compose up -d --wait
 ```
-
-Use the `main` of both, or, for a release `vX.Y.Z` of `fontego-app`, the `fontego-cli` commit its `fontego-cli.ref`
-names: the one that release was tested and its image built with. Between releases that file still names the last
-release's pair, not `main`'s.
 
 `compose.yaml` runs the container locked down: it writes only to its data volume and to `/tmp`, holds no Linux
 capabilities, can't gain privileges, and has a ceiling of memory, CPU and processes, so whatever happens inside stays
@@ -30,6 +25,7 @@ These variables, in the environment or in a `.env` file next to `compose.yaml`, 
 
 | Variable | Default | |
 |---|---|---|
+| `FONTEGO_VERSION` | `0.1` | The image's version: a minor line, whose latest fix `docker compose pull` brings, or one exact version, such as `0.1.0` (below) |
 | `FONTEGO_BIND` | `127.0.0.1:8740` | Where the port is published on the machine. Keep it on `127.0.0.1` and put a proxy with HTTPS in front |
 | `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use, the one their browser opens; it goes in every link the server sends. Only the scheme, the host and maybe the port (`https://fontego.example.org`): Fontego is served at the root of its address, so the server doesn't start with a path, a query or a fragment |
 | `FONTEGO_PORT` | `8740` | The port inside the container. You don't need to change it: the machine's port is `FONTEGO_BIND`'s |
@@ -37,18 +33,28 @@ These variables, in the environment or in a `.env` file next to `compose.yaml`, 
 | `FONTEGO_CPUS` | `1.0` | CPU limit |
 | `COMPOSE_PROJECT_NAME` | the folder's name | Which install this is, below |
 
-Mail, a config file and backups go in its `environment` section; `compose.yaml` has each one commented. Without
-Compose:
+Mail, a config file and backups go in its `environment` section; `compose.yaml` has each one commented.
+
+### Versions and updates
+
+Each release's `compose.yaml` takes the latest image of its minor line, `0.1` for every 0.1.x, so fixes come with:
 
 ```sh
-docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
+docker compose pull && docker compose up -d --wait
 ```
+
+To stay on one version, write it in the `.env`: `FONTEGO_VERSION=0.1.0`. To move to a new minor line, download that
+release's `compose.yaml` over yours (your `.env` stays), or set `FONTEGO_VERSION` to it. What each version brings is in
+the [releases](https://github.com/fontego-ai/fontego-app/releases).
+
+Back up before changing versions ([Backups](/self-hosting/production/#backups)): a newer server may move the database
+forward, and an older one won't open it after that. It stops before writing anything and says so.
 
 ### Two on one machine
 
-Each install is a Compose project named after the folder of its `compose.yaml` (`fontego-app` for a plain clone), with
-its own container, data volume and image (`fontego-server:<project>`). Every `docker compose` command run in that
-folder goes to that install, and `docker compose ls -a` lists the projects on the machine with the folder of each.
+Each install is a Compose project named after the folder of its `compose.yaml` (`fontego-server` above), with its
+own container and data volume. Every `docker compose` command run in that folder goes to that install, and
+`docker compose ls -a` lists the projects on the machine with the folder of each.
 
 A second install on a machine that already runs one needs its own name and its own port, in the `.env` next to its
 `compose.yaml`:
@@ -83,11 +89,31 @@ sign-in. When the server has a domain, set it to its `https://` address ([Produc
 
 ## From source
 
-With [Bun](https://bun.sh) 1.3.14 or newer and git 2.38 or newer:
+To work on the server, or to run a commit that isn't released, clone the two repositories side by side:
+`fontego-app`, the server, and `fontego-cli`, which holds `@fontego/core`, the contract the server shares with every
+client.
 
 ```sh
 git clone https://github.com/fontego-ai/fontego-app.git
 git clone https://github.com/fontego-ai/fontego-cli.git
+```
+
+Use the `main` of both, or, for a release `vX.Y.Z` of `fontego-app`, the `fontego-cli` commit its `fontego-cli.ref`
+names: the one that release was tested and its image built with. Between releases that file still names the last
+release's pair, not `main`'s.
+
+In Docker, `compose.build.yaml` builds the image from the checkout instead of pulling it, and names it after the
+Compose project, so a second install's build never replaces the first one's:
+
+```sh
+cd fontego-app
+docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
+```
+
+With [Bun](https://bun.sh) 1.3.14 or newer and git 2.38 or newer, without Docker:
+
+```sh
+(cd fontego-cli && bun install)
 cd fontego-app && bun install
 FONTEGO_DATA_DIR=/var/lib/fontego bun server/src/main.ts serve
 ```
