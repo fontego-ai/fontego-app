@@ -77,9 +77,9 @@ async function main() {
     try {
       const ctx = buildContext(config);
       checks.push({ check: "data folder", ok: true, detail: config.dataDir });
-      const users = ctx.store.countUsers();
+      const users = ctx.users.count();
       checks.push({ check: "admin", ok: users > 0, detail: users > 0 ? `${users} user(s)` : "no users yet: run fontego-server init EMAIL" });
-      ctx.store.close();
+      ctx.db.close();
     } catch (e) {
       checks.push({ check: "data folder", ok: false, detail: (e as Error).message });
     }
@@ -90,20 +90,19 @@ async function main() {
   }
 
   const ctx = buildContext(config);
-  const { store } = ctx;
 
   if (cmd === "serve") {
     const server = startServer(ctx);
     console.log(`fontego-server ${VERSION} listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
-    if (store.countUsers() === 0) console.log("No users yet. Create the admin with: fontego-server init EMAIL");
+    if (ctx.users.count() === 0) console.log("No users yet. Create the admin with: fontego-server init EMAIL");
     return;
   }
 
   if (cmd === "init") {
     const email = sub ?? fail("init EMAIL");
-    if (store.countUsers() > 0) fail("This server already has users. Use `user add` and `token create`.");
-    const user = store.createUser(email, str("name") ?? "", true);
-    const t = store.createToken(user.id, "first admin token", "person");
+    if (ctx.users.count() > 0) fail("This server already has users. Use `user add` and `token create`.");
+    const user = ctx.users.create(email, str("name") ?? "", true);
+    const t = ctx.tokens.create(user.id, "first admin token", "person");
     return out(
       { user: { id: user.id, email: user.email, isAdmin: true }, token: t.token },
       `Admin ${user.email} created.\nToken (shown once, store it now):\n  ${t.token}\n\nOn your machine: fontego login ${config.publicUrl} --token <token>`,
@@ -112,58 +111,58 @@ async function main() {
 
   if (cmd === "user" && sub === "add") {
     const email = rest[0] ?? fail("user add EMAIL");
-    const u = store.createUser(email, str("name") ?? "", flags.admin === true);
+    const u = ctx.users.create(email, str("name") ?? "", flags.admin === true);
     return out({ id: u.id, email: u.email, isAdmin: u.is_admin === 1 }, `User ${u.email} created.`);
   }
   if (cmd === "user" && sub === "list") {
-    const users = store.listUsers();
+    const users = ctx.users.list();
     return out(users, users.map((u) => `${u.email}${u.is_admin ? " (admin)" : ""}${u.name ? ` · ${u.name}` : ""}`).join("\n") || "(no users)");
   }
 
   if (cmd === "token" && sub === "create") {
-    const user = store.userByEmail(rest[0] ?? fail("token create EMAIL")) ?? fail(`no user ${rest[0]}`);
+    const user = ctx.users.byEmail(rest[0] ?? fail("token create EMAIL")) ?? fail(`no user ${rest[0]}`);
     const kind = flags.agent === true ? "agent" : "person";
-    const t = store.createToken(user.id, str("label") ?? "", kind);
+    const t = ctx.tokens.create(user.id, str("label") ?? "", kind);
     return out({ id: t.id, token: t.token, kind }, `Token for ${user.email} (${kind}), shown once:\n  ${t.token}`);
   }
   if (cmd === "token" && sub === "list") {
-    const user = store.userByEmail(rest[0] ?? fail("token list EMAIL")) ?? fail(`no user ${rest[0]}`);
-    const tokens = store.listTokens(user.id);
+    const user = ctx.users.byEmail(rest[0] ?? fail("token list EMAIL")) ?? fail(`no user ${rest[0]}`);
+    const tokens = ctx.tokens.list(user.id);
     return out(tokens, tokens.map((t) => `${t.id}  ${t.kind}  ${t.label || "-"}  ${t.revoked_at ? "revoked" : `last used ${t.last_used_at ?? "never"}`}`).join("\n") || "(no tokens)");
   }
   if (cmd === "token" && sub === "revoke") {
     const id = Number(rest[0] ?? fail("token revoke ID"));
-    store.revokeToken(id);
+    ctx.tokens.revoke(id);
     return out({ revoked: id }, `Token ${id} revoked.`);
   }
 
   if (cmd === "workspace" && sub === "create") {
     const slug = rest[0] ?? fail("workspace create SLUG");
-    if (store.workspace(slug)) fail(`workspace ${slug} already exists`);
+    if (ctx.workspaces.get(slug)) fail(`workspace ${slug} already exists`);
     await ctx.repos.create(slug);
-    const row = store.createWorkspace(slug, { name: str("name"), description: str("description"), category: str("category") });
+    const row = ctx.workspaces.create(slug, { name: str("name"), description: str("description"), category: str("category") });
     const owner = str("owner");
     if (owner) {
-      const u = store.userByEmail(owner) ?? fail(`no user ${owner}`);
-      store.setMember(row.id, u.id, "admin");
+      const u = ctx.users.byEmail(owner) ?? fail(`no user ${owner}`);
+      ctx.workspaces.setMember(row.id, u.id, "admin");
     }
     return out({ slug: row.slug, name: row.name, category: row.category }, `Workspace ${row.slug} created.`);
   }
   if (cmd === "workspace" && sub === "list") {
-    const rows = store.listWorkspaces();
+    const rows = ctx.workspaces.list();
     return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}`).join("\n") || "(no workspaces)");
   }
 
   if (cmd === "member" && (sub === "set" || sub === "remove")) {
     const [slug, email, role] = rest;
-    const ws = store.workspace(slug ?? fail("member set SLUG EMAIL ROLE")) ?? fail(`no workspace ${slug}`);
-    const u = store.userByEmail(email ?? fail("missing EMAIL")) ?? fail(`no user ${email}`);
+    const ws = ctx.workspaces.get(slug ?? fail("member set SLUG EMAIL ROLE")) ?? fail(`no workspace ${slug}`);
+    const u = ctx.users.byEmail(email ?? fail("missing EMAIL")) ?? fail(`no user ${email}`);
     if (sub === "remove") {
-      store.removeMember(ws.id, u.id);
+      ctx.workspaces.removeMember(ws.id, u.id);
       return out({ removed: email }, `${email} removed from ${slug}.`);
     }
     if (!role || !ROLES.includes(role as Role)) fail(`ROLE must be one of ${ROLES.join(", ")}`);
-    store.setMember(ws.id, u.id, role as Role);
+    ctx.workspaces.setMember(ws.id, u.id, role as Role);
     return out({ workspace: slug, email, role }, `${email} is ${role} in ${slug}.`);
   }
 

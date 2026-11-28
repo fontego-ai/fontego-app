@@ -1,8 +1,12 @@
 // Who is calling. The rest of the server only sees a Principal and never knows where it came from.
-// Adapters: "local" (tokens created by the admin, stored hashed in the gate's database). Planned: OIDC, external
-// identity providers.
+// Adapters: "local" (tokens created on this server, stored hashed). Planned: OIDC and other identity providers.
 
-import type { Principal, Store } from "./db.ts";
+import type { Tokens } from "./accounts/tokens.ts";
+
+export interface Principal {
+  user: { id: number; email: string; name: string; isAdmin: boolean };
+  token: { id: number; label: string; kind: "person" | "agent" };
+}
 
 export interface IdentityProvider {
   readonly kind: string;
@@ -32,11 +36,11 @@ export function cookieToken(request: Request): string | null {
 export class LocalIdentity implements IdentityProvider {
   readonly kind = "local";
 
-  constructor(private readonly store: Store) {}
+  constructor(private readonly tokens: Tokens) {}
 
   async authenticate(request: Request): Promise<Principal | null> {
     const token = bearerToken(request) ?? cookieToken(request);
     if (!token) return null;
-    return this.store.principalForToken(token);
+    return this.tokens.principal(token);
   }
 }

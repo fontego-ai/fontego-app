@@ -15,7 +15,9 @@ sync, made so that each person works with their own agent. This repo is the serv
 - **Everything goes through the API** (`/v1`). The CLI, a future MCP server and the web app are all clients of it.
 - **Anything the web app can do, the CLI can do too.** A new action in the web app isn't done until `fontego` has it.
   The only exception is proving who you are (a password, an invitation, authorizing a machine), which stays in the
-  browser.
+  browser. Each route says how the CLI reaches it (`cli` in its declaration): a command declared right there, which
+  every CLI learns from `GET /v1/commands`; the built-in commands that use it (`sync`, `watch`...); or `exempt` with
+  the reason. `server/test/routes.test.ts` fails if a declared command doesn't fit its route.
 - **Permissions per workspace** (reader, editor, admin). Someone who isn't a member gets 404, not 403.
 - **Swappable storage** behind `RepoStore` (`server/src/storage/types.ts`). The gate is the only writer. Only `git.ts`
   runs `git`, always plumbing on bare repositories, never working copies.
@@ -25,10 +27,12 @@ sync, made so that each person works with their own agent. This repo is the serv
 
 | Path | What |
 |---|---|
-| `server/src/api.ts` | HTTP routes and access checks |
-| `server/src/changes.ts` | Change sets: whole files plus `baseHash`, merge, conflicts, write queue |
+| `server/src/http/` | `route.ts` (what a route declares), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the routes) |
+| `server/src/routes.ts` | Every route, in one list |
+| `server/src/<area>/` | One folder per area, each with its `routes.ts` and its data: `accounts/` (people, tokens, `/me`), `sessions/` (browser sessions, one-time links), `workspaces/` (workspaces and members), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, live events in `events.ts`), `audit/` (access and change logs), `system/` (index, health, commands) |
+| `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
+| `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
-| `server/src/db.ts` | The gate's SQLite: people, tokens (only their SHA-256), workspaces, members, logs |
 | `server/src/policy.ts` | Content rules that apply everywhere (size, secrets) |
 | `server/src/main.ts` | `fontego-server`: serve, init, user, token, workspace, member, doctor |
 | `server/src/web.ts` | Serves the web app, bundled on the first request |
@@ -48,6 +52,13 @@ FONTEGO_DATA_DIR=./data bun server/src/main.ts init you@example.org   # creates 
 FONTEGO_DATA_DIR=./data bun server/src/main.ts serve                  # http://127.0.0.1:8740
 docker compose up -d     # or: docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
 ```
+
+**Adding an endpoint:** declare it with `route()` in its area's `routes.ts` (path relative to `/v1`, `{name}` or
+`{+name}` for a file path; `access`: `public`, `user`, `serverAdmin` or `{ workspace: role }`; `query` and `body` as Zod
+schemas from `@fontego/core`, which also give the handler its types; and `cli`). The router does authentication,
+access and validation before the handler runs, and logs the call. Request schemas live in `core/src/schemas.ts`
+(in `fontego-cli`), so the server and the clients share them; take `z` from `@fontego/core`, never from `zod`
+directly, so there is one copy of Zod.
 
 - The tests never touch real data: `startTestServer()` (`server/test/helpers.ts`) runs everything in a temporary
   folder.

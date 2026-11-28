@@ -1,0 +1,146 @@
+// The router: finds the route for a request and does what every route needs, in this order — authentication, the
+// browser-session check, access, validation — then runs the handler and turns errors into JSON. Every call ends up
+// in the access log (unless the route opts out), and every answer carries the version of the CLI commands.
+
+import { COMMANDS_HEADER, roleAtLeast, type Role, type z } from "@fontego/core";
+import type { Context } from "../context.ts";
+import { ApiError, badRequest, forbidden, notFound } from "../errors.ts";
+import { bearerToken, cookieToken, type Principal } from "../identity.ts";
+import type { WorkspaceRow } from "../workspaces/workspaces.ts";
+import { commandsManifest } from "./manifest.ts";
+import { json, readJson } from "./respond.ts";
+import type { Route, ServerHandle } from "./route.ts";
+
+type Segment = { literal: string } | { param: string; rest: boolean };
+
+interface Compiled {
+  route: Route;
+  segments: Segment[];
+}
+
+function compile(route: Route): Compiled {
+  const segments = route.path
+    .split("/")
+    .filter(Boolean)
+    .map((s): Segment => {
+      const m = /^\{(\+?)([A-Za-z0-9_]+)\}$/.exec(s);
+      return m ? { param: m[2]!, rest: m[1] === "+" } : { literal: s };
+    });
+  return { route, segments };
+}
+
+function decode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw badRequest("invalid_path", "The URL has a badly encoded part.");
+  }
+}
+
+function match(c: Compiled, parts: string[]): Record<string, string> | null {
+  const params: Record<string, string> = {};
+  for (let i = 0; i < c.segments.length; i++) {
+    const s = c.segments[i]!;
+    const part = parts[i];
+    if (part === undefined) return null;
+    if ("literal" in s) {
+      if (part !== s.literal) return null;
+    } else if (s.rest) {
+      params[s.param] = parts.slice(i).map(decode).join("/");
+      return params;
+    } else params[s.param] = decode(part);
+  }
+  return parts.length === c.segments.length ? params : null;
+}
+
+/** Resolves the workspace and the caller's role. Non-members get 404, so a workspace's existence doesn't leak. */
+function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
+  const row = ctx.workspaces.get(slug);
+  const role: Role | null = row ? (me.user.isAdmin ? "admin" : ctx.workspaces.roleOf(row.id, me.user.id)) : null;
+  if (!row || !role) throw notFound(`No workspace "${slug}" for you.`, "List yours with GET /v1/workspaces (or `fontego workspaces`).");
+  if (!roleAtLeast(role, needed)) {
+    throw forbidden(`You are ${role} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
+  }
+  return { row, role };
+}
+
+function validate(schema: z.ZodType, value: unknown, code: string, where: string): unknown {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  const issues = r.error.issues.map((i: z.core.$ZodIssue) => ({ path: i.path.join("."), message: i.message }));
+  const first = issues[0]!;
+  throw badRequest(code, `${first.path ? `${where} ${first.path}` : where}: ${first.message}.`, "GET /v1 shows what each endpoint takes.", { issues });
+}
+
+export function createApi(ctx: Context, routes: Route[]) {
+  const compiled = routes.map(compile);
+  const version = commandsManifest(routes).version;
+
+  return async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
+    const url = new URL(req.url);
+    const parts = url.pathname.split("/").filter(Boolean);
+    const rest = parts.slice(1); // drop "v1"
+    let found: { route: Route; params: Record<string, string> } | null = null;
+    let me: Principal | null = null;
+    const logAs: { userId?: number; tokenId?: number } = {};
+    let status = 500;
+    try {
+      if (parts[0] !== "v1") throw notFound("The API lives under /v1.");
+      const allowed = new Set<string>();
+      for (const c of compiled) {
+        const params = match(c, rest);
+        if (!params) continue;
+        if (c.route.method === req.method) {
+          found = { route: c.route, params };
+          break;
+        }
+        allowed.add(c.route.method);
+      }
+      if (!found) {
+        if (allowed.size) {
+          throw new ApiError(405, "method_not_allowed", `${req.method} doesn't work on ${url.pathname}.`, `Use ${[...allowed].join(" or ")}.`);
+        }
+        throw notFound(`No route ${req.method} ${url.pathname}.`, "GET /v1 lists every endpoint.");
+      }
+      const { route: r, params } = found;
+
+      if (r.access !== "public") {
+        me = await ctx.identity.authenticate(req);
+        if (!me) throw new ApiError(401, "unauthenticated", "Missing or invalid token.", "Send Authorization: Bearer <token>. An admin gives you one.");
+        // A browser session rides on a cookie, so anything that changes data needs a header other sites can't send.
+        if (!bearerToken(req) && cookieToken(req) && !["GET", "HEAD"].includes(req.method) && req.headers.get("x-requested-with") !== "fontego-web") {
+          throw new ApiError(403, "csrf", "Missing X-Requested-With: fontego-web on a request made with the browser session.");
+        }
+        if (r.access === "serverAdmin" && !me.user.isAdmin) throw forbidden("Only a server admin can do this.");
+      }
+      const workspace = typeof r.access === "object" ? workspaceAccess(ctx, me!, params.workspace!, r.access.workspace) : undefined;
+      const query = r.query ? validate(r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
+      const body = r.body ? validate(r.body, await readJson(req), "invalid_body", "body") : undefined;
+
+      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, logAs } as never);
+      const res = out instanceof Response ? out : json(out, r.status ?? 200);
+      res.headers.set(COMMANDS_HEADER, version);
+      status = res.status;
+      return res;
+    } catch (e) {
+      if (e instanceof ApiError) {
+        status = e.status;
+        return json(e.body(), e.status, { [COMMANDS_HEADER]: version });
+      }
+      console.error(e);
+      status = 500;
+      return json(new ApiError(500, "internal", "Unexpected server error.").body(), 500, { [COMMANDS_HEADER]: version });
+    } finally {
+      if (found?.route.log !== false) {
+        ctx.audit.logAccess({
+          userId: me?.user.id ?? logAs.userId,
+          tokenId: me?.token.id ?? logAs.tokenId,
+          method: req.method,
+          route: found ? found.route.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
+          workspace: found?.params.workspace ?? (rest[0] === "workspaces" ? rest[1] : undefined),
+          status,
+        });
+      }
+    }
+  };
+}

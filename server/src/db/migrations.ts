@@ -1,0 +1,72 @@
+// The database's history, in order. A database at version N runs migrations N+1 and on, and its version is kept in
+// SQLite's user_version. Only add at the end: never edit or reorder a migration that has shipped.
+
+export const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE users (
+    id          INTEGER PRIMARY KEY,
+    email       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name        TEXT NOT NULL DEFAULT '',
+    is_admin    INTEGER NOT NULL DEFAULT 0,
+    disabled    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+  );
+  CREATE TABLE tokens (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hash         TEXT NOT NULL UNIQUE,            -- sha256 of the token; the token itself is never stored
+    label        TEXT NOT NULL DEFAULT '',
+    kind         TEXT NOT NULL DEFAULT 'person' CHECK (kind IN ('person', 'agent')),
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at   TEXT
+  );
+  CREATE TABLE workspaces (
+    id          INTEGER PRIMARY KEY,
+    slug        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT '',
+    node        TEXT NOT NULL DEFAULT 'local',      -- where the workspace lives; one node in v1
+    created_at  TEXT NOT NULL,
+    archived    INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE members (
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role         TEXT NOT NULL CHECK (role IN ('reader', 'editor', 'admin')),
+    PRIMARY KEY (workspace_id, user_id)
+  );
+  CREATE TABLE changes (                         -- who wrote each commit, whatever the commit's author says
+    id          INTEGER PRIMARY KEY,
+    workspace   TEXT NOT NULL,
+    commit_id   TEXT NOT NULL,
+    parent      TEXT,
+    user_id     INTEGER NOT NULL,
+    token_id    INTEGER NOT NULL,
+    client      TEXT NOT NULL DEFAULT '',
+    paths       TEXT NOT NULL,                    -- JSON
+    created_at  TEXT NOT NULL
+  );
+  CREATE TABLE access_log (
+    id          INTEGER PRIMARY KEY,
+    at          TEXT NOT NULL,
+    user_id     INTEGER,
+    token_id    INTEGER,
+    method      TEXT NOT NULL,
+    route       TEXT NOT NULL,
+    workspace   TEXT,
+    status      INTEGER NOT NULL
+  );
+  CREATE INDEX access_log_at ON access_log(at);
+  `,
+  `
+  CREATE TABLE login_codes (                     -- one-time codes that open a browser session (fontego open)
+    hash        TEXT PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT
+  );
+  `,
+];

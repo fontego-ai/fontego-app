@@ -150,9 +150,9 @@ describe("API", () => {
   });
 
   test("every call is in the access log", async () => {
-    const rows = s.ctx.store.db.query("SELECT COUNT(*) AS n FROM access_log WHERE workspace = 'team'").get() as { n: number };
+    const rows = s.ctx.db.query("SELECT COUNT(*) AS n FROM access_log WHERE workspace = 'team'").get() as { n: number };
     expect(rows.n).toBeGreaterThan(5);
-    const changes = s.ctx.store.db.query("SELECT COUNT(*) AS n FROM changes WHERE workspace = 'team'").get() as { n: number };
+    const changes = s.ctx.db.query("SELECT COUNT(*) AS n FROM changes WHERE workspace = 'team'").get() as { n: number };
     expect(changes.n).toBe(3);
   });
 });

@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { buildContext, startServer } from "../src/server.ts";
-import type { AppContext } from "../src/api.ts";
+import type { Context } from "../src/context.ts";
 
 export interface TestServer {
-  ctx: AppContext;
+  ctx: Context;
   url: string;
   adminToken: string;
   dir: string;
@@ -26,8 +26,8 @@ export function startTestServer(): TestServer {
   config.port = 0;
   const ctx = buildContext(config);
   const server = startServer(ctx);
-  const admin = ctx.store.createUser("admin@example.org", "Admin", true);
-  const adminToken = ctx.store.createToken(admin.id, "test", "person").token;
+  const admin = ctx.users.create("admin@example.org", "Admin", true);
+  const adminToken = ctx.tokens.create(admin.id, "test", "person").token;
   const url = `http://127.0.0.1:${server.port}`;
   return {
     ctx,
@@ -36,12 +36,12 @@ export function startTestServer(): TestServer {
     dir,
     stop() {
       server.stop(true);
-      ctx.store.close();
+      ctx.db.close();
       rmSync(dir, { recursive: true, force: true });
     },
     person(email, name = "") {
-      const u = ctx.store.createUser(email, name);
-      return { id: u.id, token: ctx.store.createToken(u.id, "test", "person").token };
+      const u = ctx.users.create(email, name);
+      return { id: u.id, token: ctx.tokens.create(u.id, "test", "person").token };
     },
     async call(token, method, path, body) {
       const res = await fetch(url + path, {

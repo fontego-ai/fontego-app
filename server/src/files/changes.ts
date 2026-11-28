@@ -1,26 +1,26 @@
 // Change sets: the one way to write. A client sends whole files plus the hash each edit started from; the
 // server checks them against the current head, merges text changed on both sides, and writes one commit.
-// All or nothing: if any file conflicts, nothing is written and the client gets the list.
+// All or nothing: if any file conflicts, nothing is written and the client gets the list. The shape of a change set
+// is checked by its schema (ChangeSetBody in core) before it gets here; this checks what it means.
 
 import {
   blobHash,
+  FILE_MODES,
   looksLikeText,
   normalizePath,
   PathError,
   type ChangeOp,
-  type ChangeSetRequest,
+  type ChangeSet,
   type ChangeSetResult,
   type Conflict,
-  type FileMode,
 } from "@fontego/core";
 import { posix } from "node:path";
-import { ApiError, badRequest } from "./errors.ts";
-import { mergeText } from "./git.ts";
-import { checkFile, type Policy } from "./policy.ts";
-import { StaleHeadError, type Entry, type RepoStore, type WriteChange } from "./storage/types.ts";
+import { ApiError, badRequest } from "../errors.ts";
+import { mergeText } from "../git.ts";
+import { checkFile, type Policy } from "../policy.ts";
+import { StaleHeadError, type Entry, type RepoStore, type WriteChange } from "../storage/types.ts";
 
-const MODES: readonly FileMode[] = ["100644", "100755", "120000"];
-const MAX_OPS = 1000;
+const MODES: readonly string[] = FILE_MODES;
 
 export interface Author {
   name: string;
@@ -77,31 +77,13 @@ function asPath(value: unknown, what: string): string {
   }
 }
 
-/** Validates the shape of a request coming from JSON. */
-export function parseChangeSet(body: unknown): ChangeSetRequest {
-  if (!body || typeof body !== "object") throw badRequest("invalid_body", "Send a JSON object with baseCommit, message and ops.");
-  const b = body as Record<string, unknown>;
-  if (!Array.isArray(b.ops) || b.ops.length === 0) throw badRequest("invalid_body", '"ops" must be a non-empty list.');
-  if (b.ops.length > MAX_OPS) throw badRequest("too_many_ops", `A change set holds at most ${MAX_OPS} operations.`, "Split it in several.");
-  if (b.baseCommit !== null && b.baseCommit !== undefined && typeof b.baseCommit !== "string") {
-    throw badRequest("invalid_body", '"baseCommit" must be a commit id or null.');
-  }
-  const message = typeof b.message === "string" ? b.message.slice(0, 10_000) : "";
-  return {
-    baseCommit: (b.baseCommit as string | null | undefined) ?? null,
-    message,
-    ops: b.ops as ChangeOp[],
-    client: typeof b.client === "string" ? b.client.slice(0, 40) : undefined,
-  };
-}
-
 interface Plan {
   changes: Map<string, WriteChange>;
   conflicts: Conflict[];
   merged: Set<string>;
 }
 
-async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSetRequest, policy: Policy): Promise<Plan> {
+async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy): Promise<Plan> {
   const changes = new Map<string, WriteChange>();
   const conflicts: Conflict[] = [];
   const merged = new Set<string>();
@@ -241,7 +223,7 @@ export async function applyChangeSet(
   store: RepoStore,
   queue: WriteQueue,
   ws: string,
-  req: ChangeSetRequest,
+  req: ChangeSet,
   author: Author,
   trailers: Record<string, string>,
   policy: Policy,

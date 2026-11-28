@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { blobHash, type ChangeSetRequest } from "@fontego/core";
-import { applyChangeSet, WriteQueue } from "../src/changes.ts";
+import { blobHash, type ChangeSet } from "@fontego/core";
+import { applyChangeSet, WriteQueue } from "../src/files/changes.ts";
 import { ApiError } from "../src/errors.ts";
 import { DEFAULT_POLICY } from "../src/policy.ts";
 import { GitDiskStore } from "../src/storage/git-disk.ts";
@@ -14,7 +14,7 @@ const author = { name: "Ana", email: "ana@example.org" };
 const h = (s: string) => blobHash(new TextEncoder().encode(s));
 const WS = "w";
 
-const apply = (req: Omit<ChangeSetRequest, "message"> & { message?: string }) =>
+const apply = (req: Omit<ChangeSet, "message"> & { message?: string }) =>
   applyChangeSet(store, queue, WS, { message: "test", ...req }, author, { Client: "test" }, DEFAULT_POLICY);
 
 async function read(path: string): Promise<string | null> {

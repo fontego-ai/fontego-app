@@ -5,7 +5,11 @@
 FROM oven/bun:1.3.14-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/fontego-app
+# core's own dependencies (zod) resolve from where its files are, in fontego-cli, so they are installed there first.
+COPY --from=fontego-cli package.json bun.lock /src/fontego-cli/
 COPY --from=fontego-cli core/package.json /src/fontego-cli/core/
+COPY --from=fontego-cli cli/package.json /src/fontego-cli/cli/
+RUN cd /src/fontego-cli && bun install --production --frozen-lockfile
 RUN ln -s ../fontego-cli/core core
 COPY package.json bun.lock ./
 COPY server/package.json server/
