@@ -32,6 +32,10 @@ time: a `fontego sync` while a `watch` runs there is refused (the watch keeps it
 or `clone`s into one folder, the second finds it taken. A lock left by a process that crashed is taken over by the
 next one.
 
+`watch` listens only to what can sync. A folder the [ignore rules](#ignore-rules) leave out, such as `node_modules` or
+a code repository inside the workspace's folder, costs it nothing: on Linux, where every folder watched takes one of
+the watches each person's programs share (`fs.inotify.max_user_watches`), it watches only the folders it syncs.
+
 Each sync sends whole files together with the version each one started from, so nothing is overwritten by accident.
 If someone changed the same file meanwhile, the server merges the text when the edits don't touch the same lines.
 
