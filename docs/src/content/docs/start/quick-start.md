@@ -24,7 +24,9 @@ cd fontego-app
 docker compose up -d --wait
 ```
 
-It listens on `http://localhost:8740`, only on this machine. The data lives in a Docker volume.
+It listens on `http://localhost:8740`, only on this machine. The data lives in a Docker volume. The install is the
+Compose project `fontego-app`, after its folder; if this machine already runs another Fontego, see
+[Two on one machine](/self-hosting/install/#two-on-one-machine) first.
 
 ## 3. Set it up
 
@@ -35,7 +37,8 @@ docker compose exec server fontego-server init you@example.org --workspace notes
 ```
 
 It prints a link to choose your password: open it, and you are in the web app. Running it again changes nothing that
-is already there. With `--token` it also prints a token for scripts and CI ([Tokens](/guides/tokens/)).
+is already there, but prints a new link while you have no password, and the one before stops working. With `--token`
+it also prints a token for scripts and CI ([Tokens](/guides/tokens/)).
 
 ## 4. Install the CLI
 
@@ -72,4 +75,4 @@ Or leave `fontego watch` running, and it syncs seconds after every edit.
 - [Install it for real](/self-hosting/install/), behind HTTPS, and [what production needs](/self-hosting/production/).
 - [Synced folders](/guides/sync/) and [using Fontego from an agent](/guides/agents/).
 
-To take the test install down, with its data: `docker compose down -v`.
+To take the test install down, with its data and its image: `docker compose down -v --rmi all`, in `fontego-app`.

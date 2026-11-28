@@ -138,7 +138,10 @@ export async function runInit(ctx: Context, plan: InitPlan): Promise<InitReport>
   } else if (!user.is_admin) {
     throw new ApiError(409, "not_admin", `${email} has an account here but isn't a server admin.`, "Make them one with `fontego admin users grant-admin`, or run init with an admin's address.");
   }
+  // While the admin has no password, each run gives a link: the one printed before can't be shown again (only its hash
+  // is kept), so a new one takes its place.
   const link = user.password_hash ? null : ctx.accounts.manualLink(user.email);
+  if (link && !created) notes.push(`A new link to choose ${email}'s password: the one printed before no longer works.`);
   let token: { token: string; expiresAt: string } | undefined;
   if (plan.token) {
     if (created) token = ctx.tokens.issue(user.id, { name: "made by fontego-server init", all: true, access: "write" }, null);

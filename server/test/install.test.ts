@@ -40,8 +40,12 @@ describe("fontego-server init", () => {
     expect(again.admin.created).toBe(false);
     expect(again.token).toBeUndefined();
     expect(again.setupLink).toStartWith("https://"); // still no password: a new link
+    expect(again.setupLink).not.toBe(r.setupLink);
     expect(again.workspace).toMatchObject({ slug: "notes", created: false, head: r.workspace.head });
     expect(again.notes.join(" ")).toContain("already exists");
+    // It says so: the first link stopped working
+    expect(again.notes).toContain("A new link to choose ana@example.org's password: the one printed before no longer works.");
+    expect(run("init", "ana@example.org").out).toContain("Note: A new link to choose ana@example.org's password: the one printed before no longer works.");
 
     const other = run("init", "bea@example.org", "--json");
     expect(other.code).toBe(1);
@@ -129,11 +133,91 @@ describe("fontego-server doctor", () => {
       expect(folder).toMatchObject({ status: "fail", hint: expect.stringContaining("chmod 700") });
       chmodSync(s.dir, 0o700);
 
-      const away = await runDoctor({ ...config, publicUrl: "http://fontego.invalid" });
+      const away = await runDoctor({ ...config, port: Number(new URL(s.url).port), publicUrl: "http://fontego.invalid" }, { container: false });
       expect(away.ok).toBe(false);
       expect(Object.fromEntries(away.checks.map((c) => [c.check, c.status]))).toMatchObject({ "public URL": "fail", HTTPS: "fail" });
+      expect(away.checks.find((c) => c.check === "public URL")!.hint).toBe(`Do DNS and the proxy point that address at port ${new URL(s.url).port} of this machine?`);
     } finally {
       s.stop();
     }
+  });
+
+  /** A port of this machine where nothing listens */
+  const closedPort = () => {
+    const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const port = l.port;
+    l.stop(true);
+    return port;
+  };
+
+  test("in a container, a public URL on the machine's loopback is compared with where Docker publishes the port", async () => {
+    const s = startTestServer();
+    try {
+      // As in Docker: the server answers on its own port inside, and the machine publishes another one
+      const port = Number(new URL(s.url).port);
+      const base = { ...s.ctx.config, host: "0.0.0.0", port, publicUrl: "http://127.0.0.1:18740" };
+      const check = async (published: string | null, more: Partial<typeof base> = {}) =>
+        (await runDoctor({ ...base, ...more, published }, { container: true })).checks.find((c) => c.check === "public URL")!;
+
+      // The case of the recorded deploy: FONTEGO_BIND=127.0.0.1:18740, FONTEGO_PUBLIC_URL=http://127.0.0.1:18740
+      const fine = await check("127.0.0.1:18740");
+      expect(fine).toMatchObject({ status: "warn", hint: expect.stringContaining("FONTEGO_PUBLIC_URL") });
+      expect(fine.detail).toBe(`http://127.0.0.1:18740 is only on this machine: Docker publishes the server there (FONTEGO_BIND), and inside the container it answers on port ${port}`);
+      expect((await check("0.0.0.0:18740")).status).toBe("warn");
+      expect((await check("[::1]:18740", { publicUrl: "http://localhost:18740" })).status).toBe("warn");
+      expect((await runDoctor({ ...base, published: "127.0.0.1:18740" }, { container: true })).ok).toBe(true);
+
+      // They don't agree: what to change, and where
+      const apart = await check("127.0.0.1:8740");
+      expect(apart).toMatchObject({ status: "fail", detail: "http://127.0.0.1:18740 is 127.0.0.1 port 18740 of the machine, but Docker publishes the server at 127.0.0.1:8740 (FONTEGO_BIND)" });
+      expect(apart.hint).toContain("FONTEGO_BIND=127.0.0.1:18740, or FONTEGO_PUBLIC_URL=http://127.0.0.1:8740");
+      expect((await check("192.168.1.5:18740")).status).toBe("fail");
+      // Even when the public URL happens to be the port inside: the machine doesn't publish it there
+      expect((await check("127.0.0.1:18740", { publicUrl: `http://localhost:${port}` })).status).toBe("fail");
+
+      // Started without compose (docker run): it can't tell, and says how to check from the machine
+      const unknown = await check(null);
+      expect(unknown).toMatchObject({ status: "warn", hint: expect.stringContaining("curl http://127.0.0.1:18740/v1/health") });
+
+      // The server itself doesn't answer
+      const down = await check("127.0.0.1:18740", { port: closedPort() });
+      expect(down).toMatchObject({ status: "fail", hint: expect.stringContaining("docker compose logs server") });
+
+      // A public address that doesn't answer: where DNS and the proxy should lead, outside the container
+      const outside = await check("127.0.0.1:18740", { publicUrl: "https://fontego.invalid" });
+      expect(outside).toMatchObject({ status: "fail", hint: "Do DNS and the proxy point that address at 127.0.0.1:18740 on the machine that runs Docker (FONTEGO_BIND)?" });
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("outside a container, a public URL nothing answers at says whether the server is down or listens elsewhere", async () => {
+    const s = startTestServer();
+    try {
+      const port = Number(new URL(s.url).port);
+      const elsewhere = `http://127.0.0.1:${closedPort()}`;
+      const check = async (more: Partial<typeof s.ctx.config>) =>
+        (await runDoctor({ ...s.ctx.config, host: "127.0.0.1", port, publicUrl: elsewhere, published: null, ...more }, { container: false })).checks.find((c) => c.check === "public URL")!;
+      const listens = await check({});
+      expect(listens.status).toBe("fail");
+      expect(listens.detail).toContain(`the server answers at http://127.0.0.1:${port}`);
+      expect(listens.hint).toContain(`FONTEGO_PUBLIC_URL (or publicUrl) to http://127.0.0.1:${port}`);
+      const down = await check({ port: closedPort() });
+      expect(down).toMatchObject({ status: "fail", hint: "Is the server running (fontego-server serve)?" });
+    } finally {
+      s.stop();
+    }
+  });
+});
+
+describe("the config", () => {
+  test("FONTEGO_BIND, as compose.yaml passes it, is where Docker publishes the port; doctor reads it", async () => {
+    const { publishedAt } = await import("../src/install/doctor.ts");
+    expect(loadConfig({ FONTEGO_BIND: " 127.0.0.1:18740 " }).published).toBe("127.0.0.1:18740");
+    expect(loadConfig({}).published).toBeNull();
+    expect(publishedAt("127.0.0.1:18740")).toEqual({ raw: "127.0.0.1:18740", host: "127.0.0.1", port: 18740 });
+    expect(publishedAt("8740")).toEqual({ raw: "8740", host: "", port: 8740 });
+    expect(publishedAt("[::1]:8740")).toEqual({ raw: "[::1]:8740", host: "[::1]", port: 8740 });
+    for (const bad of ["", "nope", "127.0.0.1:99999", "127.0.0.1:"]) expect(publishedAt(bad)).toBeNull();
   });
 });

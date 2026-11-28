@@ -8,11 +8,19 @@ the accounts and the logs. It needs git 2.38 or newer, which the container alrea
 
 ## In Docker
 
-From a checkout of `fontego-app` with `fontego-cli` next to it (the image takes `@fontego/core` from there):
+The image builds from two repositories side by side: `fontego-app`, the server, and `fontego-cli`, which holds
+`@fontego/core`, the contract the server shares with every client:
 
 ```sh
+git clone https://github.com/fontego-ai/fontego-app.git
+git clone https://github.com/fontego-ai/fontego-cli.git
+cd fontego-app
 docker compose up -d --wait
 ```
+
+Use the `main` of both, or, for a release `vX.Y.Z` of `fontego-app`, the `fontego-cli` commit its `fontego-cli.ref`
+names: the one that release was tested and its image built with. Between releases that file still names the last
+release's pair, not `main`'s.
 
 `compose.yaml` runs the container locked down: it writes only to its data volume and to `/tmp`, holds no Linux
 capabilities, can't gain privileges, and has a ceiling of memory, CPU and processes, so whatever happens inside stays
@@ -22,10 +30,12 @@ These variables, in the environment or in a `.env` file next to `compose.yaml`, 
 
 | Variable | Default | |
 |---|---|---|
-| `FONTEGO_BIND` | `127.0.0.1:8740` | Where the port is published. Keep it on `127.0.0.1` and put a proxy with HTTPS in front |
-| `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use |
+| `FONTEGO_BIND` | `127.0.0.1:8740` | Where the port is published on the machine. Keep it on `127.0.0.1` and put a proxy with HTTPS in front |
+| `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use, the one their browser opens; it goes in every link the server sends |
+| `FONTEGO_PORT` | `8740` | The port inside the container. You don't need to change it: the machine's port is `FONTEGO_BIND`'s |
 | `FONTEGO_MEMORY` | `1g` | Memory limit; raise it for big workspaces |
 | `FONTEGO_CPUS` | `1.0` | CPU limit |
+| `COMPOSE_PROJECT_NAME` | the folder's name | Which install this is, below |
 
 Mail, a config file and backups go in its `environment` section; `compose.yaml` has each one commented. Without
 Compose:
@@ -33,6 +43,43 @@ Compose:
 ```sh
 docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
 ```
+
+### Two on one machine
+
+Each install is a Compose project named after the folder of its `compose.yaml` (`fontego-app` for a plain clone), with
+its own container, data volume and image (`fontego-server:<project>`). Every `docker compose` command run in that
+folder goes to that install, and `docker compose ls -a` lists the projects on the machine with the folder of each.
+
+A second install on a machine that already runs one needs its own name and its own port, in the `.env` next to its
+`compose.yaml`:
+
+```sh
+COMPOSE_PROJECT_NAME=fontego-staging
+FONTEGO_BIND=127.0.0.1:8741
+FONTEGO_PUBLIC_URL=http://127.0.0.1:8741
+```
+
+Two folders with the same name and no `COMPOSE_PROJECT_NAME` are the same project: the second `docker compose up`
+would replace the first one's container with its own (Compose says `Recreate`), and its `down -v` would delete the
+first one's data. Check `docker compose ls -a` before the first `up` on a machine that isn't new.
+
+### Before it has a domain
+
+On a remote machine, keep the port on `127.0.0.1` and reach it through an SSH tunnel, with the same port on both ends,
+so the address is the same for the server and for your browser:
+
+```sh
+# On the server, in the .env next to compose.yaml
+FONTEGO_BIND=127.0.0.1:8740
+FONTEGO_PUBLIC_URL=http://127.0.0.1:8740
+
+# On your computer, while you try it
+ssh -N -L 8740:127.0.0.1:8740 you@your-server
+```
+
+Then `http://127.0.0.1:8740` is that server, in your browser and for `fontego login`. `FONTEGO_PUBLIC_URL` must be the
+address your browser uses, because it goes in the links `init` prints and the invitations send, and in the CLI's
+sign-in. When the server has a domain, set it to its `https://` address ([Production](/self-hosting/production/)).
 
 ## From source
 
@@ -73,7 +120,8 @@ fontego-server init you@example.org --display-name "Our team" --workspace notes 
   describe it; the icon and the tags, left out, are the template's ([Templates](/admin/templates/)).
 
 Each option has its key in the `[init]` table of the config file, so one file can describe a whole install; options on
-the command line win. Running `init` again changes nothing that is already there.
+the command line win. Running `init` again changes nothing that is already there, with one exception: while the admin
+has no password, it prints a new link to choose one, and the link printed before stops working (`init` says so).
 
 Every file brought in goes through the checks of any write (secrets, size, rejected paths) and the ignore rules the
 source carries (its `.fontegoignore` files). What is left out is listed. A failed import leaves no workspace behind.
@@ -84,7 +132,12 @@ In Docker, run it inside the container:
 
 ```sh
 docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
+docker compose exec server fontego-server doctor
 ```
+
+In a container, `127.0.0.1` is the container itself, so `doctor` can't open a public URL on the machine's own address:
+it checks that the server answers inside and that the public URL's port is the one `FONTEGO_BIND` publishes, and says
+which to change when they don't agree.
 
 ## Then
 

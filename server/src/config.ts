@@ -30,6 +30,12 @@ export interface Config {
   port: number;
   /** Public URL clients use, e.g. https://context.example.org (for messages and links) */
   publicUrl: string;
+  /**
+   * In Docker, where the machine publishes the server's port (`FONTEGO_BIND`, which compose.yaml passes into the
+   * container: "127.0.0.1:8740"); null elsewhere. Only doctor reads it: from inside a container, 127.0.0.1 is the
+   * container, so a public URL on the machine's loopback can't be fetched, only compared with this.
+   */
+  published: string | null;
   storage: StorageConfig;
   identity: IdentityConfig;
   policy: Policy;
@@ -148,6 +154,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port,
     // Listening on every interface (0.0.0.0, as in the container) is no address to open: localhost is.
     publicUrl: String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`),
+    published: env.FONTEGO_BIND?.trim() || null,
     storage: { type: "disk" },
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },

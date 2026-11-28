@@ -20,7 +20,10 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/fontego-try-XXXXXX")
 PORT=$("$BUN" -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true)')
 URL="http://127.0.0.1:$PORT"
 
-export FONTEGO_PORT=$PORT FONTEGO_BIND=127.0.0.1:$PORT FONTEGO_PUBLIC_URL=$URL
+# As the install guide has it: the machine's port in FONTEGO_BIND and the public URL, while inside the container the
+# server keeps its 8740 (FONTEGO_PORT stays out, so doctor has to tell the two apart).
+export FONTEGO_BIND=127.0.0.1:$PORT FONTEGO_PUBLIC_URL=$URL
+unset FONTEGO_PORT
 compose() { docker compose -f "$APP/compose.yaml" -p "$PROJECT" "$@"; }
 fontego() {
   XDG_CONFIG_HOME=$WORK/config XDG_CACHE_HOME=$WORK/cache FONTEGO_CREDENTIAL_STORE=file FONTEGO_BROWSER=none \
@@ -34,6 +37,8 @@ cleanup() {
     echo "Left running: $URL (compose project $PROJECT; take it down with: docker compose -p $PROJECT down -v)"
   else
     compose down -v --remove-orphans >/dev/null 2>&1 || true
+    # The image this run built, by its exact name (compose.yaml names it after the project): no other is touched
+    docker image rm "fontego-server:$PROJECT" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
   exit $code
@@ -73,9 +78,15 @@ echo "Written from the try-docker script." >"$WORK/notes/from-docker.md"
 [[ $(fontego cat notes from-docker.md) == "Written from the try-docker script." ]] || fail "the change isn't on the server"
 [[ $(curl -fsS "$URL/v1/health" | json d.name) == "Try Fontego" ]] || fail "the visible name"
 
-step "doctor: it works (what production still needs is listed)"
+step "doctor: it works (what production still needs is listed), with the port inside the container not the machine's"
 compose exec -T server fontego-server doctor --json >"$WORK/doctor.json" || true
 [[ $(json d.ok <"$WORK/doctor.json") == true ]] || { compose exec -T server fontego-server doctor; fail "doctor"; }
+[[ $(json 'd.checks.find((c) => c.check === "public URL").detail' <"$WORK/doctor.json") == *"Docker publishes the server there"* ]] ||
+  fail "doctor didn't compare the public URL with FONTEGO_BIND"
+# A public URL on another port of the machine than the one Docker publishes: doctor fails, and says which to change
+compose exec -T -e FONTEGO_PUBLIC_URL=http://127.0.0.1:1 server fontego-server doctor --json >"$WORK/apart.json" || true
+[[ $(json 'd.checks.find((c) => c.check === "public URL").hint' <"$WORK/apart.json") == *"FONTEGO_BIND=127.0.0.1:1,"* ]] ||
+  { cat "$WORK/apart.json"; fail "doctor with a public URL Docker doesn't publish"; }
 json 'd.checks.filter((c) => c.status !== "ok").map((c) => `        ${c.status}: ${c.check}: ${c.detail}`).join("\n")' <"$WORK/doctor.json"
 
 step "done: from an empty volume to a synced change"

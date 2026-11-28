@@ -46,6 +46,53 @@ function isLocalHost(host: string): boolean {
   return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127\./.test(h) || h === "0.0.0.0";
 }
 
+/** The same interface, as far as reaching a published port goes: every interface reaches the loopback too. */
+function sameInterface(published: string, host: string): boolean {
+  const p = published.replace(/^\[|\]$/g, "").toLowerCase();
+  if (p === "" || p === "0.0.0.0" || p === "::") return true;
+  return isLocalHost(p) && isLocalHost(host) ? true : p === host.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+const urlPort = (u: URL) => Number(u.port || (u.protocol === "https:" ? 443 : 80));
+
+/**
+ * Where Docker publishes the server's port on its machine, as compose.yaml passes it (FONTEGO_BIND: "127.0.0.1:8740",
+ * "8740", "[::1]:8740"). Null when it isn't known or doesn't read as an address.
+ */
+export function publishedAt(raw: string | null): { raw: string; host: string; port: number } | null {
+  const m = raw ? /^(?:(\[[^\]]*\]|[^:]*):)?(\d{1,5})$/.exec(raw.trim()) : null;
+  const port = m ? Number(m[2]) : 0;
+  return m && port > 0 && port <= 65535 ? { raw: raw!.trim(), host: m[1] ?? "", port } : null;
+}
+
+/** Whether doctor runs in a container: compose.yaml says where it publishes the port, or Docker or Podman left their mark. */
+function inContainer(config: Config): boolean {
+  return config.published !== null || existsSync("/.dockerenv") || existsSync("/run/.containerenv");
+}
+
+/** The server as seen from its own machine: where it listens, through the loopback when it listens on every interface. */
+function ownUrl(config: Config): string {
+  const h = config.host.replace(/^\[|\]$/g, "");
+  const host = h === "0.0.0.0" || h === "" ? "127.0.0.1" : h === "::" ? "[::1]" : h.includes(":") ? `[${h}]` : h;
+  return `http://${host}:${config.port}`;
+}
+
+type Health = { kind: "same" } | { kind: "other"; name: string; version: string } | { kind: "status"; status: number } | { kind: "none"; cause: string };
+
+/** Who answers Fontego's health check at an address: this server, another one, something else, or nothing. */
+async function health(base: string | URL, name: string): Promise<Health> {
+  try {
+    const res = await fetch(new URL("/v1/health", base), { signal: AbortSignal.timeout(8000), redirect: "manual" });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; version?: string; name?: string } | null;
+    if (!res.ok || !body?.ok) return { kind: "status", status: res.status };
+    return body.version === VERSION && body.name === name ? { kind: "same" } : { kind: "other", name: body.name ?? "?", version: body.version ?? "" };
+  } catch (e) {
+    return { kind: "none", cause: (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code ?? (e as Error).message };
+  }
+}
+
+const whatAnswers = (h: Health) => (h.kind === "none" ? h.cause : h.kind === "status" ? `it answers ${h.status}` : h.kind === "other" ? `another server answers, ${h.name} ${h.version}` : "it answers");
+
 /** The certificate a server shows, and whether this machine trusts it. */
 function peerCertificate(host: string, port: number): Promise<{ authorized: boolean; error?: string; cert: PeerCertificate }> {
   return new Promise((resolve, reject) => {
@@ -64,7 +111,11 @@ function peerCertificate(host: string, port: number): Promise<{ authorized: bool
 
 const days = (ms: number) => Math.floor(ms / 86_400_000);
 
-export async function runDoctor(config: Config, opts: { mailTo?: string; transport?: TransportFactory } = {}): Promise<DoctorReport> {
+export async function runDoctor(
+  config: Config,
+  /** `container`: whether it runs in one, when the test says (else it looks: FONTEGO_BIND, /.dockerenv, /run/.containerenv) */
+  opts: { mailTo?: string; transport?: TransportFactory; container?: boolean } = {},
+): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
   const add = (check: string, status: CheckStatus, detail: string, hint?: string) => checks.push({ check, status, ok: status === "ok", detail, ...(hint ? { hint } : {}) });
 
@@ -180,23 +231,54 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
     // The public URL: something answers there, and it is this server.
     const url = new URL(config.publicUrl);
     const local = isLocalHost(url.hostname);
-    try {
-      const res = await fetch(new URL("/v1/health", url), { signal: AbortSignal.timeout(8000), redirect: "manual" });
-      const body = (await res.json().catch(() => null)) as { ok?: boolean; version?: string; name?: string } | null;
-      if (res.ok && body?.ok) {
-        const same = body.version === VERSION && body.name === ctx.settings.displayName();
+    const name = ctx.settings.displayName();
+    const inside = opts.container ?? inContainer(config);
+    const published = publishedAt(config.published);
+    const where = local ? ", but only on this machine" : "";
+    const localHint = "Set FONTEGO_PUBLIC_URL (or publicUrl) to the address people and their CLIs will use.";
+    if (inside && local) {
+      // In a container, 127.0.0.1 is the container itself, not the machine the public URL means: ask the server here,
+      // and compare the public URL with where Docker publishes its port.
+      const self = await health(ownUrl(config), name);
+      const port = urlPort(url);
+      if (self.kind !== "same") {
+        add("public URL", "fail", `the server doesn't answer inside its container, on port ${config.port} (${whatAnswers(self)})`, "Is it running? docker compose ps and docker compose logs server say.");
+      } else if (!published) {
         add(
           "public URL",
-          same ? (local ? "warn" : "ok") : "warn",
-          same
-            ? `${config.publicUrl} answers${local ? ", but only on this machine" : ""}`
-            : `${config.publicUrl} answers, but as another server (${body.name ?? "?"} ${body.version ?? ""})`,
-          same ? (local ? "Set FONTEGO_PUBLIC_URL (or publicUrl) to the address people and their CLIs will use." : undefined) : "Check that the proxy sends that address to this server.",
+          "warn",
+          `${config.publicUrl} is the machine's address, which can't be reached from inside this container; the server answers inside, on port ${config.port}`,
+          `Check it from the machine: curl ${new URL("/v1/health", url)}. ${localHint}`,
         );
-      } else add("public URL", "fail", `${config.publicUrl} answers ${res.status}, not Fontego's health check`, "Check the proxy: it must pass every path to the server.");
-    } catch (e) {
-      const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code ?? (e as Error).message;
-      add("public URL", "fail", `nothing answers at ${config.publicUrl} (${cause})`, `Is the server running (fontego-server serve), and do DNS and the proxy point that address at ${config.host}:${config.port}?`);
+      } else if (published.port !== port || !sameInterface(published.host, url.hostname)) {
+        add(
+          "public URL",
+          "fail",
+          `${config.publicUrl} is ${url.hostname} port ${port} of the machine, but Docker publishes the server at ${published.raw} (FONTEGO_BIND)`,
+          `Make them agree in the .env next to compose.yaml (FONTEGO_BIND=127.0.0.1:${port}, or FONTEGO_PUBLIC_URL=http://127.0.0.1:${published.port}), then docker compose up -d.`,
+        );
+      } else {
+        add("public URL", "warn", `${config.publicUrl} is only on this machine: Docker publishes the server there (FONTEGO_BIND), and inside the container it answers on port ${config.port}`, localHint);
+      }
+    } else {
+      const at = await health(url, name);
+      if (at.kind === "same") add("public URL", local ? "warn" : "ok", `${config.publicUrl} answers${where}`, local ? localHint : undefined);
+      else if (at.kind === "other") add("public URL", "warn", `${config.publicUrl} answers, but as another server (${at.name} ${at.version})`, "Check that the proxy sends that address to this server.");
+      else if (at.kind === "status") add("public URL", "fail", `${config.publicUrl} answers ${at.status}, not Fontego's health check`, "Check the proxy: it must pass every path to the server.");
+      else {
+        // Nothing there: whether the server answers where it listens says if it is down or the address leads elsewhere.
+        const running = (await health(ownUrl(config), name)).kind === "same";
+        const listens = inside
+          ? published
+            ? `${published.raw} on the machine that runs Docker (FONTEGO_BIND)`
+            : "the port Docker publishes on the machine that runs it (FONTEGO_BIND)"
+          : `port ${config.port} of this machine`;
+        const detail = `nothing answers at ${config.publicUrl} (${at.cause})`;
+        if (!running) add("public URL", "fail", `${detail}, nor the server itself on port ${config.port}`, inside ? "Is it running? docker compose ps and docker compose logs server say." : "Is the server running (fontego-server serve)?");
+        else if (local) {
+          add("public URL", "fail", `${detail}; the server answers at ${ownUrl(config)}`, `Set FONTEGO_PUBLIC_URL (or publicUrl) to http://127.0.0.1:${config.port}, or pass ${config.publicUrl} to it.`);
+        } else add("public URL", "fail", `${detail}; the server itself answers`, `Do DNS and the proxy point that address at ${listens}?`);
+      }
     }
 
     // HTTPS
