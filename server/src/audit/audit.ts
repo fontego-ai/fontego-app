@@ -18,10 +18,11 @@ const ids = (c: AuditCredential | undefined): [number | null, number | null] =>
 export class Audit {
   constructor(private readonly db: Database) {}
 
-  recordChange(c: { workspace: string; commit: string; parent: string | null; userId: number; by: Credential; agent?: string | null; client: string; paths: unknown }) {
+  /** Who wrote a commit. `by` is null for what `fontego-server` writes on the server itself (an import at install). */
+  recordChange(c: { workspace: string; commit: string; parent: string | null; userId: number; by: Credential | null; agent?: string | null; client: string; paths: unknown }) {
     this.db
       .query("INSERT INTO changes (workspace, commit_id, parent, user_id, token_id, session_id, agent, client, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(c.workspace, c.commit, c.parent, c.userId, ...ids(c.by), c.agent ?? null, c.client, JSON.stringify(c.paths), now());
+      .run(c.workspace, c.commit, c.parent, c.userId, ...ids(c.by ?? undefined), c.agent ?? null, c.client, JSON.stringify(c.paths), now());
   }
 
   logAccess(a: { userId?: number; by?: Credential | AuditCredential; agent?: string | null; method: string; route: string; workspace?: string; status: number }) {

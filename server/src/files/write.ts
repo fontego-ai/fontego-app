@@ -9,7 +9,7 @@ import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { applyChangeSet } from "./changes.ts";
 
 /** The commit trailer that says how the writer signed in: "Session: cli joel-laptop" or "Token: ci (agent)". */
-const credentialTrailer = (c: Credential): Record<string, string> =>
+export const credentialTrailer = (c: Credential): Record<string, string> =>
   c.type === "session" ? { Session: `${c.kind} ${c.label}`.trim() } : { Token: `${c.label || c.id} (${c.kind})` };
 
 export async function writeChanges(
@@ -32,17 +32,41 @@ export async function writeChanges(
     ctx.pathRules.guard(workspace.row, workspace.role),
   );
   if (result.status === "committed") {
-    ctx.audit.recordChange({ workspace: slug, commit: result.commit, parent: result.parent, userId: me.user.id, by: me.credential, agent, client, paths: result.changes });
-    ctx.bus.publish({
-      type: "commit",
-      workspace: slug,
-      commit: result.commit,
-      parent: result.parent,
-      author: { name: me.user.name, email: me.user.email },
-      client,
-      changes: result.changes.map(({ status, path }) => ({ status, path })),
-      at: new Date().toISOString(),
-    });
+    recordCommit(ctx, slug, result.commit, result.parent, result.changes, { user: me.user, by: me.credential, client, agent });
   }
   return result;
+}
+
+/** Who writes, for the change log: the person, how they signed in (null on the server itself) and from where. */
+export interface Writer {
+  user: { id: number; name: string; email: string };
+  by: Credential | null;
+  client: string;
+  agent: string | null;
+}
+
+/**
+ * After a commit: the change log notes who wrote it, and the live event tells everyone's copies to sync. Change sets
+ * come here through writeChanges; an import into a new workspace (workspaces/import.ts), whose files went through
+ * the same checks (checkWrite in changes.ts), comes directly.
+ */
+export function recordCommit(
+  ctx: Context,
+  slug: string,
+  commit: string,
+  parent: string | null,
+  changes: Array<{ status: "put" | "delete"; path: string }>,
+  who: Writer,
+) {
+  ctx.audit.recordChange({ workspace: slug, commit, parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: changes });
+  ctx.bus.publish({
+    type: "commit",
+    workspace: slug,
+    commit,
+    parent,
+    author: { name: who.user.name, email: who.user.email },
+    client: who.client,
+    changes: changes.map(({ status, path }) => ({ status, path })),
+    at: new Date().toISOString(),
+  });
 }

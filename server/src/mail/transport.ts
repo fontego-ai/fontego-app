@@ -11,6 +11,8 @@ export interface OutgoingMail {
 
 export interface MailTransport {
   send(mail: OutgoingMail): Promise<void>;
+  /** Connects and signs in without sending anything (fontego-server doctor); a test transport may have none */
+  verify?(): Promise<void>;
   close(): void;
 }
 
@@ -30,6 +32,9 @@ export const smtpTransport: TransportFactory = (s) => {
   return {
     async send(m) {
       await t.sendMail({ from: s.from, to: m.to, subject: m.subject, text: m.text });
+    },
+    async verify() {
+      await t.verify();
     },
     close() {
       t.close();

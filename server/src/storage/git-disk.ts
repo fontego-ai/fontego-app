@@ -1,12 +1,12 @@
 // Storage adapter "disk": one bare Git repository per workspace under <dataDir>/repos/<slug>.git.
 
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Commit, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
-import { git, GitError, gitText, splitNul, ZERO_OID } from "../git.ts";
-import { StaleHeadError, type CommitInput, type Entry, type RepoStore } from "./types.ts";
+import { git, GitError, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
+import { StaleHeadError, type CommitInput, type Entry, type HistorySource, type ImportedHistory, type KeepFile, type RepoStore } from "./types.ts";
 
 const MAIN = "refs/heads/main";
 const COMMITTER = { name: "fontego-server", email: "server@fontego.invalid" };
@@ -33,6 +33,75 @@ function parseTrailers(raw: string): Record<string, string> {
     if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
   return out;
+}
+
+/** A path as fast-export writes it: as is, or in double quotes with C escapes (octal for every non-ASCII byte). */
+function unquotePath(token: string): string {
+  if (!token.startsWith('"')) return token;
+  const bytes: number[] = [];
+  const simple: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  for (let i = 1; i < token.length - 1; i++) {
+    const c = token[i]!;
+    if (c !== "\\") {
+      bytes.push(c.charCodeAt(0));
+      continue;
+    }
+    const next = token[i + 1]!;
+    if (/[0-7]/.test(next)) {
+      bytes.push(parseInt(token.slice(i + 1, i + 4), 8));
+      i += 3;
+    } else {
+      bytes.push(simple[next] ?? next.charCodeAt(0));
+      i += 1;
+    }
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+}
+
+/**
+ * Goes through a `fast-export --no-data` stream and asks about each file version a commit brings (its "M" lines); one
+ * left out becomes a "D", so that commit and the ones after it don't have it until a later version is kept.
+ * Commit messages ("data N" blocks) pass through untouched.
+ */
+async function filterExport(input: Uint8Array, keep: KeepFile): Promise<{ out: Uint8Array; dropped: number; commits: number }> {
+  const parts: Uint8Array[] = [];
+  const text = new TextDecoder();
+  const enc = new TextEncoder();
+  let dropped = 0;
+  let commits = 0;
+  let i = 0;
+  while (i < input.length) {
+    const nl = input.indexOf(10, i);
+    const end = nl < 0 ? input.length : nl;
+    const line = text.decode(input.subarray(i, end));
+    if (line.startsWith("data ")) {
+      const stop = end + 1 + Number(line.slice(5));
+      parts.push(input.subarray(i, stop));
+      i = stop;
+      continue;
+    }
+    if (line.startsWith("commit ")) commits++;
+    if (line.startsWith("M ")) {
+      // "M <mode> <hash> <path>"
+      const [, mode = "", hash = ""] = line.split(" ", 3);
+      const pathToken = line.slice(4 + mode.length + hash.length);
+      let path: string | null;
+      try {
+        path = unquotePath(pathToken);
+      } catch {
+        path = null; // not UTF-8: no workspace path can hold it
+      }
+      if (path === null || !(await keep({ path, mode, hash }))) {
+        parts.push(enc.encode(`D ${pathToken}\n`));
+        dropped++;
+        i = end + 1;
+        continue;
+      }
+    }
+    parts.push(input.subarray(i, Math.min(end + 1, input.length)));
+    i = end + 1;
+  }
+  return { out: Buffer.concat(parts), dropped, commits };
 }
 
 export class GitDiskStore implements RepoStore {
@@ -156,6 +225,34 @@ export class GitDiskStore implements RepoStore {
       if (hits.length >= limit) break;
     }
     return hits;
+  }
+
+  async importHistory(ws: string, source: HistorySource, keep: KeepFile): Promise<ImportedHistory> {
+    const gitDir = this.dir(ws);
+    if (await this.head(ws)) throw new Error(`${ws} already has commits; history only goes into an empty workspace.`);
+    const exported = await git(
+      ["fast-export", "--no-data", "--reencode=yes", "--signed-tags=strip", ...(await stripSignedCommits()), "--use-done-feature", `--refspec=${source.ref}:${MAIN}`, source.ref],
+      { gitDir: source.gitDir },
+    );
+    const { out, dropped, commits } = await filterExport(exported.stdout, keep);
+    if (commits === 0) return { head: null, commits: 0, rewritten: false };
+    if (dropped === 0) {
+      // Nothing to leave out: the commits come in as they are, signatures and ids included.
+      await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", source.gitDir, `+${source.ref}:${MAIN}`], { gitDir });
+    } else {
+      // The rewritten commits point to files by their hash; the source lends its objects while they are written, and
+      // the repack copies in only what the new history reaches, so nothing left out stays behind.
+      const alternates = join(gitDir, "objects", "info", "alternates");
+      await mkdir(join(gitDir, "objects", "info"), { recursive: true });
+      await writeFile(alternates, `${join(source.gitDir, "objects")}\n`);
+      try {
+        await git(["fast-import", "--quiet", "--done"], { gitDir, input: out });
+        await git(["repack", "-a", "-d", "-q"], { gitDir });
+      } finally {
+        await rm(alternates, { force: true });
+      }
+    }
+    return { head: await this.head(ws), commits, rewritten: dropped > 0 };
   }
 
   async commit(ws: string, input: CommitInput): Promise<string | null> {

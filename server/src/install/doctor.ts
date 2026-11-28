@@ -1,0 +1,245 @@
+// `fontego-server doctor`: what works and what production still needs, each with what to do about it. A check
+// fails when something is broken (git missing, a folder others can read, a public URL nothing answers at, a bad
+// certificate, mail that can't go out, backups that stopped), and needs attention when the server works but isn't
+// ready for other people yet (plain HTTP, no SMTP, no backups declared).
+//
+// Backups are the deployment's business, not the server's: doctor only knows they run because the backup job
+// touches a file when it succeeds ([backups] stamp in the config), and it checks how old that file is.
+
+import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
+import { connect, type PeerCertificate } from "node:tls";
+import { join } from "node:path";
+import { VERSION, type Config } from "../config.ts";
+import { git } from "../git.ts";
+import { testMail } from "../mail/messages.ts";
+import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
+import { buildContext } from "../server.ts";
+
+export type CheckStatus = "ok" | "warn" | "fail";
+
+export interface DoctorCheck {
+  check: string;
+  status: CheckStatus;
+  /** status is "ok": kept for scripts written for the first doctor */
+  ok: boolean;
+  detail: string;
+  /** What to do about it */
+  hint?: string;
+}
+
+export interface DoctorReport {
+  version: string;
+  /** Nothing failed: the server works */
+  ok: boolean;
+  /** Nothing failed and nothing needs attention: ready for other people */
+  ready: boolean;
+  checks: DoctorCheck[];
+}
+
+const GIB = 1024 ** 3;
+
+function isLocalHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127\./.test(h) || h === "0.0.0.0";
+}
+
+/** The certificate a server shows, and whether this machine trusts it. */
+function peerCertificate(host: string, port: number): Promise<{ authorized: boolean; error?: string; cert: PeerCertificate }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host, port, servername: host, rejectUnauthorized: false, timeout: 8000 }, () => {
+      const cert = socket.getPeerCertificate();
+      resolve({ authorized: socket.authorized, error: socket.authorizationError ? String(socket.authorizationError) : undefined, cert });
+      socket.end();
+    });
+    socket.on("timeout", () => {
+      socket.destroy();
+      reject(new Error("no answer in 8 s"));
+    });
+    socket.on("error", reject);
+  });
+}
+
+const days = (ms: number) => Math.floor(ms / 86_400_000);
+
+export async function runDoctor(config: Config, opts: { mailTo?: string; transport?: TransportFactory } = {}): Promise<DoctorReport> {
+  const checks: DoctorCheck[] = [];
+  const add = (check: string, status: CheckStatus, detail: string, hint?: string) => checks.push({ check, status, ok: status === "ok", detail, ...(hint ? { hint } : {}) });
+
+  // git
+  try {
+    const v = new TextDecoder().decode((await git(["--version"])).stdout).trim();
+    const [, major = "0", minor = "0"] = /(\d+)\.(\d+)/.exec(v) ?? [];
+    const ok = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 38);
+    add("git", ok ? "ok" : "fail", ok ? v : `${v} (needs 2.38 or newer)`, ok ? undefined : "Install a newer git.");
+  } catch {
+    add("git", "fail", "git is not installed or not in PATH", "Install git 2.38 or newer.");
+  }
+
+  let ctx;
+  try {
+    ctx = buildContext(config);
+  } catch (e) {
+    add("data folder", "fail", `${config.dataDir}: ${(e as Error).message}`, "The server's user must be able to create and write that folder.");
+    return finish(checks);
+  }
+
+  try {
+    // The data folder: the server's own, closed to everyone else, writable, with room.
+    const dir = config.dataDir;
+    const st = statSync(dir);
+    const uid = process.getuid?.();
+    const problems: string[] = [];
+    let status: CheckStatus = "ok";
+    if (st.mode & 0o007) (problems.push(`other users can ${st.mode & 0o004 ? "read" : "enter"} it (mode ${(st.mode & 0o777).toString(8)})`), (status = "fail"));
+    else if (st.mode & 0o070) (problems.push(`its group can enter it (mode ${(st.mode & 0o777).toString(8)})`), (status = "warn"));
+    const db = join(dir, "gate.db");
+    if (existsSync(db) && statSync(db).mode & 0o077) (problems.push("gate.db can be read by others"), (status = "fail"));
+    if (uid !== undefined && st.uid !== uid) {
+      problems.push(`it belongs to user ${st.uid}, and the server runs as ${uid}`);
+      if (status === "ok") status = "warn";
+    }
+    try {
+      accessSync(dir, constants.W_OK);
+    } catch {
+      problems.push("the server can't write in it");
+      status = "fail";
+    }
+    let room = "";
+    try {
+      const fs = statfsSync(dir);
+      const free = fs.bavail * fs.bsize;
+      room = `, ${(free / GIB).toFixed(1)} GiB free`;
+      if (free < GIB) {
+        problems.push(`only ${(free / GIB).toFixed(2)} GiB free`);
+        if (status === "ok") status = "warn";
+      }
+    } catch {}
+    add(
+      "data folder",
+      status,
+      problems.length ? `${dir}: ${problems.join("; ")}` : `${dir}, only the server's user can enter it${room}`,
+      status === "ok" ? undefined : `chmod 700 ${dir}, and run the server as the user that owns it. Every workspace and the database are in there.`,
+    );
+
+    // The admin
+    const admins = ctx.users.list().filter((u) => u.is_admin && !u.disabled);
+    if (!admins.length) add("admin", "fail", "no server admin yet", "fontego-server init EMAIL");
+    else if (!admins.some((a) => ctx!.users.byEmail(a.email)?.password_hash)) {
+      add("admin", "warn", `${admins.map((a) => a.email).join(", ")}: no password set yet`, `Open the link init printed, or get a new one: fontego-server admin-link ${admins[0]!.email}`);
+    } else add("admin", "ok", `${admins.length} server admin(s), ${ctx.users.count()} account(s)`);
+
+    // Storage: every workspace has its repository.
+    const missing: string[] = [];
+    for (const w of ctx.workspaces.listAll()) if (!(await ctx.repos.exists(w.slug))) missing.push(w.slug);
+    const count = ctx.workspaces.listAll().length;
+    add(
+      "storage",
+      missing.length ? "fail" : "ok",
+      missing.length ? `${ctx.repos.kind}: no repository for ${missing.join(", ")}` : `${ctx.repos.kind}, ${count} workspace(s)`,
+      missing.length ? "Restore those repositories from a backup, or delete the workspaces." : undefined,
+    );
+
+    // The public URL: something answers there, and it is this server.
+    const url = new URL(config.publicUrl);
+    const local = isLocalHost(url.hostname);
+    try {
+      const res = await fetch(new URL("/v1/health", url), { signal: AbortSignal.timeout(8000), redirect: "manual" });
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; version?: string; name?: string } | null;
+      if (res.ok && body?.ok) {
+        const same = body.version === VERSION && body.name === ctx.settings.displayName();
+        add(
+          "public URL",
+          same ? (local ? "warn" : "ok") : "warn",
+          same
+            ? `${config.publicUrl} answers${local ? ", but only on this machine" : ""}`
+            : `${config.publicUrl} answers, but as another server (${body.name ?? "?"} ${body.version ?? ""})`,
+          same ? (local ? "Set FONTEGO_PUBLIC_URL (or publicUrl) to the address people and their CLIs will use." : undefined) : "Check that the proxy sends that address to this server.",
+        );
+      } else add("public URL", "fail", `${config.publicUrl} answers ${res.status}, not Fontego's health check`, "Check the proxy: it must pass every path to the server.");
+    } catch (e) {
+      const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code ?? (e as Error).message;
+      add("public URL", "fail", `nothing answers at ${config.publicUrl} (${cause})`, `Is the server running (fontego-server serve), and do DNS and the proxy point that address at ${config.host}:${config.port}?`);
+    }
+
+    // HTTPS
+    if (url.protocol === "https:") {
+      try {
+        const port = Number(url.port || 443);
+        const { authorized, error, cert } = await peerCertificate(url.hostname, port);
+        const left = cert.valid_to ? days(new Date(cert.valid_to).getTime() - Date.now()) : NaN;
+        const issuer = (cert.issuer as { O?: string; CN?: string } | undefined)?.O ?? (cert.issuer as { CN?: string } | undefined)?.CN ?? "?";
+        if (!authorized) add("HTTPS", "fail", `the certificate of ${url.hostname} isn't valid: ${error}`, "Use a certificate a browser trusts (Let's Encrypt through your proxy, or Cloudflare).");
+        else if (left < 14) add("HTTPS", "warn", `the certificate ends in ${left} day(s) (${cert.valid_to})`, "Check that it renews on its own.");
+        else add("HTTPS", "ok", `valid certificate for ${url.hostname}, from ${issuer}, ${left} days left`);
+      } catch (e) {
+        add("HTTPS", "fail", `couldn't open HTTPS to ${url.host}: ${(e as Error).message}`, "Check the proxy and the firewall.");
+      }
+    } else if (local) {
+      add("HTTPS", "warn", "plain HTTP on this machine: fine to try it, not for other people", "Behind a domain, put a proxy with HTTPS in front and set the public URL to https://...");
+    } else {
+      add("HTTPS", "fail", `${config.publicUrl} is plain HTTP: passwords, links and tokens would travel in the clear`, "Put a proxy with HTTPS in front (Caddy, nginx with Let's Encrypt, a Cloudflare Tunnel) and set the public URL to https://...");
+    }
+
+    // Mail: it can go out (connects and signs in), and a real message when asked.
+    const smtp = ctx.settings.mail.current();
+    const problem = ctx.settings.mail.problem();
+    const waiting = ctx.outbox.held(1000).length;
+    const held = waiting ? `; ${waiting} message(s) wait in fontego admin mail outbox` : "";
+    if (problem) add("mail", "fail", problem, "Set it in the admin settings (fontego admin settings), or with FONTEGO_SMTP_FROM.");
+    else if (!smtp) {
+      add("mail", "warn", `no SMTP: invitations and new passwords wait for an admin to pass them on${held}`, "Set an SMTP service in the admin settings, or with FONTEGO_SMTP_HOST and the rest.");
+    } else {
+      const where = `SMTP ${smtp.host}:${smtp.port}${smtp.secure ? " (TLS)" : ""} as ${smtp.from}, from ${ctx.settings.mail.source()}`;
+      const transport = (opts.transport ?? smtpTransport)(smtp);
+      try {
+        if (opts.mailTo) {
+          await transport.send(testMail({ instance: ctx.settings.displayName(), to: opts.mailTo }));
+          add("mail", "ok", `${where}; a test message went to ${opts.mailTo}${held}`);
+        } else {
+          await transport.verify?.();
+          add("mail", "ok", `${where}; it connects and signs in${held}`, `To see a message arrive: fontego-server doctor --mail-to EMAIL`);
+        }
+      } catch (e) {
+        add("mail", "fail", `${where}: ${(e as Error).message}`, "Check the host, port, TLS and the account in the SMTP settings.");
+      } finally {
+        transport.close();
+      }
+    }
+
+    // Backups
+    const b = config.backups;
+    if (!b) {
+      add(
+        "backups",
+        "warn",
+        "none declared: Fontego doesn't back itself up",
+        `Back up ${config.dataDir} (copy gate.db with sqlite3's .backup while the server runs), and have the job touch a file when it succeeds: [backups] stamp = PATH in the config, or FONTEGO_BACKUP_STAMP.`,
+      );
+    } else if (!existsSync(b.stamp)) {
+      add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, "Run the backup job once, and check that it touches that file when it succeeds.");
+    } else {
+      const hours = (Date.now() - statSync(b.stamp).mtimeMs) / 3_600_000;
+      const ago = hours < 48 ? `${hours.toFixed(1)} h ago` : `${days(hours * 3_600_000)} days ago`;
+      if (hours > b.maxAgeHours) add("backups", "fail", `the last backup finished ${ago}, more than ${b.maxAgeHours} h`, "Check the backup job: it has stopped, or fails.");
+      else add("backups", "ok", `the last backup finished ${ago}`);
+    }
+
+    add("listen", "ok", `${config.host}:${config.port} (public URL ${config.publicUrl}), storage ${ctx.repos.kind}, identity ${ctx.identity.kind}`);
+  } finally {
+    ctx.db.close();
+  }
+  return finish(checks);
+}
+
+function finish(checks: DoctorCheck[]): DoctorReport {
+  const ok = checks.every((c) => c.status !== "fail");
+  return { version: VERSION, ok, ready: ok && checks.every((c) => c.status === "ok"), checks };
+}
+
+export function doctorText(r: DoctorReport): string {
+  const mark = { ok: "ok  ", warn: "WARN", fail: "FAIL" } as const;
+  const lines = r.checks.map((c) => `${mark[c.status]} ${c.check}: ${c.detail}${c.hint && c.status !== "ok" ? `\n     ${c.hint}` : ""}`);
+  const todo = r.checks.filter((c) => c.status !== "ok").length;
+  lines.push("", r.ready ? "Ready for production." : r.ok ? `It works; ${todo} thing(s) to see to before production.` : "Something is broken: see FAIL above.");
+  return lines.join("\n");
+}

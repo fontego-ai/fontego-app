@@ -31,6 +31,23 @@ export class StaleHeadError extends Error {
   }
 }
 
+/** A Git repository on this machine to bring history from (an import, workspaces/import.ts). */
+export interface HistorySource {
+  gitDir: string;
+  /** The branch whose history becomes the workspace's: refs/heads/... */
+  ref: string;
+}
+
+/** One version of one file in a history being imported; false leaves it out of every commit that has it. */
+export type KeepFile = (file: { path: string; mode: string; hash: string }) => Promise<boolean>;
+
+export interface ImportedHistory {
+  head: string | null;
+  commits: number;
+  /** Whether commits had to be rewritten because files were left out (their ids changed) */
+  rewritten: boolean;
+}
+
 export interface RepoStore {
   readonly kind: string;
   create(ws: string): Promise<void>;
@@ -51,4 +68,10 @@ export interface RepoStore {
   grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]>;
   /** Writes one commit on main with compare-and-swap; returns its id, or null if nothing changed */
   commit(ws: string, input: CommitInput): Promise<string | null>;
+  /**
+   * Fills a new, empty workspace with a branch's history. Every version of every file goes through `keep`; when it
+   * leaves nothing out, the commits come in as they are, with the same ids, else they are rewritten without what it
+   * left out. Nothing it leaves out is stored.
+   */
+  importHistory(ws: string, source: HistorySource, keep: KeepFile): Promise<ImportedHistory>;
 }

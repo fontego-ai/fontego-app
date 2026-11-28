@@ -100,3 +100,112 @@ export async function mergeText(
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * A long-lived `git cat-file --batch-command` on one repository, to read many objects without starting a process for
+ * each (an import checks every version of every file). One call at a time; close it when done.
+ */
+export class ObjectReader {
+  private readonly proc: Bun.Subprocess<"pipe", "pipe", "ignore">;
+  private readonly reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> };
+  private buf: Uint8Array = new Uint8Array(0);
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(gitDir: string) {
+    const env = { ...baseEnv(), GIT_DIR: gitDir };
+    this.proc = Bun.spawn(["git", "cat-file", "--batch-command"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    this.reader = this.proc.stdout.getReader();
+  }
+
+  /** The type and size of an object, or null if the repository doesn't have it. */
+  info(hash: string): Promise<{ type: string; size: number } | null> {
+    return this.serial(async () => {
+      return this.ask(`info ${hash}`);
+    });
+  }
+
+  /** An object's bytes; throws if the repository doesn't have it. */
+  read(hash: string): Promise<Uint8Array> {
+    return this.serial(async () => {
+      const header = await this.ask(`contents ${hash}`);
+      if (!header) throw new GitError(`git cat-file: ${hash} is missing`, 128, "");
+      const bytes = await this.take(header.size + 1); // the content, then a newline
+      return bytes.slice(0, header.size);
+    });
+  }
+
+  close() {
+    try {
+      this.proc.stdin.end();
+    } catch {}
+    this.proc.kill();
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn, fn);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  private async ask(command: string): Promise<{ type: string; size: number } | null> {
+    if (!/^(info|contents) [0-9a-f]{40,64}$/.test(command)) throw new GitError(`git cat-file: bad object name in "${command}"`, 128, "");
+    this.proc.stdin.write(`${command}\n`);
+    this.proc.stdin.flush();
+    const line = await this.line();
+    // "<hash> <type> <size>", or "<hash> missing"
+    const [, type = "", size = ""] = line.split(" ");
+    if (type === "missing" || !size) return null;
+    return { type, size: Number(size) };
+  }
+
+  private async fill(): Promise<void> {
+    const { value, done } = await this.reader.read();
+    if (done || !value) throw new GitError("git cat-file stopped", 128, "");
+    const next = new Uint8Array(this.buf.length + value.length);
+    next.set(this.buf);
+    next.set(value, this.buf.length);
+    this.buf = next;
+  }
+
+  private async line(): Promise<string> {
+    for (;;) {
+      const nl = this.buf.indexOf(10);
+      if (nl >= 0) {
+        const text = new TextDecoder().decode(this.buf.subarray(0, nl));
+        this.buf = this.buf.subarray(nl + 1);
+        return text;
+      }
+      await this.fill();
+    }
+  }
+
+  /** The next n bytes, copied once into their own array (a file can be large). */
+  private async take(n: number): Promise<Uint8Array> {
+    const out = new Uint8Array(n);
+    let have = Math.min(this.buf.length, n);
+    out.set(this.buf.subarray(0, have));
+    this.buf = this.buf.subarray(have);
+    while (have < n) {
+      const { value, done } = await this.reader.read();
+      if (done || !value) throw new GitError("git cat-file stopped", 128, "");
+      const k = Math.min(value.length, n - have);
+      out.set(value.subarray(0, k), have);
+      have += k;
+      if (k < value.length) this.buf = value.subarray(k);
+    }
+    return out;
+  }
+}
+
+let signedCommitsFlag: Promise<string[]> | null = null;
+
+/**
+ * What fast-export needs to drop the signatures of signed commits: a rewritten commit can't keep its signature, and
+ * newer Git (2.50 on) has a flag for it, which older versions don't know.
+ */
+export function stripSignedCommits(): Promise<string[]> {
+  signedCommitsFlag ??= git(["fast-export", "-h"], { ok: [0, 129] }).then((r) =>
+    (new TextDecoder().decode(r.stdout) + r.stderr).includes("--signed-commits") ? ["--signed-commits=strip"] : [],
+  );
+  return signedCommitsFlag;
+}

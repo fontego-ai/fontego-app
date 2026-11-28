@@ -2,5 +2,6 @@ node_modules
 **/node_modules
 data
 core
-examples
+scripts
+# Only the top-level docs: the templates in examples/ have their own Markdown
 *.md

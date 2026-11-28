@@ -77,3 +77,80 @@ export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env
     },
   };
 }
+
+/** A zip file, as an archiver on Unix makes it: each entry with its Unix mode, deflated unless `stored`. */
+export function makeZip(entries: Array<{ path: string; content: string | Uint8Array; mode?: number; stored?: boolean }>): Uint8Array {
+  const { deflateRawSync } = require("node:zlib") as typeof import("node:zlib");
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = new TextEncoder().encode(e.path);
+    const data = typeof e.content === "string" ? new TextEncoder().encode(e.content) : e.content;
+    const body = e.stored ? data : new Uint8Array(deflateRawSync(data));
+    const crc = Bun.hash.crc32(data);
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x800, true);
+    lv.setUint16(8, e.stored ? 0 : 8, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, body.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, (3 << 8) | 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x800, true);
+    cv.setUint16(10, e.stored ? 0 : 8, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, body.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(38, ((e.mode ?? 0o100644) << 16) >>> 0, true);
+    cv.setUint32(42, offset, true);
+    central.set(name, 46);
+    locals.push(local, body);
+    centrals.push(central);
+    offset += local.length + body.length;
+  }
+  const cdSize = centrals.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  return new Uint8Array(Buffer.concat([...locals, ...centrals, end]));
+}
+
+/** A Git repository made with plain git, for imports: each commit writes (or, with null, deletes) files. */
+export function makeGitRepo(dir: string, commits: Array<{ message: string; files: Record<string, string | null> }>, branch = "main") {
+  const { mkdirSync, rmSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+  const { dirname } = require("node:path") as typeof import("node:path");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Bea", GIT_AUTHOR_EMAIL: "bea@example.org", GIT_COMMITTER_NAME: "Bea", GIT_COMMITTER_EMAIL: "bea@example.org" };
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd: dir, env });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    return r.stdout.toString().trim();
+  };
+  mkdirSync(dir, { recursive: true });
+  git("init", "-q", "-b", branch);
+  for (const c of commits) {
+    for (const [path, content] of Object.entries(c.files)) {
+      if (content === null) rmSync(join(dir, path), { force: true });
+      else {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), content);
+      }
+    }
+    git("add", "-A", "-f", ".");
+    git("commit", "-q", "--allow-empty", "-m", c.message);
+  }
+  return { head: git("rev-parse", "HEAD"), git };
+}

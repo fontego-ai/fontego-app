@@ -1,8 +1,10 @@
 // Workspaces: listing, creating and describing them, and who is a member with which role.
 
 import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo } from "@fontego/core";
-import { ApiError, notFound } from "../errors.ts";
+import { badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
+import { gitUrlProblem, redactUrl } from "./git-source.ts";
+import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
 import { workspaceInfo } from "./workspaces.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
@@ -70,29 +72,64 @@ export const workspaceOperations = [
     cli: {
       command: {
         name: "workspace create",
-        summary: "Create a workspace; you become its admin",
+        summary: "Create a workspace, empty, from a template or from a Git repository; you become its admin",
         group: "Workspaces",
         admin: true,
         args: [{ name: "WORKSPACE", to: "body.slug", description: "Its id: lowercase letters, digits and dashes" }],
-        flags: [...editFlags],
-        output: { kind: "message", text: "Workspace {slug} created; you are its admin." },
+        flags: [
+          ...editFlags,
+          { name: "template", type: "string", to: "body.template", value: "NAME", description: "Start from a template (fontego workspace templates)" },
+          { name: "git", type: "string", to: "body.git", value: "URL", description: "Import a Git repository this server can reach (https), with its history" },
+          { name: "branch", type: "string", to: "body.branch", value: "BRANCH", description: "With --git: the branch to import (default: the repository's own)" },
+          { name: "no-history", type: "boolean", to: "body.history", set: false, description: "With --git: only its last version, as one commit" },
+        ],
+        output: {
+          kind: "record",
+          lines: [
+            "Workspace {slug} created; you are its admin.",
+            "{imported.summary}",
+            "{imported.skipped.0.path|if:See what was left out, and why, with --json.}",
+          ],
+        },
       },
     },
-    handler: async ({ ctx, me, body }) => {
-      const taken = ctx.workspaces.get(body.slug);
-      if (taken) {
-        throw new ApiError(
-          409,
-          "exists",
-          `Workspace "${body.slug}" already exists${taken.archived ? ", archived" : ""}.`,
-          taken.archived ? `Bring it back with \`fontego admin workspaces unarchive ${body.slug}\`, or delete it for good first.` : undefined,
-        );
+    handler: async ({ ctx, me, body, req, server, agent }) => {
+      if (body.git) {
+        const problem = gitUrlProblem(body.git);
+        if (problem) throw badRequest("invalid_url", `${redactUrl(body.git)}: ${problem}.`, "A repository on the server's own disk can be imported there: fontego-server workspace create SLUG --git PATH.");
       }
-      await ctx.repos.create(body.slug);
-      const row = ctx.workspaces.create(body.slug, body);
-      ctx.workspaces.setMember(row.id, me.user.id, "admin");
-      return workspaceInfo(ctx.repos, row, "admin");
+      // Cloning and checking a history can take longer than a request usually may.
+      if (body.git || body.template) server?.timeout?.(req, 0);
+      const source = sourceFrom({ template: body.template, git: body.git, branch: body.branch, history: body.history });
+      const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client: "api", agent });
+      return { ...(await workspaceInfo(ctx.repos, row, "admin")), imported };
     },
+  }),
+
+  operation({
+    method: "GET",
+    path: "/templates",
+    summary: "The templates a new workspace can start from",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "workspace templates",
+        summary: "The templates a new workspace can start from",
+        group: "Workspaces",
+        admin: true,
+        output: {
+          kind: "table",
+          rows: "templates",
+          columns: [
+            { header: "TEMPLATE", value: "{name}" },
+            { header: "FROM", value: "{from}" },
+            { header: "DESCRIPTION", value: "{description|dash}" },
+          ],
+          empty: "(no templates on this server)",
+        },
+      },
+    },
+    handler: ({ ctx }) => ({ templates: listTemplates(ctx.config).map(({ dir: _, ...t }) => t) }),
   }),
 
   operation({

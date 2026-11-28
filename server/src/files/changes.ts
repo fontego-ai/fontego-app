@@ -69,6 +69,18 @@ function checkSymlink(path: string, bytes: Uint8Array) {
   }
 }
 
+/**
+ * The checks every file written goes through, in a change set or an import (workspaces/import.ts): the workspace's
+ * protected and rejected paths, the content rules (size, secrets) and where a symlink points. Throws the ApiError
+ * that says why not.
+ */
+export function checkWrite(path: string, bytes: Uint8Array, mode: string, policy: Policy, guard: PathGuard) {
+  guard(path, "write", mode === "120000");
+  const violation = checkFile(path, bytes, policy);
+  if (violation) throw new ApiError(422, violation.code, violation.message, violation.hint, { path });
+  if (mode === "120000") checkSymlink(path, bytes);
+}
+
 function asPath(value: unknown, what: string): string {
   try {
     return normalizePath(value);
@@ -96,12 +108,9 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
     touched.add(p);
   };
 
-  // The workspace's protected and rejected paths, checked only for what would really change.
+  // Checked only for what would really change.
   const preparePut = async (path: string, bytes: Uint8Array, mode: string) => {
-    guard(path, "write", mode === "120000");
-    const violation = checkFile(path, bytes, policy);
-    if (violation) throw new ApiError(422, violation.code, violation.message, violation.hint, { path });
-    if (mode === "120000") checkSymlink(path, bytes);
+    checkWrite(path, bytes, mode, policy, guard);
     changes.set(path, { kind: "put", path, bytes, mode });
   };
 

@@ -18,13 +18,18 @@ RUN bun install --production --frozen-lockfile
 COPY --from=fontego-cli core /src/fontego-cli/core
 COPY server server
 COPY web web
+# The sample workspaces, which are also the templates that ship with the server (init --template demo).
+COPY examples examples
 ENV FONTEGO_DATA_DIR=/data FONTEGO_HOST=0.0.0.0 FONTEGO_PORT=8740
-# `fontego-server` inside the container, e.g. docker compose exec server fontego-server init you@example.org
+# `fontego-server` inside the container, e.g. docker compose exec server fontego-server init you@example.org --workspace notes --template demo
 RUN printf '#!/bin/sh\nexec bun /src/fontego-app/server/src/main.ts "$@"\n' > /usr/local/bin/fontego-server \
     && chmod 755 /usr/local/bin/fontego-server
-RUN mkdir -p /data && chown bun:bun /data
+# Only the server's user may enter the data folder; a new volume takes these permissions from the image.
+RUN mkdir -p /data && chown bun:bun /data && chmod 700 /data
 VOLUME /data
 EXPOSE 8740
 USER bun
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
+  CMD bun -e "fetch('http://127.0.0.1:' + (process.env.FONTEGO_PORT || 8740) + '/v1/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 ENTRYPOINT ["fontego-server"]
 CMD ["serve"]

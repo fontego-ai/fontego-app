@@ -1,6 +1,7 @@
 // The server's config: an optional TOML file (FONTEGO_CONFIG) and environment variables, which win. It holds what
-// the server needs to start (address, data folder, storage...) and pins any of the settings an admin could otherwise
-// change while it runs (settings/): its visible name, mail, sessions.
+// the server needs to start (address, data folder, public URL, storage, identity...) and pins any of the settings an
+// admin could otherwise change while it runs (settings/): its visible name, mail, sessions. Its [init] table says
+// what `fontego-server init` sets up the first time (install/init.ts), so one file describes a whole install.
 // Nothing here names a company or a domain: every deployment brings its own.
 
 import { readFileSync } from "node:fs";
@@ -9,17 +10,53 @@ import { DEFAULT_POLICY, type Policy } from "./policy.ts";
 import { parseSetting, SETTINGS } from "./settings/definitions.ts";
 import type { Pinned } from "./settings/settings.ts";
 
+/**
+ * Where workspaces keep their files and history (storage/). Only "disk" for now. A table in the config file
+ * (`[storage]` with `type`), so the adapters to come bring their own keys: "s3" its bucket and endpoint.
+ */
+export type StorageConfig = { type: "disk" };
+/** How people prove who they are (identity.ts). Only "local" accounts for now; "oidc" will bring its issuer. */
+export type IdentityConfig = { type: "local" };
+
+/** How the server learns that backups run: a file the backup job touches when it succeeds (install/doctor.ts). */
+export interface BackupConfig {
+  stamp: string;
+  maxAgeHours: number;
+}
+
 export interface Config {
   dataDir: string;
   host: string;
   port: number;
   /** Public URL clients use, e.g. https://context.example.org (for messages and links) */
   publicUrl: string;
-  storage: { type: "disk" };
-  identity: { type: "local" };
+  storage: StorageConfig;
+  identity: IdentityConfig;
   policy: Policy;
+  /** This instance's own templates for new workspaces, one folder each, besides those that ship with the server */
+  templatesDir: string | null;
+  backups: BackupConfig | null;
+  /** The [init] table of the config file: what `fontego-server init` sets up when no option says otherwise */
+  init: Record<string, unknown>;
   /** Settings the config sets, which win over what an admin sets (settings/settings.ts) */
   pinned: Record<string, Pinned>;
+}
+
+const ADAPTERS = {
+  storage: { available: ["disk"], planned: ["s3"] },
+  identity: { available: ["local"], planned: ["oidc"] },
+} as const;
+
+/** The adapter a config picks: `storage = "disk"`, or `[storage]` with `type = "disk"`, or FONTEGO_STORAGE. */
+function adapter(what: keyof typeof ADAPTERS, raw: unknown): string {
+  const type = raw && typeof raw === "object" ? (raw as Record<string, unknown>).type : raw;
+  const { available, planned } = ADAPTERS[what];
+  const name = what === "storage" ? "Storage" : "Identity";
+  if (type === undefined || type === null || type === "") return available[0];
+  const t = String(type);
+  if ((available as readonly string[]).includes(t)) return t;
+  if ((planned as readonly string[]).includes(t)) throw new Error(`${name} "${t}" is not available yet; use "${available.join('" or "')}".`);
+  throw new Error(`Unknown ${what} "${t}"; use "${available.join('" or "')}".`);
 }
 
 export const VERSION = "0.1.0";
@@ -76,10 +113,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const port = Number(pick("port", "FONTEGO_PORT") ?? 8740);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`Invalid port: ${pick("port", "FONTEGO_PORT")}`);
   const host = String(pick("host", "FONTEGO_HOST") ?? "127.0.0.1");
-  const storage = String(pick("storage", "FONTEGO_STORAGE") ?? "disk");
-  if (storage !== "disk") throw new Error(`Storage "${storage}" is not available yet; use "disk".`);
-  const identity = String(pick("identity", "FONTEGO_IDENTITY") ?? "local");
-  if (identity !== "local") throw new Error(`Identity "${identity}" is not available yet; use "local".`);
+  adapter("storage", pick("storage", "FONTEGO_STORAGE"));
+  adapter("identity", pick("identity", "FONTEGO_IDENTITY"));
+
+  const backupFile = (file.backups ?? {}) as Record<string, unknown>;
+  const stamp = env.FONTEGO_BACKUP_STAMP || backupFile.stamp;
+  const maxAgeHours = Number(env.FONTEGO_BACKUP_MAX_AGE_HOURS ?? backupFile.maxAgeHours ?? 36);
+  if (!(maxAgeHours > 0)) throw new Error(`Invalid FONTEGO_BACKUP_MAX_AGE_HOURS (or maxAgeHours in [backups]): a number of hours, more than 0.`);
+  const templatesDir = pick("templatesDir", "FONTEGO_TEMPLATES_DIR");
 
   const maxFileBytes = Number(env.FONTEGO_MAX_FILE_BYTES ?? policyFile.maxFileBytes ?? DEFAULT_POLICY.maxFileBytes);
   const blockSecretsRaw = env.FONTEGO_BLOCK_SECRETS ?? policyFile.blockSecrets;
@@ -94,6 +135,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     storage: { type: "disk" },
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },
+    templatesDir: templatesDir ? resolve(String(templatesDir)) : null,
+    backups: stamp ? { stamp: resolve(String(stamp)), maxAgeHours } : null,
+    init: (file.init ?? {}) as Record<string, unknown>,
     pinned: loadPinned(env, file),
   };
 }

@@ -42,7 +42,22 @@ export class Settings {
     private readonly pinned: Record<string, Pinned>,
     private readonly users: Users,
   ) {
-    const rows = db.query("SELECT key, value, updated_at, updated_by FROM settings").all() as Array<{ key: string; value: string; updated_at: string; updated_by: number | null }>;
+    this.fresh();
+  }
+
+  /** The version of the database this read last; SQLite changes it when another connection writes. */
+  private version = -1;
+
+  /**
+   * Reads the settings again if another process changed the database since (`fontego-server init` while the server
+   * runs, for example), so what it set applies at once. A cheap check on every read.
+   */
+  private fresh() {
+    const { data_version } = this.db.query("PRAGMA data_version").get() as { data_version: number };
+    if (data_version === this.version) return;
+    this.version = data_version;
+    this.stored.clear();
+    const rows = this.db.query("SELECT key, value, updated_at, updated_by FROM settings").all() as Array<{ key: string; value: string; updated_at: string; updated_by: number | null }>;
     for (const r of rows) {
       const def = settingDef(r.key);
       if (!def) continue; // a setting this version no longer has
@@ -56,7 +71,13 @@ export class Settings {
 
   /** The value in effect: pinned, else set by an admin, else the default. */
   get(key: string): SettingValue | null {
+    this.fresh();
     return this.pinned[key]?.value ?? this.stored.get(key)?.value ?? settingDef(key)?.default ?? null;
+  }
+
+  /** Whether the server's config pins a setting, and where: an admin can't change it then. */
+  pinnedBy(key: string): Pinned | null {
+    return this.pinned[key] ?? null;
   }
 
   displayName(): string {
@@ -112,6 +133,7 @@ export class Settings {
     current: () => this.smtp().settings,
     problem: () => this.smtp().problem,
     source: () => {
+      this.fresh();
       const keys = SETTINGS.filter((d) => d.group === "mail").map((d) => d.key);
       const from = new Set(keys.flatMap((k) => (this.pinned[k] ? [this.pinned[k]!.from] : this.stored.has(k) ? ["admin" as const] : [])));
       const text = (["env", "file", "admin"] as const).filter((f) => from.has(f)).map((f) => SOURCE_TEXT[f]);
@@ -159,6 +181,7 @@ export class Settings {
   }
 
   private entry(def: SettingDef): SettingEntry {
+    this.fresh();
     const pin = this.pinned[def.key];
     const stored = this.stored.get(def.key);
     const value = this.get(def.key);

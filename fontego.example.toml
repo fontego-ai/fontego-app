@@ -1,0 +1,57 @@
+# A config file for fontego-server: point FONTEGO_CONFIG at it. Everything is optional, and a FONTEGO_* variable
+# wins over the same key here. One file can describe a whole install: how the server runs (the top, read at every
+# start) and what `fontego-server init` sets up the first time ([init], read only by init).
+
+# --- How the server runs (a restart applies a change) ---
+
+host = "127.0.0.1"                         # FONTEGO_HOST; 0.0.0.0 in the container
+port = 8740                                # FONTEGO_PORT
+dataDir = "/var/lib/fontego"               # FONTEGO_DATA_DIR: every workspace and the database; only the server's user may enter it
+publicUrl = "https://fontego.example.org"  # FONTEGO_PUBLIC_URL: the address people and their CLIs use, behind a proxy with HTTPS
+# templatesDir = "/etc/fontego/templates"  # FONTEGO_TEMPLATES_DIR: this instance's own templates, one folder each
+
+[storage]
+type = "disk"                              # FONTEGO_STORAGE; "s3" will come, with its bucket and endpoint here
+
+[identity]
+type = "local"                             # FONTEGO_IDENTITY: accounts with a password; "oidc" will come
+
+[policy]
+maxFileBytes = 20971520                    # FONTEGO_MAX_FILE_BYTES
+blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
+
+# Backups are the deployment's business. Have the backup job touch this file when it succeeds, and
+# fontego-server doctor says how old the last one is.
+# [backups]
+# stamp = "/var/lib/fontego-backup/last-success"   # FONTEGO_BACKUP_STAMP
+# maxAgeHours = 36                                 # FONTEGO_BACKUP_MAX_AGE_HOURS
+
+# --- Settings an admin could change while it runs: set here, they are pinned and win ---
+
+# displayName = "Fontego"                  # FONTEGO_DISPLAY_NAME; to only start with a name, use [init] instead
+# [smtp]
+# host = "smtp.example.org"                # FONTEGO_SMTP_HOST, _PORT, _SECURE, _USER, _FROM
+# port = 587
+# user = "fontego@example.org"
+# passwordFile = "/run/secrets/smtp_password"   # FONTEGO_SMTP_PASSWORD_FILE
+# from = "Fontego <fontego@example.org>"
+# [sessions.web]
+# idleDays = 30
+# maxDays = 90
+
+# --- The first run: fontego-server init (options on its command line win) ---
+
+[init]
+admin = "you@example.org"                  # init EMAIL: the server admin, who gets a link to choose a password
+# adminName = "Your Name"                  # --admin-name
+# displayName = "Our team"                 # --display-name: the name to start with; an admin can change it later
+# token = true                             # --token: also a token for the CLI, shown once
+
+[init.workspace]                           # --workspace SLUG: the first workspace, with the admin as its admin
+slug = "notes"
+# name = "Notes"
+template = "demo"                          # --template NAME, or one of:
+# from = "/srv/import/notes"               #   --from: a folder or a .zip on this machine
+# git = "https://example.org/notes.git"    #   --git: a Git URL or a repository on this machine, with its history
+# branch = "main"                          #   --branch
+# history = false                          #   --no-history: only its last version

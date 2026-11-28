@@ -1,5 +1,8 @@
-# docker compose up -d   then   docker compose exec server fontego-server init you@example.org
-# Needs the fontego-cli repo next to this one (for @fontego/core).
+# Fontego in one container. From an empty volume to a working workspace:
+#   docker compose up -d --wait
+#   docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
+# then, on your machine: fontego login <public URL> --token <token>, and fontego clone notes.
+# scripts/try-docker.sh does all of it and checks it. Needs the fontego-cli repo next to this one (for @fontego/core).
 name: fontego
 services:
   server:
@@ -10,16 +13,26 @@ services:
     image: fontego-server
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8740:8740"
+      # Only this machine. For other people, put a proxy with HTTPS in front (Caddy, nginx, a Cloudflare Tunnel) and
+      # set FONTEGO_PUBLIC_URL to its https:// address; fontego-server doctor says what is still missing.
+      - "${FONTEGO_BIND:-127.0.0.1:8740}:${FONTEGO_PORT:-8740}"
     volumes:
       - data:/data
+      # Folders or zips to import into the first workspace (init ... --from /import/notes.zip):
+      # - ./import:/import:ro
+      # A config file with every key, [init] included (see fontego.example.toml); set FONTEGO_CONFIG below too:
+      # - ./fontego.toml:/etc/fontego/fontego.toml:ro
     environment:
+      FONTEGO_PORT: ${FONTEGO_PORT:-8740}
       FONTEGO_PUBLIC_URL: ${FONTEGO_PUBLIC_URL:-http://localhost:8740}
+      # FONTEGO_CONFIG: /etc/fontego/fontego.toml
       # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`.
       # FONTEGO_SMTP_HOST: smtp.example.org
       # FONTEGO_SMTP_PORT: "587"
       # FONTEGO_SMTP_USER: fontego@example.org
       # FONTEGO_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       # FONTEGO_SMTP_FROM: "Fontego <fontego@example.org>"
+      # Backups are yours to run; have the job touch this file when it succeeds, and doctor checks its age.
+      # FONTEGO_BACKUP_STAMP: /data/backup-ok
 volumes:
   data:

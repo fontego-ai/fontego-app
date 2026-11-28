@@ -36,17 +36,20 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `operation.ts` (what an operation declares: its route, access, input, CLI command and handler), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the operations) |
 | `server/src/operations.ts` | Every operation, in one list |
-| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, and the paths each protects or rejects in `paths.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting and moving one file without a copy in `file-operations.ts`, every write through `write.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with `zip.ts` and `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting and moving one file without a copy in `file-operations.ts`, every write through `write.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
 | `server/src/policy.ts` | Content rules that apply everywhere (size, secrets) |
-| `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, member, doctor |
+| `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, templates, member, doctor |
+| `server/src/install/` | `init.ts` (the first run without questions, from options or `[init]` in the config file) and `doctor.ts` (what production still needs) |
 | `server/src/web.ts` | Serves the web app, bundled on the first request |
 | `web/` | The web app: browse workspaces (read-only for now), sign in with a password, accept an invitation, set a new password, connect the CLI, and the admin pages (`src/admin.ts`), which call the same `/v1/admin` routes as `fontego admin`. `index.html`, `app.css` and `src/` in dependency-free TypeScript. The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML |
 | `core` → `../fontego-cli/core` | `@fontego/core`. It lives in `fontego-cli`; this link makes it part of this Bun workspace, so edits there show up here at once |
-| `Dockerfile`, `compose.yaml` | The server in a container, data in the `/data` volume |
-| `examples/demo/` | A sample workspace with made-up data (a fictional bakery), with a starter `.fontegoignore` (dependencies, caches, temporary and office lock files, local `.env` files) |
+| `Dockerfile`, `compose.yaml` | The server in a container, with git and the templates, a health check, and data in the `/data` volume (0700) |
+| `scripts/try-docker.sh` | The install end to end in Docker, repeatable: build, start on a free port with an empty volume, `init` with the demo template and a token (twice), sign the CLI in, clone, sync a change, `doctor`, take it all down |
+| `examples/demo/` | A sample workspace with made-up data (a fictional bakery), with a starter `.fontegoignore` (dependencies, caches, temporary and office lock files, local `.env` files). Each folder in `examples/` is also a template (`init --template demo`) |
+| `fontego.example.toml` | Every key of the config file, commented: how the server runs, the settings it can pin, and `[init]` |
 
 ## How to work
 
@@ -55,9 +58,11 @@ sync, made so that each person works with their own agent. This repo is the serv
 bun install
 bun test
 bun run typecheck
-FONTEGO_DATA_DIR=./data bun server/src/main.ts init you@example.org   # the admin, and a link to set their password (--token: also a token)
+FONTEGO_DATA_DIR=./data bun server/src/main.ts init you@example.org --workspace notes --template demo --token
+                         # the admin and a link to set their password, a first workspace, and a token for the CLI
 FONTEGO_DATA_DIR=./data bun server/src/main.ts serve                  # http://127.0.0.1:8740
-docker compose up -d     # or: docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
+docker compose up -d --wait   # or: docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
+scripts/try-docker.sh    # the install end to end in Docker, from an empty volume to a synced change, then cleaned up
 ```
 
 **Adding an operation** (an endpoint and its command): declare it with `operation()` in its area's `operations.ts`
@@ -66,6 +71,34 @@ docker compose up -d     # or: docker build --build-context fontego-cli=../fonte
 and `cli`). The router does authentication, access and validation before the handler runs, and logs the call.
 Request schemas live in `core/src/schemas.ts` (in `fontego-cli`), so the server and the clients share them; take `z`
 from `@fontego/core`, never from `zod` directly, so there is one copy of Zod.
+
+**Installing without questions** (`server/src/install/`), so an agent can install Fontego from start to finish. What
+the server needs before it starts (address, public URL, data folder, `[storage]` and `[identity]`, each a table so S3
+and OIDC can bring their keys; only `disk` and `local` exist) is the config's: `FONTEGO_*` variables or the TOML file
+in `FONTEGO_CONFIG`. What lives in the database comes from `fontego-server init EMAIL`: the server admin and a link
+to set their password (`--token` also prints a token), the visible name to start with (`--display-name`; an admin can
+change it, unless the config pins it) and the first workspace (`--workspace SLUG` with a source, below). Each option
+has its key in `[init]` of the config file, so one file describes a whole install (`fontego.example.toml`); options
+win. Running init again changes nothing that is there. A running server sees at once what another process changed in
+the settings (SQLite's `data_version`). With `--json`, `fontego-server` errors come as the API's do.
+
+**A new workspace's files** (`workspaces/import.ts`): empty, `--template NAME` (`examples/` and the instance's
+`templatesDir`), `--from PATH` (a folder or a `.zip` on the server) or `--git URL|PATH` (`--branch`, `--no-history`),
+in `fontego-server init` and `workspace create`; through the API (`fontego workspace create`), only a template or an
+https repository, never a path on the server's disk. Every file goes through the checks of any write (`checkWrite` in
+`files/changes.ts`) and the ignore rules the source carries (`.fontegoignore`, from `core`; for Git, its last
+commit's, for every version). The importer becomes the workspace's admin, so protected paths come in. What is refused
+is left out and listed (`imported.skipped`). A clean Git history comes in with the same commits; otherwise
+`importHistory` (`storage/git-disk.ts`) rewrites it through `fast-export --no-data` and `fast-import`, borrowing the
+source's objects and repacking only what the new history reaches, so nothing left out is stored. A failed import
+leaves no workspace behind.
+
+**`fontego-server doctor`** says, check by check (ok, needs attention, fails) and with what to do: git, the data
+folder (created 0700; others must not enter it), the admin, every workspace's repository, that the public URL answers
+as this server, its HTTPS certificate, that SMTP connects and signs in (`--mail-to EMAIL` sends one), and backups.
+Backups are the deployment's: its job touches a file when it succeeds (`[backups] stamp`, `FONTEGO_BACKUP_STAMP`) and
+doctor checks its age (`maxAgeHours`, 36). Exits 1 when something fails, or also when something needs attention with
+`--strict`.
 
 **Accounts:** registration is closed. A server admin invites people (`fontego admin users invite`); each gets a
 one-time link to set a password (Argon2id, at least 15 characters). Links carry their secret after `#`, so it never
@@ -90,7 +123,8 @@ or the default. `definitions.ts` lists them, with their variable and config-file
 `[smtp]`), `sessions.web.idleDays`, `.maxDays`, `sessions.cli.idleDays`, `.maxDays` (`FONTEGO_SESSIONS_WEB_IDLE_DAYS`...,
 `[sessions.web]`, `[sessions.cli]`). The SMTP password can be set, never read back; `FONTEGO_SMTP_PASSWORD_FILE` keeps
 it out of the database. A bad value in the config stops the server at start without printing it. Settings that need a
-restart (address, port, data folder, public URL, storage, identity, file policy) stay in `config.ts`.
+restart (address, port, data folder, public URL, storage, identity, file policy, templates, backups) stay in
+`config.ts`.
 
 **Mail:** without SMTP nothing breaks: messages wait in `fontego admin mail outbox`, with their links, for a server
 admin to pass on. The mailer reads the settings on every message, so a change applies to the next one.

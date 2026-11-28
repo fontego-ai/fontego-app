@@ -29,7 +29,8 @@ import { Workspaces } from "./workspaces/workspaces.ts";
 
 /** `transport` replaces SMTP, for tests. */
 export function buildContext(config: Config, opts: { transport?: TransportFactory } = {}): Context {
-  mkdirSync(config.dataDir, { recursive: true });
+  // Only the server's user may enter it: it holds every workspace and the database (doctor checks it).
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const db = openDatabase(join(config.dataDir, "gate.db"));
   const users = new Users(db);
   const tokens = new Tokens(db);

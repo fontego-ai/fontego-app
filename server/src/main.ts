@@ -2,17 +2,30 @@
 // fontego-server: run and administer the server. Every command works without questions, so an agent can drive it.
 
 import { ROLES, type Role } from "@fontego/core";
-import { git } from "./git.ts";
 import { loadConfig, VERSION } from "./config.ts";
+import { ApiError } from "./errors.ts";
+import { runDoctor, doctorText } from "./install/doctor.ts";
+import { initText, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
 import { buildContext, startServer } from "./server.ts";
+import { createWorkspace, listTemplates, sourceFrom } from "./workspaces/import.ts";
 
 const HELP = `fontego-server ${VERSION}
 
 Usage: fontego-server <command> [options]
 
   serve                                   Run the server (FONTEGO_HOST, FONTEGO_PORT, FONTEGO_DATA_DIR, FONTEGO_CONFIG)
-  init EMAIL [--name NAME] [--token]     First run: create the server admin and print a link to set their password
-                                          (--token: also a token for the CLI, shown once)
+  init EMAIL [options]                    First run, without questions: the server admin and a link to set their
+                                          password, the visible name and the first workspace. Each option can go in
+                                          [init] of the config file instead; running it again changes nothing that is there
+      --admin-name NAME                   The admin's name
+      --display-name NAME                 The name the web app shows (an admin can change it later)
+      --token                             Also a token for the CLI, shown once
+      --workspace SLUG                    The first workspace, with the admin as its admin, filled from one of:
+        (nothing)                           empty
+        --template NAME                     a template (fontego-server templates)
+        --from PATH                         a folder or a .zip on this machine
+        --git URL|PATH [--branch B]         a Git repository, with its history (--no-history: only its last version)
+      --workspace-name NAME, --workspace-description TEXT, --workspace-category C
   admin-link EMAIL                        A link to set someone's password, for when nobody can sign in or there is
                                           no mail (it resets the password of an account that has one)
   user add EMAIL [--name NAME] [--admin]  Create an account without a password (to invite people: fontego admin users invite)
@@ -21,12 +34,19 @@ Usage: fontego-server <command> [options]
   token list EMAIL
   token revoke ID
   workspace create SLUG [--name N] [--description D] [--category C] [--owner EMAIL]
+                   [--template NAME | --from PATH | --git URL|PATH [--branch B] [--no-history]]
+                                          The owner (default: the first server admin) becomes its admin
   workspace list
+  templates                               The templates a workspace can start from
   member set SLUG EMAIL ROLE              ROLE: ${ROLES.join(" | ")}
   member remove SLUG EMAIL
-  doctor                                  Check git, the data folder, mail and the settings
+  doctor [--mail-to EMAIL] [--strict]     What works and what production still needs: git, the data folder and its
+                                          permissions, the admin, the public URL and its HTTPS, mail, backups.
+                                          Exits 1 if something fails (--strict: or needs attention)
 
 Add --json to get machine-readable output.`;
+
+const BOOLEAN_FLAGS = ["admin", "agent", "json", "token", "no-history", "strict", "help"];
 
 interface Args {
   positional: string[];
@@ -41,7 +61,7 @@ function parse(argv: string[]): Args {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--") && !["admin", "agent", "json", "token"].includes(key)) {
+      if (next !== undefined && !next.startsWith("--") && !BOOLEAN_FLAGS.includes(key)) {
         flags[key] = next;
         i++;
       } else flags[key] = true;
@@ -61,6 +81,14 @@ async function main() {
   const asJson = flags.json === true;
   const out = (data: unknown, text: string) => console.log(asJson ? JSON.stringify(data, null, 2) : text);
   const str = (k: string) => (typeof flags[k] === "string" ? (flags[k] as string) : undefined);
+  // Where a new workspace's files come from: --template, --from (a folder or a zip), or --git.
+  const sourceOptions = () => ({
+    template: str("template"),
+    from: str("from"),
+    git: str("git"),
+    branch: str("branch"),
+    history: flags["no-history"] === true ? false : undefined,
+  });
 
   if (!cmd || cmd === "help" || flags.help) return console.log(HELP);
   if (cmd === "version" || flags.version) return console.log(VERSION);
@@ -68,38 +96,9 @@ async function main() {
   const config = loadConfig();
 
   if (cmd === "doctor") {
-    const checks: Array<{ check: string; ok: boolean; detail: string }> = [];
-    try {
-      const v = new TextDecoder().decode((await git(["--version"])).stdout).trim();
-      const [, major = "0", minor = "0"] = /(\d+)\.(\d+)/.exec(v) ?? [];
-      const ok = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 38);
-      checks.push({ check: "git", ok, detail: ok ? v : `${v} (needs 2.38 or newer)` });
-    } catch {
-      checks.push({ check: "git", ok: false, detail: "git is not installed or not in PATH" });
-    }
-    try {
-      const ctx = buildContext(config);
-      checks.push({ check: "data folder", ok: true, detail: config.dataDir });
-      const users = ctx.users.count();
-      checks.push({ check: "admin", ok: users > 0, detail: users > 0 ? `${users} user(s)` : "no users yet: run fontego-server init EMAIL" });
-      const smtp = ctx.settings.mail.current();
-      const problem = ctx.settings.mail.problem();
-      checks.push({
-        check: "mail",
-        ok: !problem,
-        detail: smtp
-          ? `SMTP ${smtp.host}:${smtp.port}${smtp.secure ? " (TLS)" : ""} as ${smtp.from}, from ${ctx.settings.mail.source()}; try it with fontego admin mail test EMAIL`
-          : problem
-            ? `${problem} (fontego admin settings), or FONTEGO_SMTP_FROM`
-            : "no SMTP: invitations and resets wait in fontego admin mail outbox for an admin to pass on. Set it in the admin settings, or with FONTEGO_SMTP_HOST",
-      });
-      ctx.db.close();
-    } catch (e) {
-      checks.push({ check: "data folder", ok: false, detail: (e as Error).message });
-    }
-    checks.push({ check: "listen", ok: true, detail: `${config.host}:${config.port} (public URL ${config.publicUrl})` });
-    out({ ok: checks.every((c) => c.ok), checks }, checks.map((c) => `${c.ok ? "ok  " : "FAIL"} ${c.check}: ${c.detail}`).join("\n"));
-    if (!checks.every((c) => c.ok)) process.exit(1);
+    const report = await runDoctor(config, { mailTo: str("mail-to") });
+    out(report, doctorText(report));
+    if (!report.ok || (flags.strict === true && !report.ready)) process.exit(1);
     return;
   }
 
@@ -115,19 +114,23 @@ async function main() {
   }
 
   if (cmd === "init") {
-    const email = sub ?? fail("init EMAIL");
-    if (ctx.users.count() > 0) fail("This server already has users. Invite people with `fontego admin users invite`, or get a link with `admin-link EMAIL`.");
-    const user = ctx.users.create(email, str("name") ?? "", true);
-    const { link, expiresAt } = ctx.accounts.manualLink(user.email);
-    const t = flags.token === true ? ctx.tokens.create(user.id, "first admin token", "person") : null;
-    return out(
-      { user: { id: user.id, email: user.email, isAdmin: true }, setupLink: link, expiresAt, ...(t ? { token: t.token } : {}) },
-      [
-        `Admin ${user.email} created. Open this link to choose your password (it works once, until ${expiresAt.slice(0, 16).replace("T", " ")} UTC):`,
-        `  ${link}`,
-        ...(t ? ["", "Token for the CLI (shown once, store it now):", `  ${t.token}`, "", `On your machine: fontego login ${config.publicUrl} --token <token>`] : []),
-      ].join("\n"),
-    );
+    const options: InitPlan = {
+      admin: sub,
+      adminName: str("admin-name") ?? str("name"),
+      displayName: str("display-name"),
+      token: flags.token === true ? true : undefined,
+      workspace: str("workspace")
+        ? {
+            slug: str("workspace")!,
+            name: str("workspace-name"),
+            description: str("workspace-description"),
+            category: str("workspace-category"),
+            ...sourceOptions(),
+          }
+        : undefined,
+    };
+    const report = await runInit(ctx, mergePlans(options, planFromConfig(config.init)));
+    return out(report, initText(report));
   }
 
   if (cmd === "admin-link") {
@@ -169,15 +172,23 @@ async function main() {
 
   if (cmd === "workspace" && sub === "create") {
     const slug = rest[0] ?? fail("workspace create SLUG");
-    if (ctx.workspaces.get(slug)) fail(`workspace ${slug} already exists`);
-    await ctx.repos.create(slug);
-    const row = ctx.workspaces.create(slug, { name: str("name"), description: str("description"), category: str("category") });
-    const owner = str("owner");
-    if (owner) {
-      const u = ctx.users.byEmail(owner) ?? fail(`no user ${owner}`);
-      ctx.workspaces.setMember(row.id, u.id, "admin");
-    }
-    return out({ slug: row.slug, name: row.name, category: row.category }, `Workspace ${row.slug} created.`);
+    const ownerEmail = str("owner");
+    const owner = ownerEmail ? (ctx.users.byEmail(ownerEmail) ?? fail(`no user ${ownerEmail}`)) : (ctx.users.list().find((u) => u.is_admin) ?? fail("no server admin yet: run fontego-server init EMAIL, or pass --owner EMAIL"));
+    const { row, imported } = await createWorkspace(
+      ctx,
+      slug,
+      { name: str("name"), description: str("description"), category: str("category") },
+      sourceFrom(sourceOptions()),
+      { user: { id: owner.id, name: owner.name, email: owner.email }, by: null, client: "fontego-server", agent: null },
+    );
+    return out(
+      { slug: row.slug, name: row.name, category: row.category, owner: owner.email, imported },
+      [`Workspace ${row.slug} created; ${owner.email} is its admin.`, imported.summary, ...imported.skipped.map((s) => `  left out ${s.path}: ${s.message}`)].join("\n"),
+    );
+  }
+  if (cmd === "templates") {
+    const list = listTemplates(config).map(({ dir: _, ...t }) => t);
+    return out({ templates: list }, list.map((t) => `${t.name}  (${t.from})  ${t.description}`).join("\n") || "(no templates)");
   }
   if (cmd === "workspace" && sub === "list") {
     const rows = ctx.workspaces.listAll();
@@ -200,4 +211,12 @@ async function main() {
   fail(`unknown command. Run: fontego-server help`);
 }
 
-main().catch((e) => fail((e as Error).message));
+main().catch((e) => {
+  // Errors say what to do next, as the API's do: with --json as {"error": {code, message, hint}}.
+  if (process.argv.includes("--json")) {
+    const err = e instanceof ApiError ? { code: e.code, message: e.message, ...(e.hint ? { hint: e.hint } : {}) } : { code: "failed", message: (e as Error).message };
+    console.log(JSON.stringify({ error: err }, null, 2));
+    process.exit(1);
+  }
+  fail(`${(e as Error).message}${e instanceof ApiError && e.hint ? `\n${e.hint}` : ""}`);
+});
