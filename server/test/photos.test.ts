@@ -114,6 +114,17 @@ describe("what is kept", () => {
     expect(near(long.at(side / 2, side / 2), BLUE)).toBe(true);
   });
 
+  test("a square is kept whole: the one the web chose, or one cropped before the CLI sends it", async () => {
+    // Bands at the edges: a square cut from inside it would lose the green on the left or the red on the right
+    for (const image of [bands(512, 512, [GREEN, BLUE, RED]), await jpeg(bands(1000, 1000, [GREEN, BLUE, RED])), bands(100, 100, [GREEN, BLUE, RED])]) {
+      const k = await pixels(await kept(image));
+      expect([k.width, k.height]).toEqual([side, side]);
+      expect(near(k.at(4, side / 2), GREEN)).toBe(true);
+      expect(near(k.at(side / 2, 4), BLUE)).toBe(true);
+      expect(near(k.at(side - 5, side / 2), RED)).toBe(true);
+    }
+  });
+
   test("transparency stays", async () => {
     const k = await pixels(await kept(bands(200, 200, [[0, 0, 255, 128]])));
     expect(Math.abs(k.at(100, 100)[3] - 128)).toBeLessThan(8);

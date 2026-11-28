@@ -1,5 +1,6 @@
 // A person's photo, from the file that came in to what is kept: the square in the middle, PHOTO_LIMITS.side pixels a
-// side, in WebP, and nothing else.
+// side, in WebP, and nothing else. A square comes in whole: the web app sends the square the person chose, and through
+// the CLI someone who wants another part crops it square first.
 //
 // Bun.Image (libjpeg-turbo, libspng and libwebp inside Bun itself: nothing to install) decodes, applies the EXIF
 // orientation and resizes, but it doesn't crop. So it goes in two passes, with the crop in between, here:

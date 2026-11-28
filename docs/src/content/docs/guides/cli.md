@@ -74,11 +74,19 @@ fontego people photo ana@example.org > ana.webp   # their photo, if they have on
 ```
 
 **Your photo** is optional: without one, an empty silhouette shows where it goes, never your initials. It can be a
-PNG, a JPEG or a WebP of up to 20 MB and 50 megapixels (an SVG never, since it can carry code). The server keeps the
-square in the middle of it, 256 pixels a side, upright, and nothing else the file carried: where it was taken, the
-camera and any other data inside are gone. Everyone signed in here sees it beside your name: in People, a workspace's
-members, its changes and who is in it. The changes of your agents keep the agent's mark, not your photo. In the web
-app, Your account shows the square before you save it.
+PNG, a JPEG or a WebP of up to 20 MB and 50 megapixels (an SVG never, since it can carry code). What is kept is a
+square, 256 pixels a side, upright, and nothing else the file carried: where it was taken, the camera and any other
+data inside are gone. Everyone signed in here sees it beside your name: in People, a workspace's members, its changes
+and who is in it. The changes of your agents keep the agent's mark, not your photo.
+
+In the web app, Your account lets you choose the square before you save it: drag the photo, and zoom with the slider,
+the wheel or two fingers (or the arrow keys, + and −). From the CLI, the server keeps the square in the middle of the
+file, and a square file whole. To keep another part, crop it square first, in any photo editor, or with ImageMagick:
+
+```sh
+magick me.jpg -auto-orient -crop 1800x1800+400+0 +repage me-square.jpg   # 1800 pixels a side, 400 from the left, at the top
+fontego account set --photo me-square.jpg
+```
 
 Closing the session this CLI uses signs it out: the next command asks you to sign in again. Your email is what you
 sign in with, so only a server admin changes it ([People and accounts](/admin/people/)). Wherever a command names a

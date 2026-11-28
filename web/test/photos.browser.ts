@@ -79,8 +79,9 @@ test("Your account: choose, see the square, save; then it is everywhere the silh
     // A phone photo lying on its side, with where it was taken inside: blue on the left, turned a quarter clockwise
     const photo = jpegWithExtras(await jpeg(bands(600, 400, [BLUE, RED])), 6);
     await page.locator("#acc-photo").setInputFiles({ name: "IMG_0001.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo) });
-    await page.getByText("This is how it will look: the square in the middle of the photo.").waitFor();
-    await page.locator(".photo-pick .avatar canvas").waitFor();
+    // It starts as the square in the middle, ready to be moved
+    await page.getByText("Drag the photo to choose what is kept").waitFor();
+    await page.getByRole("group", { name: "The square of your photo that is kept" }).locator("canvas").waitFor();
     expect(await photoUrlOf(ana.id)).toBeNull(); // nothing sent yet
 
     // Cancel goes back; choosing again shows it again
@@ -185,7 +186,7 @@ test("the form's Save keeps a photo chosen and not saved yet, with the name", as
   try {
     expect(await photoUrlOf(ana.id)).toBeNull();
     await page.locator("#acc-photo").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: Buffer.from(bands(300, 200, [GREEN])) });
-    await page.locator(".photo-pick .avatar canvas").waitFor();
+    await page.locator(".crop-frame canvas").waitFor();
     await page.locator("#acc-name").fill("Ana R.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Saved.", { exact: true }).waitFor();

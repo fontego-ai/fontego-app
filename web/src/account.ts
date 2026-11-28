@@ -8,69 +8,42 @@ import { api } from "./api.ts";
 import { append, clear, h } from "./dom.ts";
 import { firstTimeSteps } from "./connect.ts";
 import { forgetPeople } from "./people.ts";
+import { base64Of, cropEditor, drawSquare, mb, readPhoto, release, type PickedPhoto } from "./photo-crop.ts";
 import { tokensSection } from "./tokens.ts";
 import { act, avatar, button, cliLine, section, setNotice, takeNotice, type Page } from "./ui.ts";
 
-/** What the web uploads of a photo: the square in the middle, at twice the side the server keeps */
-const UPLOAD_SIDE = PHOTO_LIMITS.side * 2;
-const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
-
-/** The square in the middle of a picture the browser can read, drawn on a canvas; or why it can't be a photo. */
-async function squareOf(file: File): Promise<HTMLCanvasElement | string> {
-  if (file.size > PHOTO_LIMITS.maxBytes) return `That photo is ${mb(file.size)}; choose one of up to ${mb(PHOTO_LIMITS.maxBytes)}.`;
-  let picture: ImageBitmap;
-  try {
-    // Turned upright by its EXIF, as the server would
-    picture = await createImageBitmap(file);
-  } catch {
-    return "This browser can’t read that image. Choose a PNG, JPEG or WebP.";
-  }
-  try {
-    if (picture.width * picture.height > PHOTO_LIMITS.maxPixels) return `That photo has more than ${PHOTO_LIMITS.maxPixels / 1_000_000} megapixels; choose a smaller one.`;
-    const s = Math.min(picture.width, picture.height);
-    const canvas = h("canvas", { width: UPLOAD_SIDE, height: UPLOAD_SIDE });
-    const g = canvas.getContext("2d")!;
-    g.imageSmoothingQuality = "high";
-    g.drawImage(picture, (picture.width - s) / 2, (picture.height - s) / 2, s, s, 0, 0, UPLOAD_SIDE, UPLOAD_SIDE);
-    return canvas;
-  } finally {
-    picture.close();
-  }
-}
-
-/** A canvas as the PNG's bytes, in base64, as PATCH /me takes a photo */
-async function base64Of(canvas: HTMLCanvasElement): Promise<string> {
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
-  if (!blob) throw new Error("the photo couldn't be drawn");
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(text);
-}
-
 /**
- * Your photo, beside your name. Choosing one draws in its place the square that will be kept (the middle of the
- * photo), and only Save photo, or the form's Save with the name, sends it; Remove takes yours away. What is sent is that
- * square, drawn here as a PNG: where the photo was taken and the rest of what the file carries never leave the browser,
- * and any picture the browser reads will do. The server checks it and makes its own square of it all the same, as for
- * the CLI. `picked` is the square chosen and not saved yet, for the form.
+ * Your photo, beside your name. Choosing one shows in its place the square that will be kept, starting with the one in
+ * the middle, for you to move and zoom (photo-crop.ts); only Save photo, or the form's Save with the name, sends it, and
+ * Remove takes yours away. What is sent is that square, drawn here as a PNG: where the photo was taken and the rest of
+ * what the file carries never leave the browser, and any picture the browser reads will do. The server checks it and
+ * keeps it whole, since it is square, as it keeps the square in the middle of a file the CLI sends. `picked` is the
+ * square chosen and not saved yet, drawn for the form.
  */
 function photoRow(page: Page): { row: HTMLElement; picked: () => HTMLCanvasElement | null } {
   const row = h("div", { class: "setting" });
-  let picked: HTMLCanvasElement | null = null;
+  let picked: PickedPhoto | null = null;
+  const drop = () => {
+    if (picked) release(picked);
+    picked = null;
+  };
+  // The page drawn again (after saving, or any action) or left lets go of a photo chosen here
+  page.signal.addEventListener("abort", drop, { once: true });
   const draw = () => {
     const input = h("input", { id: "acc-photo", type: "file", accept: "image/png,image/jpeg,image/webp" });
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
-      const square = await squareOf(file);
-      if (typeof square === "string") {
-        setNotice({ ok: false, content: square });
+      const photo = await readPhoto(file);
+      if (typeof photo === "string") {
+        setNotice({ ok: false, content: photo });
         await page.redraw();
         return;
       }
-      picked = square;
+      drop();
+      picked = photo;
       draw();
+      document.getElementById("acc-photo-frame")?.focus();
     });
     const has = !!page.me.user.photoUrl;
     const choose = h("label", { class: "small-button pressable file-button" }, picked || has ? "Choose another" : "Choose a photo", input);
@@ -83,16 +56,11 @@ function photoRow(page: Page): { row: HTMLElement; picked: () => HTMLCanvasEleme
         return done;
       });
     };
-    let face = avatar(page.me.user, "lg");
-    if (picked) {
-      face = h("span", { class: "avatar lg", "aria-hidden": "true" });
-      face.appendChild(picked);
-    }
     const buttons = picked
       ? [
-          button("Save photo", save(() => base64Of(picked!), "Your photo is saved. People see it beside your name."), "primary-small"),
+          button("Save photo", save(() => base64Of(drawSquare(picked!)), "Your photo is saved. People see it beside your name."), "primary-small"),
           button("Cancel", () => {
-            picked = null;
+            drop();
             draw();
           }),
           choose,
@@ -101,19 +69,24 @@ function photoRow(page: Page): { row: HTMLElement; picked: () => HTMLCanvasEleme
     clear(row);
     append(row, [
       h("label", { for: "acc-photo" }, "Photo"),
-      h("div", { class: "photo-pick" }, face, h("div", { class: "photo-buttons" }, buttons)),
+      h(
+        "div",
+        { class: "photo-pick" },
+        picked ? cropEditor(picked, { frame: "acc-photo-frame", help: "acc-photo-help" }) : avatar(page.me.user, "lg"),
+        h("div", { class: "photo-buttons" }, buttons),
+      ),
       h("div", { class: "setting-actions" }),
       h(
         "p",
-        { class: "muted small setting-hint" },
+        { id: "acc-photo-help", class: "muted small setting-hint" },
         picked
-          ? "This is how it will look: the square in the middle of the photo. Nothing is saved until you save it."
-          : `PNG, JPEG or WebP, up to ${mb(PHOTO_LIMITS.maxBytes)}. The square in the middle is kept; where it was taken, the camera and the rest of what the file carries inside are removed.`,
+          ? "Drag the photo to choose what is kept, and zoom with the slider, the wheel or two fingers; or use the arrow keys, + and −. The circle is how it shows. Nothing is saved until you save it."
+          : `PNG, JPEG or WebP, up to ${mb(PHOTO_LIMITS.maxBytes)}. You choose the square that is kept; where it was taken, the camera and the rest of what the file carries inside are removed.`,
       ),
     ]);
   };
   draw();
-  return { row, picked: () => picked };
+  return { row, picked: () => (picked ? drawSquare(picked) : null) };
 }
 
 function profile(page: Page): HTMLElement {

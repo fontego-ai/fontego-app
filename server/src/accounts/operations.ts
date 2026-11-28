@@ -91,7 +91,7 @@ export const accountOperations = [
     method: "PATCH",
     path: "/me",
     summary:
-      "Change your own name or photo, as others see them; a photo is the image file's bytes in base64 (PNG, JPEG or WebP; the server keeps the square in the middle, without what the file carries inside), null removes it. Your email is changed by a server admin",
+      "Change your own name or photo, as others see them; a photo is the image file's bytes in base64 (PNG, JPEG or WebP; the server keeps the square in the middle, so a square is kept whole, without what the file carries inside), null removes it. Your email is changed by a server admin",
     access: "session",
     body: UpdateMeBody,
     cli: {
@@ -108,7 +108,7 @@ export const accountOperations = [
             value: "FILE",
             file: { maxBytes: PHOTO_LIMITS.maxBytes },
             unset: "none",
-            description: `A PNG, JPEG or WebP of at most ${PHOTO_LIMITS.maxBytes / 1024 / 1024} MB: the square in the middle is kept, without where it was taken or anything else it carries; none removes yours`,
+            description: `A PNG, JPEG or WebP of at most ${PHOTO_LIMITS.maxBytes / 1024 / 1024} MB: the square in the middle is kept (crop it square first to keep another part), without where it was taken or anything else it carries; none removes yours`,
           },
         ],
         output: { kind: "record", lines: ["Saved your account on {$url}.", "name: {user.name|dash}", "photo: {user.photoUrl|if:yes|dash}"] },
