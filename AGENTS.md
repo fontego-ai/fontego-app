@@ -21,6 +21,13 @@ sync, made so that each person works with their own agent. This repo is the serv
 - **Permissions per workspace** (reader, editor, admin). Someone who isn't a member gets 404, not 403.
 - **Swappable storage** behind `RepoStore` (`server/src/storage/types.ts`). The gate is the only writer. Only `git.ts`
   runs `git`, always plumbing on bare repositories, never working copies.
+- **Licenses: this repo is AGPL v3, `fontego-cli` (with `core`) is Apache 2.0.** Code from `core` can be used here;
+  never move code from here into `core` or the CLI, it would bring the AGPL with it.
+- **Extensions live outside the server:** templates, policies, and programs that use the CLI or the API. Don't add
+  a way to load third-party code inside the server without deciding its license first.
+- **Copyright and contributions.** The copyright holder is Joel Kassim Moratalla, Fontego's creator: keep `NOTICE`
+  and the copyright lines as they are. Don't merge a contribution from anyone else until they have accepted the
+  contributor agreement (`CLA.md`).
 - **English** for code, API, commands and docs.
 
 ## Layout
