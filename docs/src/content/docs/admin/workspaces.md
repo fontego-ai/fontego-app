@@ -1,6 +1,6 @@
 ---
 title: Workspaces
-description: Create workspaces from a template or a Git repository, give people roles, say what goes in each folder, choose the categories, and archive or delete them.
+description: Create workspaces from a template or a Git repository, give people roles, say what goes in each folder, give them an icon and tags, choose the categories, and archive or delete them.
 ---
 
 ## Create one
@@ -13,8 +13,8 @@ fontego workspace create handbook --template demo
 fontego workspace create handbook --git https://example.org/handbook.git --branch main
 ```
 
-It starts empty, from a template (`fontego workspace templates` lists them), or from a Git repository with its history
-(`--no-history` takes only its last version). Through the API, Git repositories must be on the public internet over
+It starts empty, from a template ([Templates](/admin/templates/): its files, and maybe an icon, tags and a line for
+each folder), or from a Git repository with its history (`--no-history` takes only its last version). Through the API, Git repositories must be on the public internet over
 https; on the server's machine, `fontego-server workspace create` also takes a folder, a `.zip` or a local repository
 ([Install](/self-hosting/install/#the-first-run)).
 
@@ -55,6 +55,37 @@ take one: say what goes in a deeper folder in a `README.md` inside it, which the
 The lines live with the workspace, not in its files. Moving or deleting a folder doesn't take its line along: the line
 stays under the old name, marked as gone (`(gone)` in the CLI, apart in Settings), until an admin takes it away. If
 the folder comes back, so does its line.
+
+## Icon and tags
+
+Among many workspaces, an icon and a few tags help people find theirs. A workspace's admins set both, in the web app
+(Settings › General) or with the CLI:
+
+```sh
+fontego workspace icons                                  # the icons there are, and what each suits
+fontego workspace edit notes --icon book                 # none takes it away
+fontego workspace edit notes --tags "Handbook, Q4 planning"   # the whole list, in order; "" for none
+fontego workspace tag notes onboarding                   # one more, at the end
+fontego workspace untag notes onboarding
+```
+
+**The icon** is one of a closed list of about forty, drawn for Fontego, each named by what it shows (`briefcase`,
+`scales`, `lifebuoy`...). It shows on the workspace's card, in the sidebar's pinned ones, in its header and in Jump to.
+A name that isn't in the list is refused, and the answer names the icons for what was asked (`--icon legal` suggests
+`scales`). Without one, nothing takes its place.
+
+**Tags** are free text, written one way: lowercase words of letters and digits joined by dashes, in any language.
+Whatever is typed is kept that way, so "Clients", "clients" and "CLIENTS" are one tag, and "Q4 planning" is
+`q4-planning`. A workspace takes up to 10, of up to 32 characters each. They show on its card and in About, and the
+home filters by them; with the CLI:
+
+```sh
+fontego tags                                # the tags of your workspaces, and how many have each
+fontego workspaces --tag clients            # the workspaces with it; --tag clients,legal: with both
+```
+
+Both only count the workspaces you see: nobody learns of a tag that only workspaces they aren't in have. The web app
+suggests the ones in use when adding one.
 
 ## Categories
 

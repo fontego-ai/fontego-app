@@ -8,6 +8,7 @@ import {
   WorkspacesQuery,
   type CommandOutput,
   type MembersResponse,
+  type TemplatesResponse,
   type WorkspaceDetails,
   type WorkspacesResponse,
 } from "@fontego/core";
@@ -17,8 +18,11 @@ import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
 import { workspacesChanged } from "../live/live.ts";
 import { checkCategory } from "./categories.ts";
+import { checkIcon } from "./icons.ts";
+import { hasTags } from "./tags.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
-import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
+import { createWorkspace, sourceFrom } from "./import.ts";
+import { listTemplates, templateInfo } from "./templates.ts";
 import { workspaceInfo, workspaceInfos } from "./workspaces.ts";
 
 
@@ -41,6 +45,8 @@ const editFlags = [
   { name: "name", type: "string", to: "body.name", value: "NAME", description: "Name people see" },
   { name: "description", type: "string", to: "body.description", value: "TEXT", description: "What it is for" },
   { name: "category", type: "string", to: "body.category", value: "CATEGORY", description: "Category it is listed under (fontego categories); empty for none" },
+  { name: "icon", type: "string", to: "body.icon", value: "ICON", description: "Its icon, one of fontego workspace icons; none for no icon" },
+  { name: "tags", type: "string", to: "body.tags", value: "TAGS", description: "Its tags, split by commas: the whole list, in order (empty for none)" },
 ] as const;
 
 export const workspaceOperations = [
@@ -55,7 +61,10 @@ export const workspaceOperations = [
         name: "workspaces",
         summary: "The workspaces you can see, with your role",
         group: "Explore",
-        flags: [{ name: "category", type: "string", to: "query.category", value: "CATEGORY", description: "Only this category" }],
+        flags: [
+          { name: "category", type: "string", to: "query.category", value: "CATEGORY", description: "Only this category" },
+          { name: "tag", type: "string", to: "query.tag", value: "TAG", description: "Only those with this tag (split by commas: with all of them)" },
+        ],
         output: {
           kind: "table",
           rows: "workspaces",
@@ -64,6 +73,7 @@ export const workspaceOperations = [
             { header: "ROLE", value: "{role}" },
             { header: "CATEGORY", value: "{category|dash}" },
             { header: "NAME", value: "{name}" },
+            { header: "TAGS", value: "{tags|join}", optional: true },
           ],
           empty: "(no workspaces for you yet)",
         },
@@ -71,7 +81,8 @@ export const workspaceOperations = [
     },
     answers: answer<WorkspacesResponse>(),
     handler: async ({ ctx, me, query }) => {
-      const rows = ctx.workspaces.visibleTo(me.user).filter((w) => !query.category || w.category === query.category);
+      const tags = query.tag ?? [];
+      const rows = ctx.workspaces.visibleTo(me.user).filter((w) => (!query.category || w.category === query.category) && hasTags(w, tags));
       return { workspaces: await workspaceInfos(ctx, rows.map((row) => ({ row, role: row.role }))) };
     },
   }),
@@ -125,7 +136,7 @@ export const workspaceOperations = [
   operation({
     method: "GET",
     path: "/templates",
-    summary: "The templates a new workspace can start from",
+    summary: "The templates a new workspace can start from, with what each brings besides its files (its icon, tags and folder lines)",
     access: "serverAdmin",
     cli: {
       command: {
@@ -139,19 +150,23 @@ export const workspaceOperations = [
           columns: [
             { header: "TEMPLATE", value: "{name}" },
             { header: "FROM", value: "{from}" },
+            { header: "ICON", value: "{icon}", optional: true },
+            { header: "TAGS", value: "{tags|join}", optional: true },
             { header: "DESCRIPTION", value: "{description|dash}" },
+            { header: "PROBLEM", value: "{problem}", optional: true },
           ],
           empty: "(no templates on this server)",
         },
       },
     },
-    handler: ({ ctx }) => ({ templates: listTemplates(ctx.config).map(({ dir: _, ...t }) => t) }),
+    answers: answer<TemplatesResponse>(),
+    handler: ({ ctx }) => ({ templates: listTemplates(ctx.config).map(templateInfo) }),
   }),
 
   operation({
     method: "GET",
     path: "/workspaces/{workspace}",
-    summary: "A workspace: description, category, your role, its last change, and what goes in each top-level folder",
+    summary: "A workspace: description, category, icon, tags, your role, its last change, and what goes in each top-level folder",
     access: { workspace: "reader" },
     cli: {
       command: {
@@ -166,6 +181,7 @@ export const workspaceOperations = [
             "{name} ({slug})",
             "{description}",
             "category: {category|dash} · your role: {role} · head: {head|short|dash}",
+            "icon: {icon|dash} · tags: {tags|join|dash}",
             "last change: {updatedAt|datetime} by {updatedBy}",
           ],
           list: { title: "Top-level folders:", rows: "folders", line: "{path}/{exists|map:false= (gone)}  {description}" },
@@ -182,13 +198,13 @@ export const workspaceOperations = [
   operation({
     method: "PATCH",
     path: "/workspaces/{workspace}",
-    summary: "Change a workspace's name, description or category",
+    summary: "Change a workspace's name, description, category, icon or tags",
     access: { workspace: "admin" },
     body: UpdateWorkspaceBody,
     cli: {
       command: {
         name: "workspace edit",
-        summary: "Change a workspace's name, description or category",
+        summary: "Change a workspace's name, description, category, icon or tags",
         group: "Workspaces",
         args: [WORKSPACE],
         flags: [...editFlags],
@@ -198,7 +214,11 @@ export const workspaceOperations = [
     handler: ({ ctx, workspace, body }) => {
       // A category from before the instance's list stays until someone changes it: only a new one is checked.
       const changed = body.category !== undefined && body.category.trim() !== workspace.row.category;
-      ctx.workspaces.update(workspace.row.slug, { ...body, category: changed ? checkCategory(ctx.settings, body.category!) : undefined });
+      ctx.workspaces.update(workspace.row.slug, {
+        ...body,
+        category: changed ? checkCategory(ctx.settings, body.category!) : undefined,
+        icon: body.icon === undefined ? undefined : checkIcon(body.icon),
+      });
       workspacesChanged(ctx, workspace.row.slug);
       return workspaceInfo(ctx, ctx.workspaces.get(workspace.row.slug)!, workspace.role);
     },

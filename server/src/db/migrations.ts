@@ -256,4 +256,9 @@ export const MIGRATIONS: string[] = [
     updated_at    TEXT NOT NULL
   );
   `,
+  `
+  -- A workspace's icon and tags, on its row: every list already reads the row, so they cost no query of their own.
+  ALTER TABLE workspaces ADD COLUMN icon TEXT;                         -- a name of core's icons.ts, or NULL for none
+  ALTER TABLE workspaces ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';   -- JSON: its tags as kept (normalizeTag), in order
+  `,
 ];

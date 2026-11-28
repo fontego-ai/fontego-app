@@ -1,6 +1,6 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { ActivityRequest, UpdateMeRequest, UpdateUserRequest } from "../../core/src/schemas.ts";
+import type { ActivityRequest, CreateWorkspaceRequest, UpdateMeRequest, UpdateUserRequest, UpdateWorkspaceRequest } from "../../core/src/schemas.ts";
 import type {
   AccessEntry,
   AccountEdit,
@@ -31,6 +31,7 @@ import type {
   SearchHit,
   SettingEntry,
   SettingValue,
+  TemplatesResponse,
   TreeResponse,
   UserSummary,
   WorkspaceInfo,
@@ -168,8 +169,11 @@ export const api = {
     tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
     revokeToken: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/tokens/${id}`),
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
-    createWorkspace: (body: { slug: string; name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
-    editWorkspace: (slug: string, body: { name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("PATCH", `/v1/workspaces/${enc(slug)}`, body),
+    createWorkspace: (body: Omit<CreateWorkspaceRequest, "git" | "branch" | "history">) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
+    /** The templates a new workspace can start from, with what each brings besides its files */
+    templates: (signal?: AbortSignal) => get<TemplatesResponse>("/v1/templates", signal),
+    /** Its name, description, category, icon (null for none) or whole list of tags */
+    editWorkspace: (slug: string, body: UpdateWorkspaceRequest) => call<WorkspaceInfo>("PATCH", `/v1/workspaces/${enc(slug)}`, body),
     /** Someone by id (a member already, or picked from People) or by the email typed in */
     setMember: (slug: string, who: PersonRef | string, role: string) => call<MembersResponse>("PUT", `/v1/workspaces/${enc(slug)}/members/${enc(String(who))}`, { role }),
     removeMember: (slug: string, who: PersonRef) => call<{ ok: true }>("DELETE", `/v1/workspaces/${enc(slug)}/members/${who}`),

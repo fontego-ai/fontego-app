@@ -1,5 +1,8 @@
 // Builds DOM nodes from data. Text always goes in as text, never as HTML, so file contents can't run code.
 
+import type { WorkspaceIcon } from "../../core/src/icons.ts";
+import { WORKSPACE_ICON_PATHS } from "./workspace-icons.ts";
+
 type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, string | number | boolean | null | undefined | ((e: any) => void)>;
 
@@ -64,6 +67,19 @@ export function icon(name: keyof typeof ICONS | string, cls = "icon"): SVGSVGEle
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(ns, "path");
   path.setAttribute("d", ICONS[name] ?? ICONS.file!);
+  svg.appendChild(path);
+  return svg;
+}
+
+/** A workspace's icon (workspace-icons.ts): decoration next to its name, so screen readers skip it. */
+export function workspaceIcon(name: WorkspaceIcon, cls = "ws-icon"): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", WORKSPACE_ICON_PATHS[name]);
   svg.appendChild(path);
   return svg;
 }

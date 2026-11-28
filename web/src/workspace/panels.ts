@@ -1,10 +1,12 @@
 // The tabs on the right of a workspace: About, Activity, Access, Security and Settings (for those who manage it).
 // Every form here calls the same route as the command in the line under it.
 
+import { WORKSPACE_ICONS, type WorkspaceIcon } from "../../../core/src/icons.ts";
 import type { Role } from "../../../core/src/schemas.ts";
+import { MAX_TAGS, normalizeTag } from "../../../core/src/tags.ts";
 import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
-import { h, relativeTime } from "../dom.ts";
+import { clear, h, relativeTime, workspaceIcon } from "../dom.ts";
 import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedList } from "../feed.ts";
 import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
@@ -18,6 +20,8 @@ export interface PanelData {
   categories: CategoriesResponse;
   /** Its top-level folders with what goes in each, then the lines whose folder is gone */
   folders: FolderInfo[];
+  /** The tags of the workspaces this person sees, the most used first: suggested when adding one */
+  tagsInUse: string[];
 }
 
 /** As long as core's MAX_FOLDER_DESCRIPTION (the server checks it too) */
@@ -71,6 +75,12 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
         { class: "frontmatter" },
         h("dt", {}, "category"),
         h("dd", {}, c.w.category || "—"),
+        h("dt", {}, "tags"),
+        h(
+          "dd",
+          {},
+          c.w.tags.length ? h("span", { class: "tag-list" }, c.w.tags.map((t) => h("a", { class: "tag", href: hrefs.tag(t), title: `Workspaces with ${t}` }, t))) : "—",
+        ),
         h("dt", {}, "id"),
         h("dd", {}, h("code", {}, c.w.slug)),
         h("dt", {}, "created"),
@@ -443,6 +453,8 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     const { control: category, extra: cats } = categoryControl("s-cat", d.categories, c.w.category);
     const description = h("textarea", { id: "s-desc", name: "description", rows: "2" });
     description.value = c.w.description;
+    const icon = iconPicker(c.w.icon);
+    const tags = tagEditor(c.w.tags, d.tagsInUse);
     const row = (id: string, label: string, control: HTMLElement, hint?: string) =>
       h("div", { class: "setting" }, h("label", { for: id }, label), control, h("div", { class: "setting-actions" }), hint ? h("p", { class: "muted small setting-hint" }, hint) : null);
     const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
@@ -453,13 +465,28 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
       row("s-cat", "Category", category),
       cats,
       row("s-desc", "Description", description, "One or two lines; it shows on the workspace card."),
+      icon.row,
+      tags.row,
       row("s-id", "Id", h("input", { id: "s-id", value: slug, disabled: true }), "It can’t change: synced folders and links use it."),
       h("div", { class: "setting-save" }, submit),
     );
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const next = { name: name.value.trim(), category: category.value.trim(), description: description.value.trim() };
-      if (next.name === c.w.name && next.category === c.w.category && next.description === c.w.description) return c.done({ ok: true, content: "Nothing changed." });
+      if (!tags.addTyped()) return;
+      if (tags.list.length > MAX_TAGS) return c.done({ ok: false, content: `A workspace takes up to ${MAX_TAGS} tags, and these are ${tags.list.length}. Take some away.` });
+      // The icon and the tags go only when they changed here, so a tag someone added meanwhile
+      // (fontego workspace tag) isn't taken away by saving the name
+      const iconChanged = icon.value() !== c.w.icon;
+      const tagsChanged = tags.list.join(",") !== c.w.tags.join(",");
+      const next = {
+        name: name.value.trim(),
+        category: category.value.trim(),
+        description: description.value.trim(),
+        ...(iconChanged ? { icon: icon.value() } : {}),
+        ...(tagsChanged ? { tags: [...tags.list] } : {}),
+      };
+      const same = next.name === c.w.name && next.category === c.w.category && next.description === c.w.description && !iconChanged && !tagsChanged;
+      if (same) return c.done({ ok: true, content: "Nothing changed." });
       submit.disabled = true;
       try {
         await api.admin.editWorkspace(slug, next);
@@ -468,7 +495,7 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
         c.done({ ok: false, content: messageOf(err) });
       }
     });
-    parts.push(section("General", form, cliLine(`fontego workspace edit ${slug} --name NAME --category CATEGORY --description TEXT`)));
+    parts.push(section("General", form, cliLine(`fontego workspace edit ${slug} --name NAME --category CATEGORY --description TEXT --icon ICON --tags "TAG, TAG"`)));
     const folders = topFolders(c, d);
     if (folders) parts.push(folders);
   }
@@ -552,6 +579,129 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     );
   }
   return parts;
+}
+
+/**
+ * Where a workspace's icon is chosen: None first, then core's list in its order, as radio buttons drawn as tiles; the
+ * chosen one's name and what it suits underneath.
+ */
+function iconPicker(current: WorkspaceIcon | null): { row: HTMLElement; value: () => WorkspaceIcon | null } {
+  let chosen = current;
+  const line = h("p", { class: "icon-chosen" });
+  const show = () => {
+    clear(line);
+    const i = WORKSPACE_ICONS.find((x) => x.name === chosen);
+    if (i) line.append(h("code", {}, i.name), ` · ${i.themes}`);
+    else line.append("No icon: nothing shows next to its name.");
+  };
+  const option = (name: WorkspaceIcon | null, themes: string) =>
+    h(
+      "label",
+      { title: name ? `${name}: ${themes}` : themes },
+      h("input", {
+        type: "radio",
+        name: "s-icon",
+        value: name ?? "",
+        "aria-label": name ?? "No icon",
+        checked: chosen === name,
+        onchange: () => {
+          chosen = name;
+          show();
+        },
+      }),
+      name ? workspaceIcon(name) : h("span", { class: "none" }, "None"),
+    );
+  show();
+  const row = h(
+    "div",
+    { class: "setting" },
+    h("span", { class: "setting-label", id: "s-icon-l" }, "Icon"),
+    h("fieldset", { class: "icon-pick", "aria-labelledby": "s-icon-l" }, option(null, "No icon"), WORKSPACE_ICONS.map((i) => option(i.name, i.themes))),
+    line,
+  );
+  return { row, value: () => chosen };
+}
+
+/**
+ * Where a workspace's tags are changed: each one a piece that goes with ×, and a box that adds one with Enter or a
+ * comma, suggesting the ones in use and saying how it will be kept (core's normalizeTag, the API's own rule).
+ * Backspace in the empty box takes the last one away. What is typed and not added yet is added on Save, or, when it
+ * can't be a tag, keeps Save from going and says why.
+ */
+function tagEditor(current: string[], inUse: string[]): { row: HTMLElement; list: string[]; addTyped: () => boolean } {
+  const list = [...current];
+  const HINT = `Up to ${MAX_TAGS}, to find it by. Written in lowercase with dashes: “Q4 planning” is q4-planning.`;
+  const hint = h("p", { class: "muted small setting-hint", id: "s-tags-hint" }, HINT);
+  const input = h("input", { id: "s-tags", placeholder: "Add a tag", autocomplete: "off", list: "s-tags-list", "aria-describedby": "s-tags-hint" });
+  const box = h("div", { class: "tag-edit" });
+  const draw = () => {
+    clear(box);
+    for (const t of list) {
+      const remove = h("button", { type: "button", "aria-label": `Remove ${t}` }, "×");
+      remove.addEventListener("click", () => {
+        list.splice(list.indexOf(t), 1);
+        draw();
+        input.focus();
+      });
+      box.append(h("span", { class: "tag" }, t, remove));
+    }
+    box.append(input);
+  };
+  /** Adds what is typed; false when it can't be a tag (the hint says why) */
+  const add = (): boolean => {
+    const typed = input.value.trim();
+    if (!typed) return true;
+    const n = normalizeTag(typed);
+    if ("problem" in n) {
+      hint.textContent = `${n.problem[0]!.toUpperCase()}${n.problem.slice(1)}.`;
+      return false;
+    }
+    if (!list.includes(n.tag)) list.push(n.tag);
+    input.value = "";
+    hint.textContent = HINT;
+    draw();
+    input.focus();
+    return true;
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      add();
+    } else if (e.key === "Backspace" && !input.value && list.length) {
+      list.pop();
+      draw();
+      input.focus();
+    }
+  });
+  input.addEventListener("input", () => {
+    // A comma typed or pasted ends a tag: what comes before each one is added, the rest stays to be typed
+    if (input.value.includes(",")) {
+      const parts = input.value.split(",");
+      const rest = parts.pop()!;
+      for (let i = 0; i < parts.length; i++) {
+        input.value = parts[i]!;
+        if (!add()) {
+          // This one can't be a tag: it stays, with what came after it, and the hint says why
+          input.value = [...parts.slice(i), rest].join(",");
+          return;
+        }
+      }
+      input.value = rest;
+    }
+    const typed = input.value.trim();
+    const n = normalizeTag(typed);
+    hint.textContent = !typed ? HINT : "problem" in n ? `Can’t be a tag: ${n.problem}.` : n.tag !== typed ? `Kept as ${n.tag}. Enter adds it.` : "Enter adds it.";
+  });
+  draw();
+  const row = h(
+    "div",
+    { class: "setting" },
+    h("label", { for: "s-tags", class: "setting-label" }, "Tags"),
+    box,
+    h("datalist", { id: "s-tags-list" }, inUse.map((t) => h("option", { value: t }))),
+    hint,
+  );
+  return { row, list, addTyped: add };
 }
 
 export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]> = [

@@ -2,20 +2,21 @@
 // area with every workspace as a card, the open one, or one of those pages. Routes live in the URL hash, so Back,
 // reload and shared links work.
 
-import type { CategoriesResponse, InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import { normalizeTag } from "../../core/src/tags.ts";
+import type { CategoriesResponse, InstanceInfo, LinkInfo, Me, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
 import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
 import { WORDMARK } from "./brand.ts";
 import { api, ApiError } from "./api.ts";
-import { append, clear, h, icon } from "./dom.ts";
+import { append, clear, h, icon, workspaceIcon } from "./dom.ts";
 import { hereMark, paintHere, setHereWorkspaces } from "./here.ts";
 import { fileItems, openJump, type JumpItem } from "./jump.ts";
 import { liveChanged, setLiveView, setPlace, startLive, stopLive, type LiveHooks } from "./live.ts";
 import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } from "./people.ts";
 import { forgetPrefs, pinned, refreshPrefs, usePrefs } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
-import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
+import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 
@@ -138,7 +139,8 @@ function jumpItems(): JumpItem[] {
     sub: w.archivedAt ? "Archived" : w.category,
     href: hrefs.workspace(w.slug),
     icon: "folder",
-    key: `${w.name} ${w.slug} ${w.category}`,
+    workspaceIcon: w.icon,
+    key: `${w.name} ${w.slug} ${w.category} ${w.tags.join(" ")}`,
   }));
   const open = openFiles();
   if (open) items.push(...fileItems(`Files in ${open.w.name}`, open.paths, open.href));
@@ -203,6 +205,7 @@ function renderSidebar(route: Route) {
             h(
               "a",
               { class: "nav-item pressable", href: hrefs.workspace(w.slug), "aria-current": active(route.name === "workspace" && route.slug === w.slug) },
+              w.icon ? workspaceIcon(w.icon, "ws-icon nav-icon") : null,
               h("span", { class: "nav-name" }, w.name),
               hereMark("pin", w.slug),
             ),
@@ -265,12 +268,47 @@ function workspaceCard(w: WorkspaceInfo): HTMLElement {
   return h(
     "a",
     { class: `card pressable${w.archivedAt ? " is-archived" : ""}`, href: hrefs.workspace(w.slug) },
-    h("div", { class: "card-top" }, h("h2", {}, w.name), w.archivedAt ? h("span", { class: "chip" }, "Archived") : w.category ? h("span", { class: "chip" }, w.category) : null),
+    h(
+      "div",
+      { class: "card-top" },
+      h("h2", {}, w.icon ? workspaceIcon(w.icon, "ws-icon card-icon") : null, h("span", {}, w.name)),
+      w.archivedAt ? h("span", { class: "chip" }, "Archived") : w.category ? h("span", { class: "chip" }, w.category) : null,
+    ),
     h("p", { class: "card-desc" }, w.description || "No description yet."),
+    cardTags(w),
     hereMark("card", w.slug),
     h("div", { class: "card-meta" }, updatedLine(w, "Empty"), roleSpan(w.role)),
   );
 }
+
+/** A card's tags: the first four, then how many more (named when the pointer rests on it) */
+function cardTags(w: WorkspaceInfo): HTMLElement | null {
+  if (!w.tags.length) return null;
+  const rest = w.tags.slice(CARD_TAGS);
+  return h(
+    "p",
+    { class: "card-tags" },
+    w.tags.slice(0, CARD_TAGS).map((t) => h("span", { class: "tag" }, t)),
+    rest.length ? h("span", { class: "tag more", title: rest.join(", ") }, `+${rest.length}`) : null,
+  );
+}
+const CARD_TAGS = 4;
+
+/** A tag as the API keeps it, or as typed when it can't be one (so it matches nothing) */
+const keptTag = (t: string) => {
+  const n = normalizeTag(t);
+  return "tag" in n ? n.tag : t;
+};
+
+/** The tags of these workspaces, the most used first (by name when as many), each with how many have it */
+function tagCounts(list: WorkspaceInfo[]): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const w of list) for (const t of w.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+}
+
+/** Whether the home's row of tags shows them all, once someone asked for the rest */
+let allTagsShown = false;
 
 /**
  * The categories of these workspaces in the order the home shows them: the instance's list first, in its order, then
@@ -288,6 +326,9 @@ let newOpen = false;
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
+/** The templates a new workspace can start from, read each time the form opens (server admins only) */
+let templates: TemplateInfo[] | null = null;
+
 function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   const slugify = (s: string) =>
     s
@@ -302,6 +343,28 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   const slug = h("input", { id: "new-slug", name: "slug", autocomplete: "off", spellcheck: "false", placeholder: "lowercase-and-dashes", required: true });
   const { control: category, extra: cats } = categoryControl("new-cat", state.categories, null);
   const description = h("input", { id: "new-desc", name: "description", autocomplete: "off" });
+  // A template that can't be used (its file is wrong) isn't offered; doctor names it
+  const usable = (templates ?? []).filter((t) => !t.problem);
+  const template = h(
+    "select",
+    { id: "new-tpl", name: "template" },
+    h("option", { value: "" }, "Empty"),
+    usable.map((t) => h("option", { value: t.name }, t.description ? `${t.name} · ${t.description}` : t.name)),
+  );
+  // What the chosen template brings besides its files: its icon, its tags and the line of its top folders
+  const brings = h("p", { class: "template-brings" });
+  const showBrings = () => {
+    const t = usable.find((x) => x.name === template.value);
+    clear(brings);
+    brings.hidden = !t || (!t.icon && !t.tags.length && !t.folders);
+    if (t)
+      append(brings, [
+        "Brings ",
+        t.icon ? [workspaceIcon(t.icon), h("code", {}, t.icon)] : null,
+        t.tags.map((x) => h("span", { class: "tag" }, x)),
+        t.folders ? `and a line for ${plural(t.folders, "top folder")}.` : "",
+      ]);
+  };
   const cli = cliLine("fontego workspace create ID");
   const quote = (s: string) => `"${s.replace(/(["\\$`])/g, "\\$1")}"`;
   const sync = () => {
@@ -309,6 +372,7 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     if (name.value.trim()) parts.push(`--name ${quote(name.value.trim())}`);
     if (category.value.trim()) parts.push(`--category ${quote(category.value.trim())}`);
     if (description.value.trim()) parts.push(`--description ${quote(description.value.trim())}`);
+    if (template.value) parts.push(`--template ${template.value}`);
     clear(cli);
     append(cli, ["In the terminal: ", h("code", {}, parts.join(" "))]);
   };
@@ -323,6 +387,11 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   category.addEventListener("input", sync);
   category.addEventListener("change", sync);
   description.addEventListener("input", sync);
+  template.addEventListener("change", () => {
+    showBrings();
+    sync();
+  });
+  showBrings();
   const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Create");
   const form = h(
     "form",
@@ -331,6 +400,7 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     h("label", { for: "new-slug" }, "Id", slug),
     h("label", { for: "new-cat" }, "Category", category, cats),
     h("label", { for: "new-desc" }, "Description", description),
+    usable.length ? h("label", { for: "new-tpl" }, "Template", template) : null,
     submit,
   );
   form.addEventListener("submit", async (e) => {
@@ -343,8 +413,10 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
         ...(name.value.trim() ? { name: name.value.trim() } : {}),
         ...(category.value.trim() ? { category: category.value.trim() } : {}),
         ...(description.value.trim() ? { description: description.value.trim() } : {}),
+        ...(template.value ? { template: template.value } : {}),
       });
       newOpen = false;
+      templates = null;
       await refreshWorkspaces().catch(() => {});
       setNotice({ ok: true, content: `Workspace ${w.slug} created; you are its admin.` });
       go(hrefs.workspace(w.slug));
@@ -359,8 +431,9 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     "section",
     { class: "admin-section new-ws" },
     h("h2", {}, "New workspace"),
-    h("p", { class: "muted small" }, "It starts empty, with you as its admin. Add people from its Access tab."),
+    h("p", { class: "muted small" }, usable.length ? "It starts empty or from a template, with you as its admin. Add people from its Access tab." : "It starts empty, with you as its admin. Add people from its Access tab."),
     form,
+    brings,
     cli,
   );
 }
@@ -374,42 +447,80 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
     renderSidebar(route);
   }
   if (route.newOpen && admin) newOpen = true;
+  if (admin && newOpen && !templates) {
+    // Read when the form opens and kept while it stays open; closing it forgets them
+    // Without them the form still works: empty only
+    templates = await api.admin.templates(signal).then((r) => r.templates).catch(() => null);
+    if (signal.aborted) return;
+  }
   const live = state.workspaces;
   const archived = admin ? state.archived : [];
   const cats = categoryOrder(live);
   const category = route.archived ? (archived.length ? "archived" : "all") : route.category !== null && cats.includes(route.category) ? route.category : "all";
+  const poolOf = (key: string) => (key === "archived" ? archived : key === "all" ? live : live.filter((w) => w.category === key));
+  const wanted = [...new Set(route.tags.map(keptTag))];
+  // Where a category chip goes: that category, keeping the tags marked that some of its workspaces have
+  const hrefFor = (key: string, tags = wanted) => {
+    const there = new Set(poolOf(key).flatMap((w) => w.tags));
+    const keep = tags.filter((t) => there.has(t));
+    return hrefs.list({ category: key === "all" || key === "archived" ? null : key, archived: key === "archived", tags: keep });
+  };
   document.title = `Workspaces · ${APP_NAME}`;
 
-  const filter = h("input", { class: "filter", type: "search", id: "home-filter", placeholder: "Filter by name or description", "aria-label": "Filter workspaces", autocomplete: "off", value: homeQuery });
+  const filter = h("input", { class: "filter", type: "search", id: "home-filter", placeholder: "Filter by name, text or tag", "aria-label": "Filter workspaces", autocomplete: "off", value: homeQuery });
   const chip = (key: string, label: string, n: number, href: string) =>
     h("button", { class: "cat pressable", type: "button", "aria-pressed": String(category === key), onclick: () => go(href) }, label, h("span", { class: "n" }, String(n)));
   const chips = h(
     "div",
     { class: "cat-filter", role: "group", "aria-label": "Category" },
-    chip("all", "All", live.length, hrefs.home()),
-    cats.map((c) => chip(c, c, live.filter((w) => w.category === c).length, hrefs.category(c))),
-    archived.length ? chip("archived", "Archived", archived.length, hrefs.archived()) : null,
+    chip("all", "All", live.length, hrefFor("all")),
+    cats.map((c) => chip(c, c, live.filter((w) => w.category === c).length, hrefFor(c))),
+    archived.length ? chip("archived", "Archived", archived.length, hrefFor("archived")) : null,
   );
+  // The tags of what this category shows; several marked show the workspaces that have them all
+  const counts = tagCounts(poolOf(category));
+  const limit = matchMedia("(max-width: 640px)").matches ? 6 : 12;
+  const cut = counts.length > limit && !allTagsShown;
+  const shownTags: Array<[string, number]> = [
+    ...(cut ? counts.filter(([t], i) => i < limit || wanted.includes(t)) : counts),
+    // One marked in the address that none of them has: shown, so it can be unmarked
+    ...wanted.filter((t) => !counts.some(([c]) => c === t)).map((t): [string, number] => [t, 0]),
+  ];
+  const toggled = (t: string) => (wanted.includes(t) ? wanted.filter((x) => x !== t) : [...wanted, t]);
+  const tagRow = shownTags.length
+    ? h(
+        "div",
+        { class: "tag-filter", role: "group", "aria-label": "Tags" },
+        h("span", { class: "label" }, "Tags"),
+        shownTags.map(([t, n]) =>
+          h("button", { class: "cat tag-chip pressable", type: "button", "aria-pressed": String(wanted.includes(t)), onclick: () => go(hrefFor(category, toggled(t))) }, t, h("span", { class: "n" }, String(n))),
+        ),
+        cut
+          ? h("button", { class: "link-button pressable", type: "button", onclick: () => { allTagsShown = true; void renderHome(route, signal); } }, `+${counts.filter(([t], i) => i >= limit && !wanted.includes(t)).length} more`)
+          : null,
+        wanted.length ? h("button", { class: "link-button pressable", type: "button", onclick: () => go(hrefFor(category, [])) }, "Clear") : null,
+      )
+    : null;
   const results = h("div", {});
   const draw = () => {
     clear(results);
     const terms = homeQuery.toLowerCase().split(/\s+/).filter(Boolean);
-    const pool = category === "archived" ? archived : category === "all" ? live : live.filter((w) => w.category === category);
-    const shown = pool.filter((w) => terms.every((t) => `${w.name} ${w.slug} ${w.description} ${w.category}`.toLowerCase().includes(t)));
+    const pool = poolOf(category).filter((w) => wanted.every((t) => w.tags.includes(t)));
+    const shown = pool.filter((w) => terms.every((t) => `${w.name} ${w.slug} ${w.description} ${w.category} ${w.tags.join(" ")}`.toLowerCase().includes(t)));
     if (!shown.length) {
-      const where = category === "all" ? "" : ` in ${category === "archived" ? "Archived" : category}`;
+      const where = `${wanted.length ? ` with ${wanted.join(" and ")}` : ""}${category === "all" ? "" : ` in ${category === "archived" ? "Archived" : category}`}`;
       results.appendChild(
         h(
           "div",
           { class: "panel" },
           h("strong", {}, "No workspace matches the filter"),
-          h("p", { class: "muted" }, `Nothing matches “${homeQuery}”${where}.`),
+          h("p", { class: "muted" }, `Nothing matches${homeQuery ? ` “${homeQuery}”` : ""}${where}.`),
           h(
             "p",
             {},
             button("Clear the filter", () => {
               homeQuery = filter.value = "";
-              if (category === "all") draw();
+              if (category === "all" && !wanted.length) draw();
               else go(hrefs.home());
               filter.focus();
             }),
@@ -446,6 +557,7 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
   const toggle = admin
     ? button(newOpen ? "Close" : "New workspace", () => {
         newOpen = !newOpen;
+        templates = null;
         if (route.newOpen) go(hrefs.home());
         else void renderHome(route, signal);
       }, newOpen ? "" : "primary-small")
@@ -461,7 +573,7 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
     notice,
     admin && newOpen ? newWorkspaceForm(notice) : null,
     live.length || archived.length
-      ? [live.length > 1 || archived.length ? chips : null, results]
+      ? [live.length > 1 || archived.length ? chips : null, tagRow, results]
       : h(
           "div",
           { class: "panel empty" },
@@ -864,9 +976,7 @@ async function catchUp() {
   }
   const old = new Map(before.map((w) => [w.slug, w]));
   const heads = new Set(state.workspaces.filter((w) => old.get(w.slug)?.head !== w.head).map((w) => w.slug));
-  const same = (a: WorkspaceInfo, b: WorkspaceInfo) =>
-    a.name === b.name && a.description === b.description && a.category === b.category && a.role === b.role && a.archivedAt === b.archivedAt;
-  const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !same(old.get(w.slug)!, w));
+  const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !sameDescription(old.get(w.slug)!, w));
   paintHere();
   liveChanged({ workspaces: heads, commits: [], list });
 }

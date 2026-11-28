@@ -106,6 +106,7 @@ describe("fontego-server doctor", () => {
         database: "ok",
         admin: "warn", // no password yet
         storage: "ok",
+        templates: "ok",
         "public URL": "warn", // answers, but only on this machine
         HTTPS: "warn",
         mail: "warn",

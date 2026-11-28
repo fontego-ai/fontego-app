@@ -1,13 +1,14 @@
 #!/usr/bin/env bun
 // fontego-server: run and administer the server. Every command works without questions, so an agent can drive it.
 
-import { ROLES, type Role } from "@fontego/core";
+import { ROLES, TagList, type Role } from "@fontego/core";
 import { loadConfig, VERSION } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
 import { initText, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
 import { buildContext, startServer } from "./server.ts";
-import { createWorkspace, listTemplates, sourceFrom } from "./workspaces/import.ts";
+import { createWorkspace, sourceFrom } from "./workspaces/import.ts";
+import { listTemplates, templateInfo } from "./workspaces/templates.ts";
 
 const HELP = `fontego-server ${VERSION}
 
@@ -26,6 +27,7 @@ Usage: fontego-server <command> [options]
         --from PATH                         a folder or a .zip on this machine
         --git URL|PATH [--branch B]         a Git repository, with its history (--no-history: only its last version)
       --workspace-name NAME, --workspace-description TEXT, --workspace-category C
+      --workspace-icon ICON, --workspace-tags "TAG, TAG"   (left out: the template's; ICON none for no icon)
   admin-link EMAIL                        A link to set someone's password, for when nobody can sign in or there is
                                           no mail (it resets the password of an account that has one)
   user add EMAIL [--name NAME] [--admin]  Create an account without a password (to invite people: fontego admin users invite)
@@ -33,12 +35,12 @@ Usage: fontego-server <command> [options]
   token create EMAIL [--label L] [--agent]  Print a new token for that person (or for their agent)
   token list EMAIL
   token revoke ID
-  workspace create SLUG [--name N] [--description D] [--category C] [--owner EMAIL]
-                   [--template NAME | --from PATH | --git URL|PATH [--branch B] [--no-history]]
+  workspace create SLUG [--name N] [--description D] [--category C] [--icon ICON] [--tags "TAG, TAG"]
+                   [--owner EMAIL] [--template NAME | --from PATH | --git URL|PATH [--branch B] [--no-history]]
                                           The owner (default: the first server admin) becomes its admin.
                                           A creation of SLUG that was interrupted starts afresh
   workspace list
-  templates                               The templates a workspace can start from
+  templates                               The templates a workspace can start from, with what each brings
   member set SLUG EMAIL ROLE              ROLE: ${ROLES.join(" | ")}
   member remove SLUG EMAIL
   doctor [--mail-to EMAIL] [--strict]     What works and what production still needs: git, the data folder and its
@@ -82,6 +84,14 @@ async function main() {
   const asJson = flags.json === true;
   const out = (data: unknown, text: string) => console.log(asJson ? JSON.stringify(data, null, 2) : text);
   const str = (k: string) => (typeof flags[k] === "string" ? (flags[k] as string) : undefined);
+  // Tags given as text split by commas, written as they are kept
+  const tagsOption = (k: string) => {
+    const v = str(k);
+    if (v === undefined) return undefined;
+    const r = TagList.safeParse(v);
+    if (!r.success) throw new ApiError(400, "invalid_tags", `--${k}: ${r.error.issues[0]!.message}.`, "Tags are words of letters and digits joined by dashes, split by commas: clients, q4-planning.");
+    return r.data;
+  };
   // Where a new workspace's files come from: --template, --from (a folder or a zip), or --git.
   const sourceOptions = () => ({
     template: str("template"),
@@ -126,6 +136,8 @@ async function main() {
             name: str("workspace-name"),
             description: str("workspace-description"),
             category: str("workspace-category"),
+            icon: str("workspace-icon"),
+            tags: str("workspace-tags"),
             ...sourceOptions(),
           }
         : undefined,
@@ -178,7 +190,7 @@ async function main() {
     const { row, imported } = await createWorkspace(
       ctx,
       slug,
-      { name: str("name"), description: str("description"), category: str("category") },
+      { name: str("name"), description: str("description"), category: str("category"), icon: str("icon"), tags: tagsOption("tags") },
       sourceFrom(sourceOptions()),
       { user: { id: owner.id, name: owner.name, email: owner.email }, by: null, client: "fontego-server", agent: null },
     );
@@ -188,8 +200,10 @@ async function main() {
     );
   }
   if (cmd === "templates") {
-    const list = listTemplates(config).map(({ dir: _, ...t }) => t);
-    return out({ templates: list }, list.map((t) => `${t.name}  (${t.from})  ${t.description}`).join("\n") || "(no templates)");
+    const list = listTemplates(config).map(templateInfo);
+    const brings = (t: (typeof list)[number]) =>
+      t.problem ? `  can't be used: ${t.problem}` : [t.icon ? `icon ${t.icon}` : "", t.tags.length ? `tags ${t.tags.join(", ")}` : "", t.folders ? `${t.folders} folder line${t.folders === 1 ? "" : "s"}` : ""].filter(Boolean).map((x) => `  ${x}`).join("");
+    return out({ templates: list }, list.map((t) => `${t.name}  (${t.from})  ${t.description}${brings(t)}`).join("\n") || "(no templates)");
   }
   if (cmd === "workspace" && sub === "list") {
     const rows = [...ctx.workspaces.listAll(), ...ctx.workspaces.unfinished()];

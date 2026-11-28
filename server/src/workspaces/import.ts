@@ -5,14 +5,14 @@
 // its protected paths (agent instructions, skills) come in. What is refused is left out and listed; the rest goes in
 // as one commit, or, from Git, as its history.
 //
-// A template is a folder that ships with the server (examples/) or the instance's own (templatesDir in the config).
+// A template is a folder that ships with the server (examples/) or the instance's own (templatesDir in the config),
+// and may say what a workspace made from it starts with besides its files: its icon, tags and folder lines
+// (templates.ts).
 
-import { IgnoreRules, TEMPLATE_NAME, type TemplateInfo, type WorkspaceImport } from "@fontego/core";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { IgnoreRules, type WorkspaceImport } from "@fontego/core";
+import { existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
 import { indexHistory, recordCommit, writerTrailers, type Writer } from "../files/write.ts";
@@ -21,6 +21,8 @@ import { GitError } from "../git.ts";
 import type { WriteChange } from "../storage/types.ts";
 import { checkCategory } from "./categories.ts";
 import { GitSource, redactUrl } from "./git-source.ts";
+import { checkIcon } from "./icons.ts";
+import { findTemplate, type Template } from "./templates.ts";
 import type { WorkspaceFields, WorkspaceRow } from "./workspaces.ts";
 import { ImportChecker, Skipped, type Candidate } from "./import/checks.ts";
 import { folderCandidates, zipCandidates } from "./import/sources.ts";
@@ -31,35 +33,6 @@ export type ImportSource =
   | { kind: "folder"; path: string }
   | { kind: "zip"; path: string }
   | { kind: "git"; url: string; branch?: string; history: boolean; pin?: string[] };
-
-/** The templates that ship with the server: the sample workspaces in examples/. */
-const BUILT_IN_TEMPLATES = fileURLToPath(new URL("../../../examples", import.meta.url));
-
-/** The templates new workspaces can start from; the instance's own win over built-in ones with the same name. */
-export function listTemplates(config: Config): Array<TemplateInfo & { dir: string }> {
-  const found = new Map<string, TemplateInfo & { dir: string }>();
-  for (const [root, from] of [
-    [BUILT_IN_TEMPLATES, "built-in"],
-    [config.templatesDir, "instance"],
-  ] as const) {
-    if (!root || !existsSync(root)) continue;
-    for (const name of readdirSync(root).sort()) {
-      const dir = join(root, name);
-      if (!TEMPLATE_NAME.test(name) || !statSync(dir).isDirectory()) continue;
-      found.set(name, { name, description: readmeLine(dir), from, dir });
-    }
-  }
-  return [...found.values()];
-}
-
-function readmeLine(dir: string): string {
-  try {
-    const line = readFileSync(join(dir, "README.md"), "utf8").split("\n").find((l) => l.trim());
-    return (line ?? "").replace(/^#+\s*/, "").trim();
-  } catch {
-    return "";
-  }
-}
 
 /** Reads `--template`, `--from PATH` (a folder or a .zip) and `--git URL`: at most one of them. */
 export function sourceFrom(opts: { template?: string; from?: string; git?: string; branch?: string; history?: boolean }): ImportSource {
@@ -88,8 +61,8 @@ async function commitFiles(ctx: Context, slug: string, files: Array<{ path: stri
   return commit;
 }
 
-/** Fills an empty workspace from a source; the workspace's admin `who` writes it. */
-async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: GitSource | null, who: Writer): Promise<WorkspaceImport> {
+/** Fills an empty workspace from a source (a template's folder found already); the workspace's admin `who` writes it. */
+async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, template: Template | null, git: GitSource | null, who: Writer): Promise<WorkspaceImport> {
   const slug = row.slug;
   const guard = ctx.pathRules.guard(row, "admin");
   const policy = ctx.config.policy;
@@ -116,9 +89,10 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: 
   }
 
   if (source.kind === "template" || source.kind === "folder") {
-    const root = source.kind === "template" ? templateDir(ctx.config, source.name) : source.path;
+    const root = source.kind === "template" ? template!.dir : source.path;
     const rules = await fromDisk(root);
-    const candidates = await folderCandidates(root, rules, skipped);
+    // A template's .fontego holds what it says of itself (templates.ts): never content, and nothing left out
+    const candidates = await folderCandidates(root, rules, skipped, source.kind === "template" ? [".fontego"] : []);
     const label = source.kind === "template" ? `template ${source.name}` : `folder ${basename(root)}`;
     return importSnapshot(candidates, rules, label, source.kind === "template" ? `Start from the ${label}` : `Import the ${label}`);
   }
@@ -180,14 +154,8 @@ function done(r: Omit<WorkspaceImport, "summary">): WorkspaceImport {
   return { ...r, summary: `${r.files} file${r.files === 1 ? "" : "s"} from ${from}${history}${left}.` };
 }
 
-function templateDir(config: Config, name: string): string {
-  const t = listTemplates(config).find((t) => t.name === name);
-  if (!t) {
-    const names = listTemplates(config).map((t) => t.name);
-    throw new ApiError(404, "no_template", `There is no template "${name}".`, names.length ? `Templates here: ${names.join(", ")}.` : "This server has no templates.");
-  }
-  return t.dir;
-}
+/** What a new workspace is given: its icon as asked for (checked here), the rest as WorkspaceFields. */
+export type NewWorkspaceFields = Omit<WorkspaceFields, "icon"> & { icon?: string | null };
 
 /** Why an id can't be had: a workspace has it, or another creation is making it right now. */
 function taken(ctx: Context, slug: string): never {
@@ -214,14 +182,21 @@ function taken(ctx: Context, slug: string): never {
 export async function createWorkspace(
   ctx: Context,
   slug: string,
-  fields: WorkspaceFields,
+  given: NewWorkspaceFields,
   source: ImportSource,
   who: Writer,
 ): Promise<{ row: WorkspaceRow; imported: WorkspaceImport }> {
   const before = ctx.workspaces.find(slug);
   if (before && !(before.creating && !ctx.workspaces.running(before))) taken(ctx, slug);
-  if (fields.category !== undefined) fields = { ...fields, category: checkCategory(ctx.settings, fields.category) };
-  if (source.kind === "template") templateDir(ctx.config, source.name);
+  // A template brings an icon, tags and folder lines; what is given wins, also to say none.
+  const template = source.kind === "template" ? findTemplate(ctx.config, source.name) : null;
+  const fields: WorkspaceFields = {
+    name: given.name,
+    description: given.description,
+    category: given.category === undefined ? undefined : checkCategory(ctx.settings, given.category),
+    icon: given.icon !== undefined ? checkIcon(given.icon) : (template?.icon ?? null),
+    tags: given.tags ?? template?.tags ?? [],
+  };
   let git: GitSource | null = null;
   if (source.kind === "git") {
     try {
@@ -254,7 +229,9 @@ export async function createWorkspace(
       }
       await ctx.repos.create(slug);
       ctx.workspaces.setMember(row.id, who.user.id, "admin");
-      const imported = await fill(ctx, row, source, git, who);
+      const imported = await fill(ctx, row, source, template, git, who);
+      // The template's folder lines, for the folders that came in: a line for one left out would be an orphan already
+      if (template?.lines.length) await ctx.folders.seed(row, template.lines, who.user.id);
       ctx.workspaces.publish(row);
       // Its history is in the activity already when it brought one; an empty one is noted as read too
       await indexHistory(ctx, slug);

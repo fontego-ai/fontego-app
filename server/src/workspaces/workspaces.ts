@@ -7,13 +7,15 @@
 // creating the workspace again takes it over and starts afresh, and a server admin can delete it.
 
 import type { Database } from "bun:sqlite";
-import { WORKSPACE_SLUG, type Commit, type Role, type WorkspaceInfo } from "@fontego/core";
+import { MAX_TAGS, WORKSPACE_SLUG, type Commit, type Role, type WorkspaceIcon, type WorkspaceInfo } from "@fontego/core";
 import { gateWriters, lastChangeOf, whoMade, type GateWriter } from "../activity/changes.ts";
 import { commitOf, writerOfRow } from "../activity/history.ts";
 import type { Context } from "../context.ts";
 import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
 import { notFound } from "../errors.ts";
+import { iconOf } from "./icons.ts";
+import { tagsOf } from "./tags.ts";
 
 export interface WorkspaceRow {
   id: number;
@@ -30,6 +32,10 @@ export interface WorkspaceRow {
   rejected_paths: string | null;
   /** While it is being created, the creation that reserved its id ("<pid>:<random>"); null once it is ready */
   creating: string | null;
+  /** Its icon's name (core's icons.ts), or null; read it with iconOf */
+  icon: string | null;
+  /** JSON list of its tags, as kept; read it with tagsOf */
+  tags: string;
 }
 
 /** A new workspace's id, reserved for one creation. */
@@ -56,7 +62,14 @@ export interface WorkspaceFields {
   name?: string;
   description?: string;
   category?: string;
+  /** Null: none; left out: as it is (none, for a new one) */
+  icon?: WorkspaceIcon | null;
+  /** As they are kept (TagList in core); left out: as they are */
+  tags?: string[];
 }
+
+/** What adding a tag did: added it at the end, found it there already, or found the workspace full. */
+export type TagAdded = "added" | "had" | "full";
 
 export class Workspaces {
   /** The creations this process is running, by their reservation */
@@ -71,17 +84,17 @@ export class Workspaces {
   reserve(slug: string, fields: WorkspaceFields): Reservation | null {
     if (!WORKSPACE_SLUG.test(slug)) throw new Error(`"${slug}" is not a valid workspace id (lowercase letters, digits and dashes).`);
     const tag = `${process.pid}:${randomBytes(6).toString("hex")}`;
-    const values = [fields.name ?? slug, fields.description ?? "", fields.category ?? "", now(), tag] as const;
+    const values = [fields.name ?? slug, fields.description ?? "", fields.category ?? "", fields.icon ?? null, JSON.stringify(fields.tags ?? []), now(), tag] as const;
     const reserved = this.db
       .transaction((): Reservation | null => {
         const added = this.db
-          .query("INSERT INTO workspaces (slug, name, description, category, created_at, creating) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING")
+          .query("INSERT INTO workspaces (slug, name, description, category, icon, tags, created_at, creating) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING")
           .run(slug, ...values);
         if (added.changes) return { row: this.find(slug)!, interrupted: null };
         const held = this.find(slug);
         if (!held?.creating || this.running(held)) return null;
         this.db
-          .query("UPDATE workspaces SET name = ?, description = ?, category = ?, created_at = ?, creating = ? WHERE id = ? AND creating = ?")
+          .query("UPDATE workspaces SET name = ?, description = ?, category = ?, icon = ?, tags = ?, created_at = ?, creating = ? WHERE id = ? AND creating = ?")
           .run(...values, held.id, held.creating);
         this.db.query("DELETE FROM members WHERE workspace_id = ?").run(held.id);
         return { row: this.find(slug)!, interrupted: held };
@@ -151,8 +164,45 @@ export class Workspaces {
     const ws = this.get(slug);
     if (!ws) return;
     this.db
-      .query("UPDATE workspaces SET name = ?, description = ?, category = ? WHERE id = ?")
-      .run(fields.name ?? ws.name, fields.description ?? ws.description, fields.category ?? ws.category, ws.id);
+      .query("UPDATE workspaces SET name = ?, description = ?, category = ?, icon = ?, tags = ? WHERE id = ?")
+      .run(
+        fields.name ?? ws.name,
+        fields.description ?? ws.description,
+        fields.category ?? ws.category,
+        fields.icon === undefined ? ws.icon : fields.icon,
+        fields.tags === undefined ? ws.tags : JSON.stringify(fields.tags),
+        ws.id,
+      );
+  }
+
+  /**
+   * Adds a tag (as kept) at the end of a workspace's tags, unless it has it or has MAX_TAGS already. Read and written
+   * in one transaction, so two people adding at once both get theirs.
+   */
+  addTag(id: number, tag: string): TagAdded {
+    return this.db
+      .transaction((): TagAdded => {
+        const row = this.db.query("SELECT tags FROM workspaces WHERE id = ?").get(id) as Pick<WorkspaceRow, "tags"> | null;
+        const tags = row ? tagsOf(row) : [];
+        if (tags.includes(tag)) return "had";
+        if (tags.length >= MAX_TAGS) return "full";
+        this.db.query("UPDATE workspaces SET tags = ? WHERE id = ?").run(JSON.stringify([...tags, tag]), id);
+        return "added";
+      })
+      .immediate();
+  }
+
+  /** Takes a tag away from a workspace's tags; false when it didn't have it. */
+  removeTag(id: number, tag: string): boolean {
+    return this.db
+      .transaction((): boolean => {
+        const row = this.db.query("SELECT tags FROM workspaces WHERE id = ?").get(id) as Pick<WorkspaceRow, "tags"> | null;
+        const tags = row ? tagsOf(row) : [];
+        if (!tags.includes(tag)) return false;
+        this.db.query("UPDATE workspaces SET tags = ? WHERE id = ?").run(JSON.stringify(tags.filter((t) => t !== tag)), id);
+        return true;
+      })
+      .immediate();
   }
 
   /** The workspaces people see in their lists: not the archived ones. */
@@ -280,6 +330,8 @@ export async function workspaceInfos(ctx: Context, items: Array<{ row: Workspace
       updatedBy: last ? (who ? who.name || who.email : last.author.name || last.author.email) : null,
       lastChange,
       ...(row.archived && row.archived_at ? { archivedAt: row.archived_at } : {}),
+      icon: iconOf(row),
+      tags: tagsOf(row),
     };
   });
 }

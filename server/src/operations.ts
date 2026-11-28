@@ -14,8 +14,10 @@ import { settingOperations } from "./settings/operations.ts";
 import { systemOperations } from "./system/operations.ts";
 import { categoryOperations } from "./workspaces/category-operations.ts";
 import { folderOperations } from "./workspaces/folder-operations.ts";
+import { iconOperations } from "./workspaces/icon-operations.ts";
 import { pathOperations } from "./workspaces/path-operations.ts";
 import { workspaceOperations } from "./workspaces/operations.ts";
+import { tagOperations } from "./workspaces/tag-operations.ts";
 
 export const OPERATIONS: Operation[] = [];
-OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...fileOperations, ...fileWriteOperations, ...activityOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);
+OPERATIONS.push(...systemOperations(() => OPERATIONS), ...accountOperations, ...sessionOperations, ...workspaceOperations, ...pathOperations, ...folderOperations, ...categoryOperations, ...tagOperations, ...iconOperations, ...fileOperations, ...fileWriteOperations, ...activityOperations, ...mailOperations, ...settingOperations, ...preferenceOperations, ...adminOperations, ...liveOperations);

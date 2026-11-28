@@ -90,6 +90,24 @@ export class FolderDescriptions {
       .immediate();
   }
 
+  /**
+   * A new workspace's first lines (what its template says), for the top-level folders it has at its head: one listing
+   * of the top and one transaction. The paths are top-level folders already (templates.ts checks them). Returns the
+   * folders that got their line.
+   */
+  async seed(row: WorkspaceRow, lines: Array<{ path: string; description: string }>, by: number): Promise<string[]> {
+    const head = await this.repos.head(row.slug);
+    const top = new Set(head ? (await this.repos.tree(row.slug, head, "", false)).filter((e) => e.type === "tree").map((e) => e.path) : []);
+    const present = lines.filter((l) => top.has(l.path)).slice(0, MAX_FOLDER_DESCRIPTIONS);
+    const at = now();
+    const insert = this.db.query(
+      `INSERT INTO folder_descriptions (workspace_id, path, description, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, path) DO UPDATE SET description = excluded.description, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    );
+    this.db.transaction(() => present.forEach((l) => insert.run(row.id, l.path, l.description, at, by)))();
+    return present.map((l) => l.path);
+  }
+
   /** Takes a folder's line away, whether the folder is there or not; nothing happens if it has none. */
   remove(row: WorkspaceRow, folder: string) {
     this.db.query("DELETE FROM folder_descriptions WHERE workspace_id = ? AND path = ?").run(row.id, topFolder(folder));

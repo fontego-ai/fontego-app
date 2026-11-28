@@ -156,7 +156,7 @@ describe("importing into a new workspace", () => {
     const both = await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "api-both", git: "https://example.org/x.git", template: "demo" });
     expect(both.status).toBe(400);
     const list = await s.call(s.adminToken, "GET", "/v1/templates");
-    expect(list.data.templates).toContainEqual({ name: "demo", description: expect.any(String), from: "built-in" });
+    expect(list.data.templates).toContainEqual({ name: "demo", description: expect.any(String), from: "built-in", icon: "store", tags: ["example", "bakery"], folders: 2 });
     const ana = s.person("ana-import@example.org");
     expect((await s.call(ana.token, "GET", "/v1/templates")).status).toBe(403);
   });

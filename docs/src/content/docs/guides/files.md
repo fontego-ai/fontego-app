@@ -8,8 +8,8 @@ An agent or a script doesn't need a synced folder to use a workspace: it can rea
 ## Read
 
 ```sh
-fontego workspaces                    # the workspaces you can see, with your role
-fontego info notes                    # what it is for, and what goes in each top-level folder
+fontego workspaces                    # the workspaces you can see, with your role (--tag clients: with that tag)
+fontego info notes                    # what it is for, its tags, and what goes in each top-level folder
 fontego ls notes                      # a folder (-r for everything below it)
 fontego ls notes --last               # with when each entry last changed, and who changed it
 fontego cat notes docs/plan.md        # a file

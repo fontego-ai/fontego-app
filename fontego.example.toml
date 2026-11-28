@@ -59,6 +59,8 @@ admin = "you@example.org"                  # init EMAIL: the server admin, who g
 [init.workspace]                           # --workspace SLUG: the first workspace, with the admin as its admin
 slug = "notes"
 # name = "Notes"
+# icon = "book"                            # --workspace-icon: one of fontego workspace icons, or "none"; else the template's
+# tags = ["team", "notes"]                 # --workspace-tags: a list, or text split by commas; else the template's
 template = "demo"                          # --template NAME, or one of:
 # from = "/srv/import/notes"               #   --from: a folder or a .zip on this machine
 # git = "https://example.org/notes.git"    #   --git: a Git URL or a repository on this machine, with its history

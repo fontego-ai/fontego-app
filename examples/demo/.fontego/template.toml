@@ -1,0 +1,13 @@
+# What a workspace made from this template starts with, besides its files. Fontego reads this file when it creates
+# the workspace and never copies it in: no workspace can hold a .fontego folder.
+
+# One of `fontego workspace icons`
+icon = "store"
+
+# Words of letters and digits joined by dashes, at most 10
+tags = ["example", "bakery"]
+
+# The line of each top-level folder, as `fontego workspace folders set` would write it
+[folders]
+clients = "One folder per client: their context, meetings and proposals."
+knowledge = "What we sell, at what price, and how we work."

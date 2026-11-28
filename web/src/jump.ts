@@ -1,6 +1,7 @@
 // Jump to (Ctrl K): a workspace, a file of the open workspace, or a page, by typing part of its name.
 
-import { clear, h, icon } from "./dom.ts";
+import type { WorkspaceIcon } from "../../core/src/icons.ts";
+import { clear, h, icon, workspaceIcon } from "./dom.ts";
 import { basename, dirname } from "./ui.ts";
 
 export interface JumpItem {
@@ -9,6 +10,8 @@ export interface JumpItem {
   sub?: string;
   href: string;
   icon: string;
+  /** A workspace's own icon, drawn instead of `icon` when it has one */
+  workspaceIcon?: WorkspaceIcon | null;
   /** What typing matches */
   key: string;
 }
@@ -65,7 +68,7 @@ export function openJump(items: () => JumpItem[], navigate: (href: string) => vo
       for (const it of l.slice(0, limit)) {
         const i = shown.length;
         shown.push(it);
-        const row = h("div", { class: "pal-item", role: "option", id: `pal-${i}` }, icon(it.icon), h("span", { class: "lbl" }, it.label), it.sub ? h("span", { class: "sub" }, it.sub) : null);
+        const row = h("div", { class: "pal-item", role: "option", id: `pal-${i}` }, it.workspaceIcon ? workspaceIcon(it.workspaceIcon) : icon(it.icon), h("span", { class: "lbl" }, it.label), it.sub ? h("span", { class: "sub" }, it.sub) : null);
         row.addEventListener("pointermove", () => {
           if (sel !== i) {
             sel = i;

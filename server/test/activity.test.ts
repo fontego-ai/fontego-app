@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ActivityResponse, Commit } from "@fontego/core";
-import { SCHEMA_VERSION } from "../src/db/database.ts";
+import { MIGRATIONS } from "../src/db/migrations.ts";
 import { recordCommit, recoverChanges } from "../src/files/write.ts";
 import type { RepoStore } from "../src/storage/types.ts";
 import { createWorkspace, sourceFrom } from "../src/workspaces/import.ts";
@@ -358,7 +358,10 @@ describe("the commit index", () => {
 
   test("a database from before: the first start reads every history, and says so until it has", async () => {
     const before = await allPages(s.adminToken, "archived=1", 7);
-    s.ctx.db.run(`DROP TABLE commits; DROP TABLE commit_index; PRAGMA user_version = ${SCHEMA_VERSION - 1}`);
+    // As the migration that brought the index leaves it: its tables, empty (later migrations stay as they are)
+    const indexMigration = MIGRATIONS.find((m) => m.includes("CREATE TABLE commits"))!;
+    s.ctx.db.run("DROP TABLE commits; DROP TABLE commit_index");
+    s.ctx.db.run(indexMigration);
     s.restart();
     expect(s.ctx.history.pending()).toEqual(["imported", "notes", "old", "restart", "team"]);
     for (let i = 0; i < 200 && s.ctx.history.pending().length; i++) await Bun.sleep(25);

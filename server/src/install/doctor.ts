@@ -16,6 +16,7 @@ import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
 import { buildContext } from "../server.ts";
+import { readTemplates, TEMPLATE_MANIFEST } from "../workspaces/templates.ts";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -157,6 +158,24 @@ export async function runDoctor(config: Config, opts: { mailTo?: string; transpo
           : undefined,
       );
     }
+
+    // Templates: their folders read, and each one's manifest too, or nothing can be made from it.
+    const { templates, unreadable } = readTemplates(config);
+    const broken = templates.filter((t) => t.problem);
+    const templateProblems = [...unreadable.map((u) => `can't read ${u}`), ...broken.map((t) => `${t.name} (${t.from}): ${t.problem}`)];
+    add(
+      "templates",
+      templateProblems.length ? "warn" : "ok",
+      templateProblems.length ? templateProblems.join("; ") : `${templates.length} template(s)${templates.length ? `: ${templates.map((t) => t.name).join(", ")}` : ""}`,
+      templateProblems.length
+        ? [
+            unreadable.length ? "Let the server's user read templatesDir." : "",
+            broken.length ? `Fix each template's ${TEMPLATE_MANIFEST} (icon, tags and [folders]); until then no workspace can start from it.` : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : undefined,
+    );
 
     // The public URL: something answers there, and it is this server.
     const url = new URL(config.publicUrl);

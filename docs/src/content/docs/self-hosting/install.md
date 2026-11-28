@@ -67,6 +67,9 @@ fontego-server init you@example.org --display-name "Our team" --workspace notes 
   - `--git URL|PATH`: a Git repository, with its history; `--branch` picks the branch and `--no-history` takes only
     its last version.
 
+  `--workspace-name`, `--workspace-description`, `--workspace-category`, `--workspace-icon` and `--workspace-tags`
+  describe it; the icon and the tags, left out, are the template's ([Templates](/admin/templates/)).
+
 Each option has its key in the `[init]` table of the config file, so one file can describe a whole install; options on
 the command line win. Running `init` again changes nothing that is already there.
 

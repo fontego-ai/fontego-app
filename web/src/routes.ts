@@ -34,7 +34,7 @@ export type Route =
   | { name: "authorize"; query: URLSearchParams; raw: string }
   | { name: "admin"; tab: AdminTab }
   | { name: "device"; code: string }
-  | { name: "home"; category: string | null; archived: boolean; newOpen: boolean }
+  | { name: "home"; category: string | null; archived: boolean; newOpen: boolean; tags: string[] }
   | { name: "activity" }
   | { name: "people"; invite: boolean }
   | { name: "person"; id: number }
@@ -55,10 +55,12 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "authorize") return { name: "authorize", query: params, raw };
   if (parts[0] === "device") return { name: "device", code: params.get("code") ?? "" };
   const newOpen = params.get("new") === "1";
+  // The home's filter by tags: the workspaces with every one of these
+  const tags = (params.get("tag") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
   if (parts[0] === "admin") {
     // Links from when People and Workspaces were tabs of Admin
     if (parts[1] === "people") return { name: "people", invite: false };
-    if (parts[1] === "workspaces") return { name: "home", category: null, archived: false, newOpen };
+    if (parts[1] === "workspaces") return { name: "home", category: null, archived: false, newOpen, tags };
     return { name: "admin", tab: ADMIN_TABS.find(([t]) => t === parts[1])?.[0] ?? "sessions" };
   }
   if (parts[0] === "activity") return { name: "activity" };
@@ -67,8 +69,8 @@ export function parseRoute(hash: string): Route {
     return { name: "people", invite: params.get("invite") === "1" };
   }
   if (parts[0] === "account") return { name: "account" };
-  if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1], archived: false, newOpen };
-  if (parts[0] === "archived") return { name: "home", category: null, archived: true, newOpen };
+  if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1], archived: false, newOpen, tags };
+  if (parts[0] === "archived") return { name: "home", category: null, archived: true, newOpen, tags };
   if (parts[0] === "w" && parts[1]) {
     const slug = parts[1];
     const tab = WORKSPACE_TABS.find((t) => t === params.get("tab")) ?? "about";
@@ -79,7 +81,7 @@ export function parseRoute(hash: string): Route {
     if (parts[2] === "search") return { name: "workspace", slug, path: null, search: params.get("q") ?? "", tab, only: false };
     return { name: "workspace", slug, path: null, search: null, tab, only: false };
   }
-  return { name: "home", category: null, archived: false, newOpen };
+  return { name: "home", category: null, archived: false, newOpen, tags };
 }
 
 const enc = encodeURIComponent;
@@ -98,8 +100,17 @@ export function workspaceHref(l: WorkspaceLocation): string {
   return q.length ? `${out}?${q.join("&")}` : out;
 }
 
+/** The home: every workspace, or one category's, or the archived ones; maybe only those with every one of `tags` */
+function listHref(o: { category?: string | null; archived?: boolean; tags?: readonly string[] }): string {
+  const base = o.archived ? "#/archived" : o.category ? `#/c/${enc(o.category)}` : "#/";
+  return o.tags?.length ? `${base}?tag=${o.tags.map(enc).join(",")}` : base;
+}
+
 export const hrefs = {
   home: () => "#/",
+  list: listHref,
+  /** The workspaces with this tag */
+  tag: (t: string) => listHref({ tags: [t] }),
   newWorkspace: () => "#/?new=1",
   category: (c: string) => `#/c/${enc(c)}`,
   archived: () => "#/archived",

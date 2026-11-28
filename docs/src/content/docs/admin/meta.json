@@ -3,6 +3,7 @@
   "pages": [
     "people",
     "workspaces",
+    "templates",
     "paths"
   ]
 }

@@ -7,13 +7,17 @@ import type { Policy } from "../../policy.ts";
 import { readZip, ZipError } from "../zip.ts";
 import { ignoredBy, type Candidate, type Skipped } from "./checks.ts";
 
-/** A folder on this machine, walked without following symlinks and without going into folders the rules ignore. */
-export async function folderCandidates(root: string, rules: IgnoreRules, skipped: Skipped): Promise<Candidate[]> {
+/**
+ * A folder on this machine, walked without following symlinks and without going into folders the rules ignore.
+ * `own` names top-level entries that belong to the source itself (a template's .fontego), left out without a word.
+ */
+export async function folderCandidates(root: string, rules: IgnoreRules, skipped: Skipped, own: readonly string[] = []): Promise<Candidate[]> {
   const out: Candidate[] = [];
   const walk = async (dir: string) => {
     const entries = (await readdir(join(root, dir), { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const e of entries) {
       const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (!dir && own.includes(e.name)) continue;
       const abs = join(root, rel);
       if (e.isDirectory()) {
         const m = rules.match(rel, true);

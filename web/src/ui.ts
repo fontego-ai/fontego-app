@@ -148,6 +148,19 @@ export function takeNotice(): HTMLElement | null {
   return f && f.content !== "" ? noticeOf(f) : null;
 }
 
+/**
+ * Whether what a workspace's card, header and About show of it is the same (its last change aside, which is painted
+ * in place): when it isn't, the page that shows it is drawn again.
+ */
+export const sameDescription = (a: WorkspaceInfo, b: WorkspaceInfo) =>
+  a.name === b.name &&
+  a.description === b.description &&
+  a.category === b.category &&
+  a.role === b.role &&
+  (a.archivedAt ?? null) === (b.archivedAt ?? null) &&
+  a.icon === b.icon &&
+  a.tags.join(",") === b.tags.join(",");
+
 // --- a workspace's last change, kept up to date as changes come in ---
 
 /** "Updated 5 min ago by Ana": a mark that paintUpdated fills again when the workspace changes */

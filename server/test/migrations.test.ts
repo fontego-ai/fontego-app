@@ -60,3 +60,32 @@ describe("folder descriptions and preferences", () => {
     }
   });
 });
+
+describe("a workspace's icon and tags", () => {
+  const at = MIGRATIONS.findIndex((m) => m.includes("ADD COLUMN icon"));
+
+  test("a database from before them keeps its workspaces, with no icon and no tags, and the server reads them", async () => {
+    expect(at).toBeGreaterThan(0);
+    const path = olderDatabase("before-icons.db", at);
+    const old = new Database(path);
+    old.run("INSERT INTO workspaces (id, slug, name, description, category, created_at) VALUES (1, 'notes', 'Notes', 'Ours', 'Internal', '2026-11-01T00:00:00.000Z')");
+    old.close();
+
+    const db = openDatabase(path);
+    try {
+      expect(db.query("SELECT slug, name, description, category, icon, tags FROM workspaces").all()).toEqual([
+        { slug: "notes", name: "Notes", description: "Ours", category: "Internal", icon: null, tags: "[]" },
+      ]);
+      // A new one, written as the server writes it, and one left without tags as old rows are
+      db.run("INSERT INTO workspaces (slug, name, created_at, icon, tags) VALUES ('acme', 'Acme', 'now', 'scales', '[\"legal\"]')");
+      db.run("INSERT INTO workspaces (slug, name, created_at) VALUES ('plain', 'Plain', 'now')");
+      expect(db.query("SELECT slug, icon, tags FROM workspaces ORDER BY slug").all()).toEqual([
+        { slug: "acme", icon: "scales", tags: '["legal"]' },
+        { slug: "notes", icon: null, tags: "[]" },
+        { slug: "plain", icon: null, tags: "[]" },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+});

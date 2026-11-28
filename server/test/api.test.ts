@@ -55,7 +55,7 @@ describe("API", () => {
     const list = await s.call(ana.token, "GET", "/v1/workspaces?category=clients");
     expect(list.data).toEqual({
       workspaces: [
-        { slug: "team", name: "Team", description: "", category: "clients", createdAt: expect.any(String), head: null, role: "editor", updatedAt: null, updatedBy: null, lastChange: null },
+        { slug: "team", name: "Team", description: "", category: "clients", createdAt: expect.any(String), head: null, role: "editor", updatedAt: null, updatedBy: null, lastChange: null, icon: null, tags: [] },
       ],
     });
     expect((await s.call(ana.token, "PUT", "/v1/workspaces/team/members/carl@example.org", { role: "reader" })).status).toBe(403);

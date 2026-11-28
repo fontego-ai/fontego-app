@@ -4,12 +4,12 @@
 import type { CategoriesResponse, CommitEvent, FolderInfo, Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { connectPopover } from "../connect.ts";
-import { clear, h, icon } from "../dom.ts";
+import { clear, h, icon, workspaceIcon } from "../dom.ts";
 import { hereMark } from "../here.ts";
 import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
 import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
-import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
+import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
 import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
@@ -83,6 +83,16 @@ export function upHref(): string | null {
 
 export const focusFiles = () => frame?.explorer.focusFilter();
 
+/**
+ * The tags of the workspaces this person sees, the most used first: what Settings suggests. The same list GET /tags
+ * counts (the workspaces in their lists), so it needs no call of its own and names nothing they don't see.
+ */
+function tagsInUse(list: WorkspaceInfo[]): string[] {
+  const counts = new Map<string, number>();
+  for (const w of list) for (const t of w.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+}
+
 function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTMLElement): HTMLElement {
   const isPinned = () => pinned().includes(w.slug);
   const pinLabel = h("span", {}, isPinned() ? "Pinned" : "Pin");
@@ -128,6 +138,7 @@ function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTM
       h(
         "div",
         { class: "ws-title" },
+        w.icon ? workspaceIcon(w.icon, "ws-icon head-icon") : null,
         h("h1", {}, h("a", { href: hrefs.workspace(w.slug) }, w.name)),
         roleSpan(w.role),
         w.archivedAt ? h("span", { class: "badge archived" }, "Archived") : null,
@@ -192,7 +203,7 @@ async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Pro
     w,
     tree,
     rules: pathRules(rules),
-    data: { members, categories: host.categories(), folders },
+    data: { members, categories: host.categories(), folders, tagsInUse: tagsInUse(host.workspaces()) },
     root: h("div", {}),
     notice: h("div", {}),
     explorer: null as unknown as Explorer,
@@ -383,9 +394,7 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
   if (change.list && !editingIn(f.w.slug)) {
     const now = host.find(f.w.slug);
     // An archived workspace is in nobody's list but a server admin's: not finding it says nothing new
-    const same = now
-      ? now.name === f.w.name && now.description === f.w.description && now.category === f.w.category && now.role === f.w.role && (now.archivedAt ?? null) === (f.w.archivedAt ?? null)
-      : !!f.w.archivedAt;
+    const same = now ? sameDescription(now, f.w) : !!f.w.archivedAt;
     if (!same) return host.render();
   }
   if (!change.workspaces.has(f.w.slug) || !w || w.head === f.w.head) return;
