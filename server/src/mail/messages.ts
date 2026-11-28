@@ -4,7 +4,8 @@ import type { Message } from "./mailer.ts";
 
 const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
-export function invitationMail(o: { instance: string; to: string; link: string; inviter: string; expiresAt: string }): Message {
+/** `url`: the instance's public address, for signing in from the CLI. */
+export function invitationMail(o: { instance: string; url: string; to: string; link: string; inviter: string; expiresAt: string }): Message {
   return {
     kind: "invitation",
     to: o.to,
@@ -15,6 +16,12 @@ export function invitationMail(o: { instance: string; to: string; link: string; 
       "",
       `Choose your password here. The link works once, until ${when(o.expiresAt)}:`,
       o.link,
+      "",
+      "To work from your computer, or with your AI agent, install the fontego command and sign in:",
+      "",
+      "  npm i -g fontego",
+      `  fontego login ${o.url.replace(/\/+$/, "")}`,
+      "  fontego setup     (teaches the AI agents on your computer to use it)",
       "",
       "If you weren't expecting this, you can ignore it.",
       "",

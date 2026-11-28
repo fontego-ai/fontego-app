@@ -1,0 +1,10 @@
+{
+  "title": "Using Fontego",
+  "pages": [
+    "cli",
+    "sync",
+    "files",
+    "agents",
+    "api"
+  ]
+}

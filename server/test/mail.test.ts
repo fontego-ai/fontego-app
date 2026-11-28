@@ -2,6 +2,7 @@
 // the message waits in the outbox instead of being lost.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { invitationMail } from "../src/mail/messages.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 interface Session {
@@ -118,5 +119,15 @@ describe("without SMTP", () => {
     expect((await s.call(s.adminToken, "GET", "/v1/admin/mail")).data).toMatchObject({ transport: "none", host: null, source: "nothing is set" });
     const r = await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "admin@example.org" });
     expect(r.data).toEqual({ status: "held", reason: "no SMTP is configured" });
+  });
+});
+
+describe("the invitation", () => {
+  test("says how to work from the computer: install the CLI, sign in to this instance, teach the agents", () => {
+    const m = invitationMail({ instance: "Acme", url: "https://files.acme.example/", to: "ana@example.org", link: "https://files.acme.example/#/link/x", inviter: "Joel", expiresAt: "2026-12-01T10:00:00.000Z" });
+    expect(m.text).toContain("Joel invited you to Acme.");
+    expect(m.text).toContain("npm i -g fontego");
+    expect(m.text).toContain("fontego login https://files.acme.example\n");
+    expect(m.text).toContain("fontego setup");
   });
 });

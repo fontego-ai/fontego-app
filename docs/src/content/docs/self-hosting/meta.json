@@ -1,0 +1,8 @@
+{
+  "title": "Self-hosting",
+  "pages": [
+    "install",
+    "configuration",
+    "production"
+  ]
+}

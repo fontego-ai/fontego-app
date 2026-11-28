@@ -91,7 +91,7 @@ export class Accounts {
     const { token, expiresAt } = this.links.create(u.id, "invite", by.user.id);
     const link = linkUrl(this.config.publicUrl, token);
     const inviter = by.user.name || by.user.email;
-    const delivery = await this.mailer.send(invitationMail({ instance: this.settings.displayName(), to: u.email, link, inviter, expiresAt }));
+    const delivery = await this.mailer.send(invitationMail({ instance: this.settings.displayName(), url: this.config.publicUrl, to: u.email, link, inviter, expiresAt }));
     return { user: this.summary(this.users.byId(u.id)!), expiresAt, delivery };
   }
 

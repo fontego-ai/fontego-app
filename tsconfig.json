@@ -19,6 +19,8 @@
   },
   "include": [
     "server/src/**/*.ts",
-    "server/test/**/*.ts"
+    "server/test/**/*.ts",
+    "docs/scripts/**/*.ts",
+    "docs/test/**/*.ts"
   ]
 }

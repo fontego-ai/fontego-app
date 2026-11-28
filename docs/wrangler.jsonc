@@ -1,0 +1,10 @@
+// docs.fontego.ai on Cloudflare: the static export in out/, served as a Worker's assets (what Pages became). No code
+// runs. Build first (bun run build), then deploy from a folder without a .env:
+// cd /tmp && npx wrangler deploy --config /path/to/docs/wrangler.jsonc
+{
+  "name": "fontego-docs",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./out", "not_found_handling": "404-page" },
+  "routes": [{ "pattern": "docs.fontego.ai", "custom_domain": true }],
+  "workers_dev": false
+}

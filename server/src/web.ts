@@ -3,6 +3,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { iconSvg } from "../../web/src/brand.ts";
 import { VERSION } from "./config.ts";
 
 const WEB_ROOT = join(import.meta.dir, "../../web");
@@ -21,14 +22,8 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** A plain folder mark with the version, small and grey, in the bottom-right corner. */
-function favicon(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1f2328"/>
-  <path d="M16 22a4 4 0 0 1 4-4h8l4 5h12a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4z" fill="#e6e8eb"/>
-  <text x="58" y="60" text-anchor="end" font-family="ui-monospace,monospace" font-size="9" fill="#9aa1a9" fill-opacity="0.85">${escapeHtml(VERSION)}</text>
-</svg>`;
-}
+/** The app icon (the symbol on its tile, web/src/brand.ts) with the version in the bottom-right corner. */
+const favicon = (): string => iconSvg(VERSION);
 
 interface Assets {
   html: string;
