@@ -6,6 +6,7 @@ import type {
   AdminToken,
   AdminWorkspace,
   ChangeEntry,
+  ChangeSetResult,
   Commit,
   ErrorBody,
   InstanceInfo,
@@ -30,14 +31,16 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly hint?: string,
+    readonly details?: unknown,
   ) {
     super(message);
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: { "x-requested-with": "fontego-web", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -49,9 +52,13 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     } catch {
       // not JSON
     }
-    throw new ApiError(res.status, err?.code ?? "http", err?.message ?? `HTTP ${res.status}`, err?.hint);
+    throw new ApiError(res.status, err?.code ?? "http", err?.message ?? `HTTP ${res.status}`, err?.hint, err?.details);
   }
   return (await res.json()) as T;
+}
+
+function get<T>(path: string, signal?: AbortSignal) {
+  return call<T>("GET", path, undefined, signal);
 }
 
 const enc = encodeURIComponent;
@@ -60,25 +67,32 @@ export const fileUrl = (ws: string, path: string, download = false) =>
   `/v1/workspaces/${enc(ws)}/files/${encPath(path)}${download ? "?download=1" : ""}`;
 
 export const api = {
-  me: () => call<Me>("GET", "/v1/me"),
+  me: (signal?: AbortSignal) => get<Me>("/v1/me", signal),
   signIn: (body: { email: string; password: string } | { token: string } | { code: string }) => call<{ user: Me["user"] }>("POST", "/v1/session", body),
   /** What a one-time link is for; the secret goes in the path to the API, never in a page's URL query */
-  link: (token: string) => call<LinkInfo>("GET", `/v1/links/${enc(token)}`),
+  link: (token: string, signal?: AbortSignal) => get<LinkInfo>(`/v1/links/${enc(token)}`, signal),
   useLink: (token: string, body: { password: string; name?: string }) => call<{ user: Me["user"] }>("POST", `/v1/links/${enc(token)}`, body),
   requestReset: (email: string) => call<{ ok: true }>("POST", "/v1/password-reset", { email }),
-  instance: () => call<InstanceInfo>("GET", "/v1/instance"),
+  instance: (signal?: AbortSignal) => get<InstanceInfo>("/v1/instance", signal),
   /** Connect a CLI, or refuse: the answer says where to send the browser back (the CLI, on this computer) */
   authorize: (body: Record<string, string | boolean>) => call<{ redirect: string }>("POST", "/v1/oauth/authorize", body),
-  deviceInfo: (code: string) => call<{ machine: string; requestedAt: string; expiresAt: string }>("GET", `/v1/oauth/device/${enc(code)}`),
+  deviceInfo: (code: string, signal?: AbortSignal) => get<{ machine: string; requestedAt: string; expiresAt: string }>(`/v1/oauth/device/${enc(code)}`, signal),
   deviceDecide: (code: string, approve: boolean) => call<{ ok: true }>("POST", `/v1/oauth/device/${enc(code)}`, { approve }),
   signOut: () => call<{ ok: true }>("DELETE", "/v1/session"),
-  workspaces: () => call<{ workspaces: WorkspaceInfo[] }>("GET", "/v1/workspaces").then((r) => r.workspaces),
-  workspace: (ws: string) => call<WorkspaceInfo>("GET", `/v1/workspaces/${enc(ws)}`),
-  members: (ws: string) => call<{ members: Member[] }>("GET", `/v1/workspaces/${enc(ws)}/members`).then((r) => r.members),
-  tree: (ws: string) => call<TreeResponse>("GET", `/v1/workspaces/${enc(ws)}/tree?recursive=1`),
-  history: (ws: string, path?: string) =>
-    call<{ commits: Commit[] }>("GET", `/v1/workspaces/${enc(ws)}/history?limit=50${path ? `&path=${enc(path)}` : ""}`).then((r) => r.commits),
-  search: (ws: string, q: string) => call<{ hits: SearchHit[] }>("GET", `/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`).then((r) => r.hits),
+  workspaces: (signal?: AbortSignal) => get<{ workspaces: WorkspaceInfo[] }>("/v1/workspaces", signal).then((r) => r.workspaces),
+  workspace: (ws: string, signal?: AbortSignal) => get<WorkspaceInfo>(`/v1/workspaces/${enc(ws)}`, signal),
+  members: (ws: string, signal?: AbortSignal) => get<{ members: Member[] }>(`/v1/workspaces/${enc(ws)}/members`, signal).then((r) => r.members),
+  /** What a workspace protects and rejects; any member may read it */
+  paths: (ws: string, signal?: AbortSignal) => get<{ rules: PathRule[] }>(`/v1/workspaces/${enc(ws)}/paths`, signal).then((r) => r.rules),
+  tree: (ws: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1`, signal),
+  history: (ws: string, path?: string | null, signal?: AbortSignal, limit = 50) =>
+    get<{ commits: Commit[] }>(`/v1/workspaces/${enc(ws)}/history?limit=${limit}${path ? `&path=${enc(path)}` : ""}`, signal).then((r) => r.commits),
+  /** One file written or deleted from the web: a change set of one operation, as `fontego write` and `fontego rm` send */
+  writeFile: (ws: string, path: string, content: string, baseHash: string | null, message: string) =>
+    call<ChangeSetResult>("POST", `/v1/workspaces/${enc(ws)}/changes`, { baseCommit: null, message, client: "web", ops: [{ op: "put", path, content, baseHash }] }),
+  deleteFile: (ws: string, path: string, baseHash: string, message: string) =>
+    call<ChangeSetResult>("POST", `/v1/workspaces/${enc(ws)}/changes`, { baseCommit: null, message, client: "web", ops: [{ op: "delete", path, baseHash }] }),
+  search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {
     users: () => call<{ users: UserSummary[] }>("GET", "/v1/admin/users").then((r) => r.users),
@@ -114,8 +128,8 @@ export const api = {
     audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
     changes: (q: Record<string, string>) => call<{ changes: ChangeEntry[] }>("GET", `/v1/admin/audit/changes?${new URLSearchParams(q)}`).then((r) => r.changes),
   },
-  async file(ws: string, path: string): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
-    const res = await fetch(fileUrl(ws, path), { credentials: "same-origin" });
+  async file(ws: string, path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
+    const res = await fetch(fileUrl(ws, path), { credentials: "same-origin", signal });
     if (!res.ok) {
       let err: ErrorBody["error"] | undefined;
       try {

@@ -1,0 +1,319 @@
+// One workspace: its header, then two columns that don't step on each other. On the left the files (explorer.ts), on
+// the right its tabs (panels.ts). Moving between files redraws only the left; changing tab, only the right.
+
+import type { Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
+import { api } from "../api.ts";
+import { connectPopover } from "../connect.ts";
+import { clear, h, icon, relativeTime } from "../dom.ts";
+import { pinned, togglePin } from "../prefs.ts";
+import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
+import { basename, button, dateText, dirname, messageOf, plural, roleSpan, setNotice, takeNotice, type Notice } from "../ui.ts";
+import { explorer, type Explorer } from "./explorer.ts";
+import { panel, TAB_LABELS, type PanelData } from "./panels.ts";
+import { pathRules, type PathRules } from "./rules.ts";
+import type { WorkspaceTree } from "./tree.ts";
+import type { WorkspaceContext } from "./views.ts";
+
+export interface PageHost {
+  main: HTMLElement;
+  appName: string;
+  me: () => Me;
+  workspaces: () => WorkspaceInfo[];
+  navigate: (href: string) => void;
+  /** Draws the page at the current address again */
+  render: () => Promise<void>;
+  refreshWorkspaces: () => Promise<void>;
+  renderSidebar: () => void;
+  errorPanel: (e: unknown) => HTMLElement;
+  getTree: (slug: string, head: string | null, signal: AbortSignal) => Promise<WorkspaceTree>;
+  dropTree: (slug: string) => void;
+}
+
+type WorkspaceRoute = Extract<Route, { name: "workspace" }>;
+
+interface Frame {
+  w: WorkspaceInfo;
+  tree: WorkspaceTree;
+  rules: PathRules;
+  data: PanelData;
+  root: HTMLElement;
+  notice: HTMLElement;
+  explorer: Explorer;
+  tabs: HTMLElement;
+  panel: HTMLElement;
+  /** What each column shows now, so a navigation redraws only the one that changes */
+  left: string | null;
+  right: string | null;
+  /** Each column's drawing in progress: only a newer one for the same column stops it, not a change in the other */
+  leftDraw: AbortController | null;
+  rightDraw: AbortController | null;
+  ctx: WorkspaceContext | null;
+}
+
+let frame: Frame | null = null;
+/** After an action that didn't change anything: draw both columns again anyway, where they were */
+let force = false;
+let keepScroll: number | null = null;
+
+/** Leaving the workspace pages: the next one is built from scratch */
+export function closeWorkspace() {
+  frame?.leftDraw?.abort();
+  frame?.rightDraw?.abort();
+  frame = null;
+}
+
+/** The files of the open workspace, for Jump to */
+export const openFiles = (): { w: WorkspaceInfo; paths: string[]; href: (p: string) => string } | null =>
+  frame?.ctx ? { w: frame.w, paths: frame.tree.files.map((f) => f.path), href: (p) => frame!.ctx!.href({ path: p, search: null }) } : null;
+
+/** Up one folder from what is open (Backspace), or null at the top */
+export function upHref(): string | null {
+  const c = frame?.ctx;
+  if (!c || c.loc.search !== null || !c.loc.path) return null;
+  return c.href({ path: dirname(c.loc.path) || null, search: null });
+}
+
+export const focusFiles = () => frame?.explorer.focusFilter();
+
+function header(host: PageHost, w: WorkspaceInfo, members: Member[]): HTMLElement {
+  const isPinned = () => pinned().includes(w.slug);
+  const pinLabel = h("span", {}, isPinned() ? "Pinned" : "Pin");
+  const pin = h("button", { class: "tool pressable", type: "button", "aria-pressed": String(isPinned()) }, icon("star"), pinLabel);
+  pin.addEventListener("click", () => {
+    togglePin(w.slug);
+    pin.setAttribute("aria-pressed", String(isPinned()));
+    pinLabel.textContent = isPinned() ? "Pinned" : "Pin";
+    host.renderSidebar();
+  });
+  const connect = h(
+    "button",
+    { class: "small-button primary-small pressable", type: "button", id: "connect-btn", "aria-haspopup": "dialog", "aria-expanded": "false" },
+    icon("terminal"),
+    h("span", {}, "Use on your computer"),
+  );
+  connect.addEventListener("click", () => connectPopover(w, connect));
+  return h(
+    "header",
+    { class: "ws-head" },
+    h(
+      "nav",
+      { class: "crumbs", "aria-label": "Breadcrumb" },
+      h("a", { href: hrefs.home() }, "Workspaces"),
+      w.archivedAt
+        ? [h("span", { class: "sep" }, "/"), h("a", { href: hrefs.archived() }, "Archived")]
+        : w.category
+          ? [h("span", { class: "sep" }, "/"), h("a", { href: hrefs.category(w.category) }, w.category)]
+          : null,
+    ),
+    h(
+      "div",
+      { class: "ws-title-row" },
+      h(
+        "div",
+        { class: "ws-title" },
+        h("h1", {}, h("a", { href: hrefs.workspace(w.slug) }, w.name)),
+        roleSpan(w.role),
+        w.archivedAt ? h("span", { class: "badge archived" }, "Archived") : null,
+      ),
+      h("div", { class: "tools ws-tools" }, pin, connect),
+    ),
+    w.description ? h("p", { class: "ws-desc" }, w.description) : h("p", { class: "ws-desc muted" }, "No description yet."),
+    h(
+      "div",
+      { class: "ws-meta" },
+      h(
+        "span",
+        { class: "muted", title: w.updatedAt ? new Date(w.updatedAt).toLocaleString() : null },
+        w.updatedAt ? `Updated ${relativeTime(w.updatedAt)}${w.updatedBy ? ` by ${w.updatedBy}` : ""}` : "No changes yet",
+      ),
+      members.length
+        ? h(
+            "p",
+            { class: "members muted" },
+            `${plural(members.length, "member")}: `,
+            members.map((m, i) => [i ? ", " : "", m.name || m.email, h("span", { class: "muted" }, ` (${m.role})`)]),
+          )
+        : null,
+    ),
+  );
+}
+
+function archivedNotice(host: PageHost, w: WorkspaceInfo, done: WorkspaceContext["done"]): HTMLElement {
+  return h(
+    "div",
+    { class: "notice", role: "note" },
+    h(
+      "p",
+      {},
+      h("strong", {}, "Archived. "),
+      `It was archived on ${dateText(w.archivedAt!)}: it's out of everyone's lists, and read-only until a server admin brings it back. Synced folders keep their copy.`,
+    ),
+    host.me().user.isAdmin
+      ? h(
+          "div",
+          { class: "actions" },
+          button("Unarchive", async (b) => {
+            b.disabled = true;
+            try {
+              await api.admin.unarchive(w.slug);
+              done({ ok: true, content: `${w.name} is back, as it was.` }, { changed: true });
+            } catch (e) {
+              done({ ok: false, content: messageOf(e) });
+            }
+          }),
+        )
+      : null,
+  );
+}
+
+async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Promise<Frame> {
+  const [tree, rules, members] = await Promise.all([
+    host.getTree(w.slug, w.head, signal),
+    api.paths(w.slug, signal).catch((): PathRule[] => []),
+    api.members(w.slug, signal).catch((): Member[] => []),
+  ]);
+  signal.throwIfAborted();
+  const categories = [...new Set(host.workspaces().map((x) => x.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const f: Frame = {
+    w,
+    tree,
+    rules: pathRules(rules),
+    data: { members, categories },
+    root: h("div", {}),
+    notice: h("div", {}),
+    explorer: null as unknown as Explorer,
+    tabs: h("nav", { class: "tabs", "aria-label": "Workspace" }),
+    panel: h("div", { class: "ws-panel" }),
+    left: null,
+    right: null,
+    leftDraw: null,
+    rightDraw: null,
+    ctx: null,
+  };
+  const first = context(host, f, { slug: w.slug, path: null, search: null, tab: "about", only: false });
+  f.explorer = explorer(first, host.navigate, host.errorPanel);
+  f.root.append(
+    header(host, w, members),
+    f.notice,
+    w.archivedAt ? archivedNotice(host, w, first.done) : "",
+    h("div", { class: "ws-split" }, f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel)),
+  );
+  return f;
+}
+
+function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceContext {
+  const c: WorkspaceContext = {
+    w: f.w,
+    tree: f.tree,
+    rules: f.rules,
+    loc,
+    serverAdmin: host.me().user.isAdmin,
+    meEmail: host.me().user.email,
+    href: (o) => {
+      const path = "path" in o ? (o.path ?? null) : loc.path;
+      const search = "search" in o ? (o.search ?? null) : "path" in o ? null : loc.search;
+      const tab = o.tab ?? loc.tab;
+      const only = "only" in o ? !!o.only : path === loc.path ? loc.only : false;
+      return workspaceHref({ slug: loc.slug, path, search, tab, only });
+    },
+    done: (notice: Notice, o = {}) => void finish(host, f, notice, o),
+    redraw: () => void f.explorer.update(c, new AbortController().signal).catch(() => {}),
+  };
+  return c;
+}
+
+async function finish(host: PageHost, f: Frame, notice: Notice, o: { changed?: boolean; go?: string }) {
+  setNotice(notice);
+  keepScroll = host.main.scrollTop;
+  if (o.changed) {
+    if (frame === f) closeWorkspace();
+    host.dropTree(f.w.slug);
+    await host.refreshWorkspaces().catch(() => {});
+  } else force = true;
+  if (o.go && o.go !== location.hash) {
+    keepScroll = null;
+    return host.navigate(o.go);
+  }
+  await host.render();
+}
+
+async function drawRight(host: PageHost, f: Frame, c: WorkspaceContext) {
+  f.rightDraw?.abort();
+  const mine = new AbortController();
+  f.rightDraw = mine;
+  const signal = mine.signal;
+  const redraw = () => void drawRight(host, f, c);
+  f.panel.className = `ws-panel tab-${c.loc.tab}`;
+  try {
+    const view = await panel(c, f.data, signal, host.navigate, redraw);
+    if (signal.aborted) return;
+    clear(f.panel);
+    f.panel.append(...view);
+  } catch (e) {
+    if (signal.aborted) return;
+    clear(f.panel);
+    f.panel.appendChild(host.errorPanel(e));
+  }
+}
+
+export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, signal: AbortSignal) {
+  const listed = host.workspaces().find((x) => x.slug === route.slug);
+  // Archived ones are in nobody's list; a server admin still opens them
+  const w = listed ?? (await api.workspace(route.slug, signal));
+  signal.throwIfAborted();
+  let f = frame;
+  if (!f || f.w.slug !== w.slug || f.w.head !== w.head || f.w.archivedAt !== w.archivedAt || f.w.name !== w.name || !host.main.contains(f.root)) {
+    f = await build(host, w, signal);
+    if (signal.aborted) return;
+    closeWorkspace();
+    frame = f;
+    clear(host.main);
+    host.main.appendChild(f.root);
+  }
+  const manage = w.role === "admin";
+  const tab: WorkspaceTab = route.tab === "settings" && !manage ? "about" : route.tab;
+  const loc: WorkspaceLocation = { slug: w.slug, path: route.path, search: route.search, tab, only: route.only };
+  const c = context(host, f, loc);
+  f.ctx = c;
+  document.title = `${loc.path && loc.search === null ? basename(loc.path) : w.name} · ${host.appName}`;
+  clear(f.notice);
+  const n = takeNotice();
+  if (n) f.notice.appendChild(n);
+
+  clear(f.tabs);
+  for (const [k, label, ic] of TAB_LABELS) {
+    if (k === "settings" && !manage) continue;
+    f.tabs.appendChild(
+      h(
+        "a",
+        { class: "tab pressable", href: c.href({ tab: k }), "aria-current": k === tab ? "page" : null },
+        icon(ic),
+        label,
+        k === "access" ? h("span", { class: "tab-count" }, String(f.data.members.length)) : null,
+      ),
+    );
+  }
+
+  const left = `${loc.path}|${loc.search}`;
+  const right = `${loc.tab}|${loc.only ? loc.path : ""}`;
+  const redo = force;
+  force = false;
+  const jobs: Array<Promise<void>> = [];
+  if (left !== f.left || redo) {
+    if (left !== f.left && keepScroll === null) host.main.scrollTop = 0;
+    f.left = left;
+    f.leftDraw?.abort();
+    f.leftDraw = new AbortController();
+    jobs.push(f.explorer.update(c, f.leftDraw.signal));
+  }
+  if (right !== f.right || redo) {
+    f.right = right;
+    jobs.push(drawRight(host, f, c));
+  }
+  await Promise.all(jobs);
+  if (signal.aborted) return;
+  if (keepScroll !== null) {
+    host.main.scrollTop = keepScroll;
+    keepScroll = null;
+  }
+}

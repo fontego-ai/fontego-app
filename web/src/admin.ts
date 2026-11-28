@@ -4,20 +4,11 @@
 import type { InvitationResult, PathRule, SettingEntry, SettingValue, UserSummary } from "../../core/src/types.ts";
 import { api, ApiError } from "./api.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
-
-export type AdminTab = "people" | "sessions" | "workspaces" | "mail" | "activity" | "settings";
-
-export const ADMIN_TABS: Array<[AdminTab, string]> = [
-  ["people", "People"],
-  ["sessions", "Sessions and tokens"],
-  ["workspaces", "Workspaces"],
-  ["mail", "Mail"],
-  ["activity", "Activity"],
-  ["settings", "Settings"],
-];
+import { ADMIN_TABS, type AdminTab } from "./routes.ts";
 
 export interface AdminHost {
   main: HTMLElement;
+  signal: AbortSignal;
   appName: string;
   meEmail: string;
   /** After a workspace is created, renamed, archived or brought back: the sidebar lists it */
@@ -29,18 +20,19 @@ type Cell = HTMLElement | string | null;
 const messageOf = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? ` ${e.hint}` : ""}` : "Can't reach the server.");
 
 /** What the last action did, shown at the top after the page reloads */
-let flash: { ok: boolean; content: HTMLElement | string } | null = null;
+type Notice = { ok: boolean; content: HTMLElement | string };
 let current: { host: AdminHost; tab: AdminTab } | null = null;
 
-const reload = () => (current ? renderAdmin(current.host, current.tab) : Promise.resolve());
-
 async function act(action: () => Promise<HTMLElement | string>) {
+  const page = current;
+  if (!page || page.host.signal.aborted) return;
+  let notice: Notice;
   try {
-    flash = { ok: true, content: await action() };
+    notice = { ok: true, content: await action() };
   } catch (e) {
-    flash = { ok: false, content: messageOf(e) };
+    notice = { ok: false, content: messageOf(e) };
   }
-  await reload();
+  if (!page.host.signal.aborted) await renderAdmin(page.host, page.tab, notice);
 }
 
 function button(label: string, action: () => Promise<HTMLElement | string>, danger = false): HTMLButtonElement {
@@ -226,7 +218,7 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
     const f = form(
       async (d) => {
         await api.admin.editWorkspace(open.slug, { name: d.name, description: d.description, category: d.category });
-        editing = null;
+        if (!host.signal.aborted) editing = null;
         await host.refreshWorkspaces();
         return `Updated ${open.slug}.`;
       },
@@ -308,7 +300,7 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
     const f = form(
       async (d) => {
         await api.admin.deleteWorkspace(open.slug, d.confirm ?? "");
-        editing = null;
+        if (!host.signal.aborted) editing = null;
         return `Workspace ${open.slug} deleted for good.`;
       },
       [field(`Type ${open.slug} to confirm`, confirmField)],
@@ -334,14 +326,14 @@ async function workspaces(host: AdminHost): Promise<HTMLElement> {
   const archive = (slug: string) =>
     button("Archive", async () => {
       await api.admin.archive(slug);
-      editing = null;
+      if (!host.signal.aborted) editing = null;
       await host.refreshWorkspaces();
       return `${slug} is archived: out of everyone's lists, and read-only until you bring it back.`;
     });
   const unarchive = (slug: string) =>
     button("Unarchive", async () => {
       await api.admin.unarchive(slug);
-      editing = null;
+      if (!host.signal.aborted) editing = null;
       await host.refreshWorkspaces();
       return `${slug} is back, as it was.`;
     });
@@ -570,13 +562,11 @@ async function settings(): Promise<HTMLElement> {
   );
 }
 
-export async function renderAdmin(host: AdminHost, tab: AdminTab) {
+export async function renderAdmin(host: AdminHost, tab: AdminTab, shown?: Notice) {
   current = { host, tab };
   const { main } = host;
   document.title = `Admin · ${host.appName}`;
   const body = h("div", { class: "admin-body" }, h("p", { class: "muted" }, "Loading…"));
-  const shown = flash;
-  flash = null;
   clear(main);
   append(main, [
     h(
@@ -597,9 +587,11 @@ export async function renderAdmin(host: AdminHost, tab: AdminTab) {
   if (active) active.parentElement!.scrollLeft = active.offsetLeft - 16;
   try {
     const content = await (tab === "people" ? people(host) : tab === "sessions" ? sessions() : tab === "workspaces" ? workspaces(host) : tab === "mail" ? mail() : tab === "settings" ? settings() : activity());
+    if (host.signal.aborted) return;
     clear(body);
     body.appendChild(content);
   } catch (e) {
+    if (host.signal.aborted) return;
     clear(body);
     body.appendChild(h("div", { class: "panel error" }, h("strong", {}, "Can't load this"), h("p", {}, messageOf(e))));
   }

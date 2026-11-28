@@ -70,7 +70,7 @@ function checkSymlink(path: string, bytes: Uint8Array) {
 }
 
 /**
- * The checks every file written goes through, in a change set or an import (workspaces/import.ts): the workspace's
+ * The checks every file written goes through, in a change set or an import (workspaces/import/checks.ts): the workspace's
  * protected and rejected paths, the content rules (size, secrets) and where a symlink points. Throws the ApiError
  * that says why not.
  */

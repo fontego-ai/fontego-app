@@ -7,32 +7,21 @@
 //
 // A template is a folder that ships with the server (examples/) or the instance's own (templatesDir in the config).
 
-import {
-  IgnoreRules,
-  normalizePath,
-  PathError,
-  TEMPLATE_NAME,
-  type IgnoreMatch,
-  type SkippedFile,
-  type TemplateInfo,
-  type WorkspaceImport,
-} from "@fontego/core";
+import { IgnoreRules, TEMPLATE_NAME, type TemplateInfo, type WorkspaceImport } from "@fontego/core";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { lstat, readdir, readFile, readlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Config } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
-import { checkWrite } from "../files/changes.ts";
 import { credentialTrailer, recordCommit, type Writer } from "../files/write.ts";
 import { GitError } from "../git.ts";
-import type { Policy } from "../policy.ts";
 import type { WriteChange } from "../storage/types.ts";
 import { GitSource, redactUrl } from "./git-source.ts";
-import type { PathGuard } from "./paths.ts";
 import type { WorkspaceFields, WorkspaceRow } from "./workspaces.ts";
-import { readZip, ZipEntryError, ZipError } from "./zip.ts";
+import { ImportChecker, Skipped, type Candidate } from "./import/checks.ts";
+import { folderCandidates, zipCandidates } from "./import/sources.ts";
 
 export type ImportSource =
   | { kind: "empty" }
@@ -86,147 +75,6 @@ export function sourceFrom(opts: { template?: string; from?: string; git?: strin
   return { kind: "empty" };
 }
 
-/** Files an import left out, one entry per path. */
-class Skipped {
-  private readonly byPath = new Map<string, SkippedFile>();
-
-  add(path: string, code: string, message: string, hint?: string) {
-    const known = this.byPath.get(path);
-    if (known) known.versions = (known.versions ?? 1) + 1;
-    else this.byPath.set(path, { path, code, message, ...(hint ? { hint } : {}) });
-  }
-
-  list(history: boolean): SkippedFile[] {
-    return [...this.byPath.values()].map((s) => (history ? { ...s, versions: s.versions ?? 1 } : (({ versions: _, ...rest }) => rest)(s)));
-  }
-}
-
-const ignoredBy = (m: IgnoreMatch) => (m.source === "built-in" ? `the built-in rule ${m.pattern}` : `${m.pattern} in ${m.source}${m.line ? ` (line ${m.line})` : ""}`);
-
-/** One file a source offers, read only when its turn comes. */
-interface Candidate {
-  path: string;
-  mode: string;
-  size: number;
-  read: () => Promise<Uint8Array>;
-}
-
-/** The checks one file goes through; its bytes if it comes in, or null with the reason noted. */
-class Checker {
-  constructor(
-    private readonly rules: IgnoreRules,
-    private readonly guard: PathGuard,
-    private readonly policy: Policy,
-    readonly skipped: Skipped,
-  ) {}
-
-  async check(c: Candidate): Promise<{ path: string; bytes: Uint8Array } | null> {
-    let path: string;
-    try {
-      path = normalizePath(c.path);
-    } catch (e) {
-      if (e instanceof PathError) return this.skip(c.path, e.code, e.message, e.hint);
-      throw e;
-    }
-    await this.rules.prepare(path);
-    const m = this.rules.match(path, false);
-    if (m.ignored) return this.skip(m.folder ? `${m.folder}/` : path, "ignored", `Ignored by ${ignoredBy(m)}.`);
-    if (c.mode === "160000") return this.skip(path, "submodule", `${path} is a Git submodule; its files are in another repository.`, "Import that repository on its own.");
-    if (c.size > this.policy.maxFileBytes) {
-      return this.skip(path, "file_too_large", `${path} is ${c.size} bytes; the limit is ${this.policy.maxFileBytes}.`, "Keep large binaries out of the workspace, or ask the server admin to raise maxFileBytes.");
-    }
-    let bytes: Uint8Array;
-    try {
-      bytes = await c.read();
-    } catch (e) {
-      if (e instanceof ZipEntryError) return this.skip(path, e.code, e.message);
-      throw e;
-    }
-    try {
-      checkWrite(path, bytes, c.mode, this.policy, this.guard);
-    } catch (e) {
-      if (e instanceof ApiError) return this.skip(path, e.code, e.message, e.hint);
-      throw e;
-    }
-    return { path, bytes };
-  }
-
-  private skip(path: string, code: string, message: string, hint?: string): null {
-    this.skipped.add(path, code, message, hint);
-    return null;
-  }
-}
-
-/** A folder on this machine, walked without following symlinks and without going into folders the rules ignore. */
-async function folderCandidates(root: string, rules: IgnoreRules, skipped: Skipped): Promise<Candidate[]> {
-  const out: Candidate[] = [];
-  const walk = async (dir: string) => {
-    const entries = (await readdir(join(root, dir), { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));
-    for (const e of entries) {
-      const rel = dir ? `${dir}/${e.name}` : e.name;
-      const abs = join(root, rel);
-      if (e.isDirectory()) {
-        const m = rules.match(rel, true);
-        if (m.ignored) {
-          skipped.add(`${rel}/`, "ignored", `Ignored by ${ignoredBy(m)}.`);
-          continue;
-        }
-        await rules.enter(rel);
-        await walk(rel);
-      } else if (e.isSymbolicLink()) {
-        out.push({ path: rel, mode: "120000", size: 0, read: async () => new TextEncoder().encode(await readlink(abs)) });
-      } else if (e.isFile()) {
-        const st = await lstat(abs);
-        out.push({ path: rel, mode: st.mode & 0o111 ? "100755" : "100644", size: st.size, read: async () => new Uint8Array(await readFile(abs)) });
-      } else {
-        skipped.add(rel, "not_a_file", `${rel} is not a file, a folder or a symlink.`);
-      }
-    }
-  };
-  await walk("");
-  return out;
-}
-
-/** Zips made on macOS carry this folder of resource forks: never content. */
-const MAC_ZIP_JUNK = /^__MACOSX(\/|$)/;
-
-function zipCandidates(path: string, policy: Policy, skipped: Skipped): { candidates: Candidate[]; read: (p: string) => Promise<string | null> } {
-  let entries;
-  try {
-    entries = readZip(new Uint8Array(readFileSync(path)));
-  } catch (e) {
-    if (e instanceof ZipError) throw new ApiError(422, "invalid_zip", `${basename(path)}: ${e.message}`);
-    throw e;
-  }
-  entries = entries.filter((e) => !MAC_ZIP_JUNK.test(e.path));
-  // A zip of a folder usually holds that folder: its files come in at the top.
-  const top = entries[0]?.path.split("/")[0];
-  const strip = top && entries.every((e) => e.path.startsWith(`${top}/`)) ? top.length + 1 : 0;
-  const candidates = entries.map((e) => ({ path: e.path.slice(strip), mode: e.mode, size: e.size, read: async () => e.read(policy.maxFileBytes) }));
-  const byPath = new Map(candidates.map((c) => [c.path, c]));
-  return {
-    candidates,
-    read: async (p) => {
-      const c = byPath.get(p);
-      return c ? new TextDecoder().decode(await c.read()) : null;
-    },
-  };
-}
-
-/** A file and a folder with the same name can't both be in a workspace; the file stays out. */
-function dropClashes(files: Array<{ path: string; bytes: Uint8Array; mode: string }>, skipped: Skipped) {
-  const folders = new Set<string>();
-  for (const f of files) {
-    const parts = f.path.split("/");
-    for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join("/"));
-  }
-  return files.filter((f) => {
-    if (!folders.has(f.path)) return true;
-    skipped.add(f.path, "exists", `${f.path} is both a file and a folder in the source; the folder came in.`);
-    return false;
-  });
-}
-
 function trailers(who: Writer): Record<string, string> {
   return { Client: who.client, ...(who.by ? credentialTrailer(who.by) : {}), ...(who.agent ? { Agent: who.agent } : {}) };
 }
@@ -242,15 +90,6 @@ async function commitFiles(ctx: Context, slug: string, files: Array<{ path: stri
   return commit;
 }
 
-async function checkAll(candidates: Candidate[], checker: Checker) {
-  const files: Array<{ path: string; bytes: Uint8Array; mode: string }> = [];
-  for (const c of candidates) {
-    const ok = await checker.check(c);
-    if (ok) files.push({ ...ok, mode: c.mode });
-  }
-  return dropClashes(files, checker.skipped);
-}
-
 /** Fills an empty workspace from a source; the workspace's admin `who` writes it. */
 async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: GitSource | null, who: Writer): Promise<WorkspaceImport> {
   const slug = row.slug;
@@ -263,22 +102,34 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: 
     return { kind: "empty", source: "empty", files: 0, commits: 0, head: null, skipped: [], summary: `It is empty. To bring in a folder of yours: fontego link ${slug} FOLDER` };
   }
 
+  async function importSnapshot(candidates: Candidate[], rules: IgnoreRules, label: string, message: string) {
+    const checker = new ImportChecker(rules, guard, policy, skipped);
+    const files = await checker.checkAll(candidates);
+    const head = await commitFiles(ctx, slug, files, message, who);
+    return done({
+      kind: source.kind,
+      source: label,
+      files: files.length,
+      commits: head ? 1 : 0,
+      head,
+      ...(source.kind === "git" ? { history: false } : {}),
+      skipped: skipped.list(false),
+    });
+  }
+
   if (source.kind === "template" || source.kind === "folder") {
     const root = source.kind === "template" ? templateDir(ctx.config, source.name) : source.path;
     const rules = await fromDisk(root);
-    const files = await checkAll(await folderCandidates(root, rules, skipped), new Checker(rules, guard, policy, skipped));
+    const candidates = await folderCandidates(root, rules, skipped);
     const label = source.kind === "template" ? `template ${source.name}` : `folder ${basename(root)}`;
-    const head = await commitFiles(ctx, slug, files, source.kind === "template" ? `Start from the ${label}` : `Import the ${label}`, who);
-    return done({ kind: source.kind, source: label, files: files.length, commits: head ? 1 : 0, head, skipped: skipped.list(false) });
+    return importSnapshot(candidates, rules, label, source.kind === "template" ? `Start from the ${label}` : `Import the ${label}`);
   }
 
   if (source.kind === "zip") {
-    const { candidates, read } = zipCandidates(source.path, policy, skipped);
+    const { candidates, read } = zipCandidates(source.path, policy);
     const rules = await IgnoreRules.load(read);
-    const files = await checkAll(candidates, new Checker(rules, guard, policy, skipped));
     const label = basename(source.path);
-    const head = await commitFiles(ctx, slug, files, `Import ${label}`, who);
-    return done({ kind: "zip", source: label, files: files.length, commits: head ? 1 : 0, head, skipped: skipped.list(false) });
+    return importSnapshot(candidates, rules, label, `Import ${label}`);
   }
 
   // Git: the ignore rules are the ones its last commit carries, for every version.
@@ -289,16 +140,14 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, git: 
     const f = tipByPath.get(p);
     return f && f.type === "blob" ? new TextDecoder().decode(await src.objects.read(f.hash)) : null;
   });
-  const checker = new Checker(rules, guard, policy, skipped);
   const label = `${redactUrl(source.url)} (${src.branch})`;
 
   if (!source.history) {
     const candidates = tipFiles.map((f) => ({ path: f.path, mode: f.mode, size: f.size, read: () => src.objects.read(f.hash) }));
-    const files = await checkAll(candidates, checker);
-    const head = await commitFiles(ctx, slug, files, `Import ${label} at ${src.tip?.slice(0, 12) ?? "its start"}`, who);
-    return done({ kind: "git", source: label, files: files.length, commits: head ? 1 : 0, head, history: false, skipped: skipped.list(false) });
+    return importSnapshot(candidates, rules, label, `Import ${label} at ${src.tip?.slice(0, 12) ?? "its start"}`);
   }
 
+  const checker = new ImportChecker(rules, guard, policy, skipped);
   const decided = new Map<string, boolean>();
   const imported = await ctx.queue.run(slug, () =>
     ctx.repos.importHistory(slug, { gitDir: src.dir, ref: src.ref }, async ({ path, mode, hash }) => {

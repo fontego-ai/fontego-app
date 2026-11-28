@@ -40,6 +40,20 @@ const ICONS: Record<string, string> = {
   download: "M12 4v11 M7 10l5 5 5-5 M5 20h14",
   copy: "M8 8h11v11H8z M5 16V5h11",
   back: "M15 6l-6 6 6 6",
+  overview: "M4 5h16v14H4z M8 9h8 M8 13h5",
+  members: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20a6 6 0 0 1 12 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a5.5 5.5 0 0 1 3 5.5",
+  settings: "M4 7h10 M18 7h2 M4 17h4 M12 17h8 M16 5v4 M10 15v4",
+  star: "M12 4l2.5 5.1 5.5.8-4 3.9.9 5.6-4.9-2.6-4.9 2.6.9-5.6-4-3.9 5.5-.8z",
+  terminal: "M5 8l4 4-4 4 M12 17h7",
+  edit: "M5 19h4L19 9l-4-4L5 15z M13 7l4 4",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M5 20a7 7 0 0 1 14 0",
+  grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
+  tree: "M4 5h5 M4 5v14 M4 12h5 M4 19h5 M12 5h8 M12 12h8 M12 19h8",
+  up: "M12 19V5 M6 11l6-6 6 6",
+  code: "M9 7l-5 5 5 5 M15 7l5 5-5 5",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  shield: "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z",
+  agent: "M7 9h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M12 9V5 M10 5h4 M9.5 14h.01 M14.5 14h.01",
 };
 
 export function icon(name: keyof typeof ICONS | string, cls = "icon"): SVGSVGElement {

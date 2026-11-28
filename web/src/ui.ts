@@ -1,0 +1,113 @@
+// Small pieces the pages share: buttons, copyable text, the CLI line under a form, the notice after an action, the
+// empty picture of a person, and the floating panel a button opens.
+
+import type { Role } from "../../core/src/schemas.ts";
+import { ApiError } from "./api.ts";
+import { h, icon } from "./dom.ts";
+
+export const ROLE_TEXT: Record<Role, string> = { admin: "Admin", editor: "Editor", reader: "Reader" };
+export const ROLE_CAN: Record<Role, string> = {
+  reader: "You can read it and keep a synced copy.",
+  editor: "You can read it, change files and keep a synced copy.",
+  admin: "You can change files, members and settings.",
+};
+
+export const roleSpan = (role: Role | null) =>
+  role ? h("span", { class: `role role-${role}` }, ROLE_TEXT[role]) : h("span", { class: "role role-none" }, "Not a member");
+
+/** People have no picture yet: an empty silhouette, never their initials */
+export const avatar = (size = "") => h("span", { class: `avatar ${size}`.trim(), "aria-hidden": "true" }, icon("user"));
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+export const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+export const messageOf = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? ` ${e.hint}` : ""}` : "Can't reach the server.");
+
+export function button(label: string | Array<Node | string>, onclick: (b: HTMLButtonElement) => void, cls = ""): HTMLButtonElement {
+  const b = h("button", { class: `small-button pressable ${cls}`.trim(), type: "button" }, label);
+  b.addEventListener("click", () => onclick(b));
+  return b;
+}
+
+export function copyable(text: string): HTMLElement {
+  const copy = button("Copy", async (b) => {
+    await navigator.clipboard?.writeText(text).catch(() => {});
+    b.textContent = "Copied";
+  });
+  return h("div", { class: "copyable" }, h("code", {}, text), copy);
+}
+
+/** The same action from a terminal, under the form that does it here */
+export const cliLine = (text: string) => h("p", { class: "muted small cli-line" }, "In the terminal: ", h("code", {}, text));
+
+export const section = (title: string | null, ...children: Array<Node | string | null | false | Array<Node | null>>) =>
+  h("section", { class: "admin-section" }, title ? h("h2", {}, title) : null, ...children);
+
+// --- the notice at the top after an action: what it did, or why it didn't ---
+
+export type Notice = { ok: boolean; content: Node | string };
+let flash: Notice | null = null;
+
+export const setNotice = (n: Notice | null) => (flash = n);
+/** The notice waiting to be shown, once: the next page drawn after this one doesn't show it again */
+export function takeNotice(): HTMLElement | null {
+  const f = flash;
+  flash = null;
+  return f && f.content !== "" ? h("div", { class: `notice ${f.ok ? "ok" : "fail"}`, role: "status" }, f.content) : null;
+}
+
+// --- dates ---
+
+export const dateText = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+export const dateTimeText = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Today, Yesterday, or the weekday and date */
+export function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  const n = new Date();
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((day(n) - day(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+}
+
+// --- a panel that floats under the button that opens it; clicking elsewhere or Escape closes it ---
+
+let pop: { el: HTMLElement; anchor: HTMLElement } | null = null;
+
+export function closePopover(focus = true) {
+  if (!pop) return;
+  const { el, anchor } = pop;
+  pop = null;
+  el.remove();
+  anchor.setAttribute("aria-expanded", "false");
+  if (focus) anchor.focus({ preventScroll: true });
+}
+
+export const popoverOpen = () => pop !== null;
+
+export function popover(anchor: HTMLElement, label: string, content: Node[]) {
+  if (pop && pop.anchor === anchor) return closePopover();
+  closePopover(false);
+  const el = h("div", { class: "popover", role: "dialog", "aria-label": label }, content);
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect();
+  // CSP forbids style attributes; CSSOM is allowed.
+  el.style.left = `${Math.min(Math.max(12, r.right - el.offsetWidth), window.innerWidth - el.offsetWidth - 12)}px`;
+  el.style.top = `${Math.max(12, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
+  anchor.setAttribute("aria-expanded", "true");
+  pop = { el, anchor };
+  el.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
+}
+
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (pop && !pop.el.contains(e.target as Node) && !pop.anchor.contains(e.target as Node)) closePopover(false);
+  },
+  true,
+);

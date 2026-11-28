@@ -1,8 +1,8 @@
-// The file tree of a workspace: folders first, keyboard like a desktop file tree, and a filter that finds files by
-// name as you type (with a way to search inside the files).
+// The file tree of a workspace: folders first, and keyboard like a desktop file tree. The explorer's filter, above it,
+// turns it into the files whose names match (with a way to search inside the files).
 
-import type { TreeEntry } from "../../core/src/types.ts";
-import { clear, h, icon } from "./dom.ts";
+import type { TreeEntry } from "../../../core/src/types.ts";
+import { clear, h, icon } from "../dom.ts";
 
 export interface Node {
   name: string;
@@ -13,20 +13,24 @@ export interface Node {
   children: Node[];
 }
 
-export function buildTree(entries: TreeEntry[]): { root: Node; files: Node[]; folders: Set<string> } {
+export interface WorkspaceTree {
+  root: Node;
+  files: Node[];
+  folders: Map<string, Node>;
+}
+
+export function buildTree(entries: TreeEntry[]): WorkspaceTree {
   const root: Node = { name: "", path: "", type: "folder", children: [] };
-  const byPath = new Map<string, Node>([["", root]]);
-  const folders = new Set<string>();
+  const folders = new Map<string, Node>([["", root]]);
   const files: Node[] = [];
   const folder = (path: string): Node => {
-    const found = byPath.get(path);
+    const found = folders.get(path);
     if (found) return found;
     const i = path.lastIndexOf("/");
     const parent = folder(i < 0 ? "" : path.slice(0, i));
     const node: Node = { name: path.slice(i + 1), path, type: "folder", children: [] };
     parent.children.push(node);
-    byPath.set(path, node);
-    folders.add(path);
+    folders.set(path, node);
     return node;
   };
   for (const e of entries) {
@@ -52,7 +56,18 @@ export interface TreeOptions {
   selected: string | null;
   fileHref: (path: string) => string;
   searchHref: (q: string) => string;
-  navigate: (href: string) => void;
+  /** Protected or Rejected, next to a file's name */
+  badge: (path: string, folder: boolean) => HTMLElement | null;
+  /** The person opened a match, or the search inside the files: the filter has done its job */
+  onPick: () => void;
+}
+
+/** Files whose path has every word typed, folders first, the first 60 */
+export function nameMatches(files: Node[], folders: Iterable<Node>, q: string, withFolders: boolean): Node[] {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (n: Node) => terms.every((t) => n.path.toLowerCase().includes(t));
+  const dirs = withFolders ? [...folders].filter((f) => f.path && hit(f)).sort((a, b) => a.path.localeCompare(b.path)) : [];
+  return [...dirs, ...files.filter(hit).sort((a, b) => a.path.localeCompare(b.path))].slice(0, 60);
 }
 
 function loadExpanded(slug: string): Set<string> {
@@ -71,7 +86,17 @@ function saveExpanded(slug: string, set: Set<string>) {
   }
 }
 
-export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () => void; select: (path: string | null) => void } {
+export interface TreePane {
+  el: HTMLElement;
+  /** The whole tree, or with a filter typed, the files whose names match */
+  draw: (q: string) => void;
+  /** Moves the selection without rebuilding the pane, so the scroll position and the focus stay */
+  select: (path: string | null) => void;
+  /** From the filter, down into the list */
+  focusFirst: () => void;
+}
+
+export function treePane(opts: TreeOptions): TreePane {
   const expanded = loadExpanded(opts.slug);
   const expandTo = (path: string | null) => {
     if (!path) return;
@@ -80,15 +105,7 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
   };
   expandTo(opts.selected);
   const list = h("div", { class: "tree", role: "tree", "aria-label": "Files" });
-  const filter = h("input", {
-    class: "tree-filter",
-    type: "search",
-    placeholder: "Find a file",
-    "aria-label": "Find a file by name",
-    autocomplete: "off",
-    spellcheck: "false",
-  });
-  const hint = h("kbd", { class: "kbd-hint", title: "Press / to find a file" }, "/");
+  let query = "";
 
   const rows = () => [...list.querySelectorAll<HTMLElement>(".tree-row")];
   const focusRow = (el: HTMLElement | undefined) => {
@@ -139,6 +156,7 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
               h("span", { class: "chevron-space" }),
               icon(child.mode === "120000" ? "link" : "file"),
               h("span", { class: "tree-name" }, child.name),
+              opts.badge(child.path, false),
             )),
           );
         }
@@ -153,8 +171,7 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
   const renderMatches = (q: string) => {
     clear(list);
     list.setAttribute("role", "listbox");
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = opts.files.filter((f) => terms.every((t) => f.path.toLowerCase().includes(t))).slice(0, 60);
+    const matches = nameMatches(opts.files, [], q, false);
     for (const f of matches) {
       const slash = f.path.lastIndexOf("/");
       list.appendChild(
@@ -172,30 +189,12 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
     );
   };
 
-  filter.addEventListener("input", () => {
-    const q = filter.value.trim();
-    if (q) renderMatches(q);
-    else renderTree();
-  });
-  filter.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      focusRow(rows()[0]);
-    } else if (e.key === "Enter") {
-      const first = rows()[0] as HTMLAnchorElement | undefined;
-      if (first?.href) {
-        filter.value = ""; // the search is done; the tree comes back with the file selected
-        opts.navigate(first.getAttribute("href")!);
-      }
-    } else if (e.key === "Escape") {
-      filter.value = "";
-      renderTree();
-    }
-  });
-
   // Opening a match ends the search, so the tree shows where the file lives.
   list.addEventListener("click", (e) => {
-    if ((e.target as Element).closest(".match, .search-inside")) filter.value = "";
+    if ((e.target as Element).closest(".match, .search-inside")) {
+      query = "";
+      opts.onPick();
+    }
   });
 
   list.addEventListener("keydown", (e) => {
@@ -208,8 +207,7 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
       focusRow(all[at + 1]);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (at === 0 && filter.value) filter.focus();
-      else focusRow(all[at - 1]);
+      focusRow(all[at - 1]);
     } else if (e.key === "ArrowRight" && row.classList.contains("folder")) {
       e.preventDefault();
       if (row.getAttribute("aria-expanded") === "false") row.click();
@@ -232,13 +230,17 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
   });
 
   renderTree();
-  const el = h("div", { class: "tree-pane" }, h("div", { class: "tree-search" }, icon("search", "icon search-icon"), filter, hint), list);
-  /** Moves the selection without rebuilding the pane, so the scroll position and the focus stay. */
+  const el = h("aside", { class: "tree-pane" }, list);
+  const draw = (q: string) => {
+    query = q;
+    if (q) renderMatches(q);
+    else renderTree();
+  };
   const select = (path: string | null) => {
     opts.selected = path;
     expandTo(path);
-    if (filter.value) return; // someone is typing a new search: leave it alone
-    const hadFocus = list.contains(document.activeElement) || document.activeElement === filter;
+    if (query) return; // someone is typing a new search: leave it alone
+    const hadFocus = list.contains(document.activeElement);
     const scroll = list.scrollTop;
     renderTree();
     list.scrollTop = scroll;
@@ -246,5 +248,5 @@ export function treePane(opts: TreeOptions): { el: HTMLElement; focusFilter: () 
     current?.scrollIntoView({ block: "nearest" });
     if (hadFocus && current) focusRow(current);
   };
-  return { el, focusFilter: () => filter.focus(), select };
+  return { el, draw, select, focusFirst: () => focusRow(rows()[0]) };
 }

@@ -1,0 +1,330 @@
+// The files column: a bar (grid or tree, the path with a way up, and a filter by name), then the files as a grid of
+// folders to go in and out of, or as the tree of an IDE. Each person chooses, and the choice is remembered.
+
+import { api } from "../api.ts";
+import { clear, formatSize, h, icon, relativeTime } from "../dom.ts";
+import { explorerMode, setExplorerMode, type ExplorerMode } from "../prefs.ts";
+import { basename, copyable, dirname, plural } from "../ui.ts";
+import { nameMatches, treePane, type Node as TreeNode, type TreePane, type WorkspaceTree } from "./tree.ts";
+import { fileView, isMarkdown, markdownBody, searchView, whoOf, type WorkspaceContext } from "./views.ts";
+
+const README = /^readme(\.md|\.markdown|\.txt)?$/i;
+
+/** How many files each folder has below it, at any depth ("" is the whole workspace) */
+const counts = new WeakMap<WorkspaceTree, Map<string, number>>();
+export function fileCount(tree: WorkspaceTree, dir: string): number {
+  let m = counts.get(tree);
+  if (!m) {
+    m = new Map([["", tree.files.length]]);
+    for (const f of tree.files) {
+      const parts = f.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const d = parts.slice(0, i).join("/");
+        m.set(d, (m.get(d) ?? 0) + 1);
+      }
+    }
+    counts.set(tree, m);
+  }
+  return m.get(dir) ?? 0;
+}
+
+function tile(c: WorkspaceContext, n: TreeNode, showDir = false): HTMLElement {
+  const folder = n.type === "folder";
+  const link = n.mode === "120000";
+  return h(
+    "a",
+    { class: `tile-card pressable${folder ? " is-folder" : ""}`, href: c.href({ path: n.path, search: null }) },
+    h("div", { class: "tile-top" }, icon(folder ? "folder" : link ? "link" : "file"), h("span", { class: "tile-name" }, n.name)),
+    showDir && dirname(n.path) ? h("p", { class: "tile-desc mono" }, `${dirname(n.path)}/`) : null,
+    h(
+      "div",
+      { class: "tile-meta" },
+      h("span", {}, folder ? plural(fileCount(c.tree, n.path), "file") : link ? "link" : formatSize(n.size)),
+      c.rules.badge(n.path, folder, link),
+    ),
+  );
+}
+
+/** Where to start using an empty workspace or folder */
+function emptyPanel(c: WorkspaceContext, dir: string): HTMLElement {
+  return h(
+    "div",
+    { class: "panel" },
+    h("strong", {}, dir ? "This folder is empty" : "This workspace has no files yet"),
+    h("p", {}, "Get the folder on your computer and add files. Anything you put in it goes up to everyone."),
+    h("div", { class: "connect-steps" }, copyable(`fontego clone ${c.w.slug}`), copyable(`fontego watch ${c.w.slug}`)),
+  );
+}
+
+async function gridView(c: WorkspaceContext, dir: string, signal: AbortSignal): Promise<Node[]> {
+  const folder = c.tree.folders.get(dir);
+  if (!folder || !folder.children.length) return [emptyPanel(c, dir)];
+  const out: Node[] = [h("div", { class: "tile-grid" }, folder.children.map((n) => tile(c, n)))];
+  const readme = folder.children.find((n) => n.type === "file" && n.mode !== "120000" && README.test(n.name));
+  if (readme) {
+    const f = await api.file(c.w.slug, readme.path, signal);
+    const text = new TextDecoder().decode(f.bytes);
+    out.push(
+      h(
+        "article",
+        { class: "file-view" },
+        h(
+          "div",
+          { class: "file-head" },
+          h("span", { class: "file-name" }, readme.name),
+          h("span", { class: "size muted" }, formatSize(f.bytes.length)),
+          h("div", { class: "tools" }, h("a", { class: "tool pressable", href: c.href({ path: readme.path, search: null }), title: `Open ${readme.name}`, "aria-label": "Open" }, icon("file"), h("span", {}, "Open"))),
+        ),
+        h("div", { class: "file-body" }, isMarkdown(readme.path) ? markdownBody(c, readme.path, text) : h("div", { class: "code-wrap" }, h("pre", { class: "code" }, h("code", {}, text)))),
+      ),
+    );
+  }
+  return out;
+}
+
+/** In the tree: a folder, with what it holds */
+async function folderView(c: WorkspaceContext, dir: string, signal: AbortSignal): Promise<HTMLElement> {
+  const folder = c.tree.folders.get(dir);
+  const last = await api.history(c.w.slug, dir || null, signal, 1).then((l) => l[0] ?? null, () => null);
+  const kids = folder?.children ?? [];
+  return h(
+    "article",
+    { class: "file-view" },
+    h(
+      "div",
+      { class: "file-head" },
+      h("span", { class: "file-name" }, dir ? `${basename(dir)}/` : c.w.slug),
+      h("span", { class: "size muted" }, `${plural(fileCount(c.tree, dir), "file")}${last ? ` · last change ${relativeTime(last.date)} by ${whoOf(last)}` : ""}`),
+    ),
+    kids.length
+      ? h(
+          "ul",
+          { class: "folder-list" },
+          kids.map((n) =>
+            h(
+              "li",
+              {},
+              h(
+                "a",
+                { class: "pressable", href: c.href({ path: n.path, search: null }) },
+                icon(n.type === "folder" ? "folder" : n.mode === "120000" ? "link" : "file"),
+                h("span", { class: "tree-name" }, n.name),
+              ),
+            ),
+          ),
+        )
+      : h("div", { class: "file-body" }, h("div", { class: "panel" }, h("p", { class: "muted" }, "No files yet."))),
+  );
+}
+
+function searchInside(c: WorkspaceContext, q: string, onPick: () => void): HTMLElement {
+  return h(
+    "a",
+    { class: "tree-row search-inside pressable", href: c.href({ search: q, path: null }), onclick: onPick },
+    icon("search"),
+    h("span", { class: "tree-name" }, `Search inside files for “${q}”`),
+  );
+}
+
+/** While typing in the grid: the files and folders whose names match */
+function matchGrid(c: WorkspaceContext, q: string, onPick: () => void): Node[] {
+  const hits = nameMatches(c.tree.files, c.tree.folders.values(), q, true);
+  return [
+    hits.length ? h("div", { class: "tile-grid" }, hits.map((n) => tile(c, n, true))) : h("p", { class: "muted" }, "No file or folder names match."),
+    h("p", {}, searchInside(c, q, onPick)),
+  ];
+}
+
+function crumbs(c: WorkspaceContext, path: string): HTMLElement {
+  const parts = path ? path.split("/") : [];
+  return h(
+    "nav",
+    { class: "crumbs", "aria-label": "Path" },
+    parts.length ? h("a", { href: c.href({ path: null, search: null }) }, c.w.slug) : h("span", {}, c.w.slug),
+    parts.map((p, i) => [
+      h("span", { class: "sep" }, "/"),
+      i === parts.length - 1 ? h("span", {}, p) : h("a", { href: c.href({ path: parts.slice(0, i + 1).join("/"), search: null }) }, p),
+    ]),
+  );
+}
+
+export interface Explorer {
+  el: HTMLElement;
+  /** Draws what the address asks for: a folder, a file or a search */
+  update: (c: WorkspaceContext, signal: AbortSignal) => Promise<void>;
+  focusFilter: () => void;
+}
+
+/** One per open workspace: the bar and the tree stay while moving between its files */
+export function explorer(first: WorkspaceContext, navigate: (href: string) => void, onError: (e: unknown) => HTMLElement): Explorer {
+  let c = first;
+  let mode: ExplorerMode = explorerMode();
+  let tree: TreePane | null = null;
+  let content: HTMLElement | null = null;
+  let treeBody: HTMLElement | null = null;
+  let last: AbortController | null = null;
+
+  const filter = h("input", {
+    class: "tree-filter",
+    type: "search",
+    id: "files-filter",
+    placeholder: "Find a file or folder",
+    "aria-label": "Find a file or folder by name",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
+  const path = h("div", { class: "explorer-path" });
+  const body = h("div", { class: "explorer-body" });
+  const modeButtons = new Map<ExplorerMode, HTMLButtonElement>();
+  const modeButton = (m: ExplorerMode, label: string) => {
+    const b = h("button", { type: "button", class: "pressable", "aria-pressed": String(mode === m) }, icon(m), label);
+    b.addEventListener("click", () => {
+      if (mode === m) return;
+      mode = m;
+      setExplorerMode(m);
+      for (const [k, x] of modeButtons) x.setAttribute("aria-pressed", String(k === m));
+      tree = null;
+      redraw();
+    });
+    modeButtons.set(m, b);
+    return b;
+  };
+  const bar = h(
+    "div",
+    { class: "explorer-bar" },
+    h("div", { class: "view-switch", role: "group", "aria-label": "Show files as" }, modeButton("grid", "Grid"), modeButton("tree", "Tree")),
+    path,
+    h("div", { class: "explorer-search" }, icon("search", "icon search-icon"), filter, h("kbd", { class: "kbd-hint", title: "Press / to find a file" }, "/")),
+  );
+
+  const picked = () => {
+    filter.value = "";
+    tree?.draw("");
+  };
+
+  const where = () => {
+    const sel = c.loc.search === null ? c.loc.path : null;
+    const isFolder = sel !== null && c.tree.folders.has(sel);
+    const isFile = sel !== null && !isFolder;
+    return { sel, isFile, dir: isFile ? dirname(sel!) : isFolder ? sel! : "" };
+  };
+
+  const main = async (signal: AbortSignal): Promise<Node[]> => {
+    const { sel, isFile, dir } = where();
+    try {
+      if (c.loc.search !== null) return [await searchView(c, c.loc.search, navigate, signal)];
+      if (isFile) return [await fileView(c, sel!, signal)];
+      return mode === "grid" ? await gridView(c, dir, signal) : [await folderView(c, dir, signal)];
+    } catch (e) {
+      if (signal.aborted) throw e;
+      return [onError(e)];
+    }
+  };
+
+  /** The tree, built once, and the column beside it */
+  const ensureTree = () => {
+    if (tree && treeBody && body.contains(treeBody)) return;
+    tree = treePane({
+      slug: c.w.slug,
+      root: c.tree.root,
+      files: c.tree.files,
+      selected: where().sel,
+      fileHref: (p) => c.href({ path: p, search: null }),
+      searchHref: (q) => c.href({ search: q, path: null }),
+      badge: (p, folder) => c.rules.badge(p, folder),
+      onPick: () => (filter.value = ""),
+    });
+    content = h("section", { class: "content", "aria-live": "polite" });
+    treeBody = h("div", { class: "ws-body explorer-tree" }, tree.el, content);
+    clear(body);
+    body.appendChild(treeBody);
+  };
+
+  const update = async (next: WorkspaceContext, signal: AbortSignal) => {
+    c = next;
+    last?.abort();
+    const mine = new AbortController();
+    last = mine;
+    const stop = () => mine.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    const { sel, isFile, dir } = where();
+    const at = isFile ? sel! : dir;
+    const up = h(
+      "a",
+      {
+        class: "tool pressable",
+        href: at ? c.href({ path: dirname(at) || null, search: null }) : "#",
+        "aria-label": "Up one folder",
+        title: "Up one folder (Backspace)",
+        "aria-disabled": at ? null : "true",
+        onclick: (e: Event) => {
+          if (!at) e.preventDefault();
+        },
+      },
+      icon("up"),
+    );
+    clear(path);
+    path.append(up, crumbs(c, c.loc.search !== null ? "" : at));
+    const q = filter.value.trim();
+    try {
+      if (mode === "grid") {
+        tree = null;
+        if (q) {
+          clear(body);
+          return body.append(...matchGrid(c, q, picked));
+        }
+        const view = await main(mine.signal);
+        // Someone started typing a name meanwhile: the matches stay
+        if (mine.signal.aborted || filter.value.trim()) return;
+        clear(body);
+        body.append(...view);
+        return;
+      }
+      ensureTree();
+      tree!.select(sel);
+      if (q) tree!.draw(q);
+      treeBody!.classList.toggle("has-selection", sel !== null || c.loc.search !== null);
+      const view = await main(mine.signal);
+      if (mine.signal.aborted) return;
+      clear(content!);
+      if (sel !== null || c.loc.search !== null) {
+        content!.appendChild(h("a", { class: "back-to-files pressable", href: c.href({ path: null, search: null }) }, icon("back"), "All files"));
+      }
+      content!.append(...view);
+    } catch (e) {
+      if (!mine.signal.aborted) throw e;
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  };
+
+  const redraw = () => void update(c, new AbortController().signal).catch(() => {});
+
+  filter.addEventListener("input", () => {
+    const q = filter.value.trim();
+    if (mode === "tree") return tree?.draw(q);
+    if (q) {
+      clear(body);
+      body.append(...matchGrid(c, q, picked));
+    } else redraw();
+  });
+  filter.addEventListener("keydown", (e) => {
+    const q = filter.value.trim();
+    if (e.key === "Enter" && q) {
+      e.preventDefault();
+      const firstHit = body.querySelector<HTMLAnchorElement>("a.tile-card, a.tree-row.match");
+      picked();
+      navigate(firstHit ? firstHit.getAttribute("href")! : c.href({ search: q, path: null }));
+    } else if (e.key === "Escape" && filter.value) {
+      e.stopPropagation();
+      filter.value = "";
+      if (mode === "tree") tree?.draw("");
+      else redraw();
+    } else if (e.key === "ArrowDown" && mode === "tree" && q) {
+      e.preventDefault();
+      tree?.focusFirst();
+    }
+  });
+
+  return { el: h("section", { class: "ws-left", "aria-label": "Files" }, bar, body), update, focusFilter: () => (filter.focus(), filter.select()) };
+}
