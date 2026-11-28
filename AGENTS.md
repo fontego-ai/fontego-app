@@ -339,7 +339,7 @@ ids, so an imported history, one row for the importer at its head (which must be
 counts its own commits. `server/test/attribution.test.ts` breaks the log with a trigger to check it.
 
 **Live** (`server/src/live/`): each person's event stream (`GET /v1/events`: `ready` with who is around, then
-`commit`, `presence` and `workspaces`) and a workspace's (`GET /workspaces/{ws}/events`, for `fontego watch`) go
+`commit`, `presence`, `workspaces`, and `preferences` and `people`, which carry nothing but what to read again) and a workspace's (`GET /workspaces/{ws}/events`, for `fontego watch`) go
 through one registry. Access is checked when each event is delivered, not only when a stream opens: one query says who
 reads the workspace now (`Workspaces.readerIds`), and each credential is asked once per event whether it still works
 (`IdentityProvider.isOpen`), and again at every heartbeat (25 s). Each person has a ceiling of open streams (8 and 32);
@@ -348,7 +348,10 @@ another out. A stream keeps its own queue and hands it over when its client asks
 read is dropped, queue and all, before it holds 1 MiB. No
 replay: on every `ready` clients read again what they show. Operations that change what `GET /workspaces` says call
 `workspacesChanged` (`live/live.ts`), which tells the people concerned and has presence look again; telling never
-fails the operation (`notifyLive`). Presence lives in memory (`live/presence.ts`): tabs that announce themselves and
+fails the operation (`notifyLive`). Changing one's preferences calls `preferencesChanged` (to that person's sessions;
+tokens don't read them), and changing an account people see calls `peopleChanged` (the bus's `{ everyone: true }`,
+every person's stream, and presence looks again); the web app reads the pins again and redraws People in place.
+Presence lives in memory (`live/presence.ts`): tabs that announce themselves and
 renew it (`PUT /workspaces/{ws}/presence` with a `tab`), whoever wrote in the last ten minutes, and `fontego here`;
 one entry per person and agent, named by their account as it is now; a sweep every 15 s drops what ended and publishes
 only what people see change. Announcements stay out of the access log. `server/test/live.test.ts` checks who gets

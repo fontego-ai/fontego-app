@@ -291,3 +291,63 @@ test("taken out of the workspace being looked at: the page says it isn't there f
     await context.close();
   }
 }, 30_000);
+
+test("a pin made elsewhere (fontego pin, another browser) shows in the open page's sidebar, and goes when unpinned", async () => {
+  const { context, page } = await signedIn(ana.token, "#/activity");
+  try {
+    await page.locator(".commits > li").first().waitFor();
+    const pinned = () => page.locator(".nav-group .nav-name").allTextContents();
+    // What earlier tests pinned goes first, as `fontego preferences reset pinned` would: that too comes in by itself
+    expect((await server.call(ana.token, "DELETE", "/v1/me/preferences/pinned")).status).toBe(200);
+    await waitFor(async () => (await pinned()).length === 0, "the pins to go");
+    // As `fontego pin team` does, with Ana's CLI session
+    expect((await server.call(ana.token, "PUT", "/v1/me/preferences/pinned/team")).status).toBe(200);
+    await page.locator(".nav-group .nav-name", { hasText: "Team" }).waitFor();
+    expect(await page.getByRole("heading", { level: 1, name: "Activity" }).count()).toBe(1); // the page stays where it was
+    expect((await server.call(ana.token, "DELETE", "/v1/me/preferences/pinned/team")).status).toBe(200);
+    await waitFor(async () => (await pinned()).length === 0, "the pin to go");
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+test("People open: an account added, renamed or removed elsewhere comes and goes in place; the filter stays", async () => {
+  const { context, page } = await signedIn(server.adminToken, "#/people");
+  try {
+    const rows = page.locator(".people-table tbody tr");
+    await rows.first().waitFor();
+    await page.locator("#people-filter").fill("example.org");
+    const before = await rows.count();
+    // As `fontego admin users add` and `remove` would, from a terminal
+    const added = await server.call(server.adminToken, "POST", "/v1/admin/users", { email: "gus@example.org", name: "Gus" });
+    expect(added.status).toBe(201);
+    await rows.filter({ hasText: "gus@example.org" }).waitFor();
+    expect(await rows.count()).toBe(before + 1);
+    await expect(page.locator("#people-filter").inputValue()).resolves.toBe("example.org");
+    await server.call(server.adminToken, "PATCH", `/v1/admin/users/${added.data.id}`, { name: "Gus Pérez" });
+    await rows.filter({ hasText: "Gus Pérez" }).waitFor();
+    await server.call(server.adminToken, "DELETE", `/v1/admin/users/${added.data.id}`, { confirm: true });
+    await waitFor(async () => (await rows.filter({ hasText: "gus@example.org" }).count()) === 0, "the removed account to go");
+    expect(await rows.count()).toBe(before);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+test("a person's page open: their account changed elsewhere shows, unless something is being typed there", async () => {
+  const { context, page } = await signedIn(server.adminToken, `#/people/${bea.id}`);
+  try {
+    await page.getByRole("heading", { level: 1, name: "Bea Marín" }).waitFor();
+    await server.call(server.adminToken, "PATCH", `/v1/admin/users/${bea.id}`, { name: "Bea Marín Gil" });
+    await page.getByRole("heading", { level: 1, name: "Bea Marín Gil" }).waitFor();
+    // Typing her new email: another change elsewhere leaves the form as it is
+    await page.locator("#edit-email").fill("bea.gil@example.org");
+    await server.call(bea.token, "PATCH", "/v1/me", { name: "Bea" });
+    await Bun.sleep(500);
+    await expect(page.locator("#edit-email").inputValue()).resolves.toBe("bea.gil@example.org");
+    expect(await page.getByRole("heading", { level: 1, name: "Bea Marín Gil" }).count()).toBe(1);
+  } finally {
+    await server.call(bea.token, "PATCH", "/v1/me", { name: "Bea Marín" });
+    await context.close();
+  }
+}, 30_000);

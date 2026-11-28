@@ -9,7 +9,7 @@ import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { ANY_WORKSPACE } from "../http/args.ts";
-import { everyWorkspaceChanged, workspacesChanged } from "../live/live.ts";
+import { everyWorkspaceChanged, peopleChanged, workspacesChanged } from "../live/live.ts";
 import { sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
@@ -67,7 +67,11 @@ export const adminOperations = [
         output: { kind: "message", text: "{removed} no longer has an account here." },
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.remove(params.person, me),
+    handler: ({ ctx, me, params }) => {
+      const removed = ctx.accounts.remove(params.person, me);
+      peopleChanged(ctx);
+      return removed;
+    },
   }),
 
   operation({
@@ -88,6 +92,7 @@ export const adminOperations = [
     handler: ({ ctx, params }) => {
       const user = ctx.accounts.setAdmin(params.person, true);
       everyWorkspaceChanged(ctx, user.id);
+      peopleChanged(ctx);
       return user;
     },
   }),
@@ -110,6 +115,7 @@ export const adminOperations = [
     handler: ({ ctx, params }) => {
       const user = ctx.accounts.setAdmin(params.person, false);
       everyWorkspaceChanged(ctx, user.id);
+      peopleChanged(ctx);
       return user;
     },
   }),

@@ -38,7 +38,7 @@ const newTokenOutput: CommandOutput = {
   lines: [
     'Token {id} "{name}"{user.email|if: for }{user.email}. It shows only this once: copy it now.',
     "  {token}",
-    "Workspaces: {scope.workspaces|join} · access: {scope.access} · ends {expiresAt|datetime} UTC ({expiresAt|relative})",
+    "Workspaces: {scope.workspaces|join} · access: {scope.access} · ends {expiresAt|datetime} ({expiresAt|relative})",
     "Use it as FONTEGO_TOKEN, with FONTEGO_URL={$url}; or send Authorization: Bearer <token>.",
   ],
 };

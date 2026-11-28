@@ -36,6 +36,10 @@ export interface LiveHooks {
   resync(): void;
   /** Who is somewhere changed */
   presence(): void;
+  /** This person's own preferences changed elsewhere (another browser, the CLI): read them again */
+  preferences(): void;
+  /** An account people see changed: the pages that show people read them again */
+  people(): void;
   /** The session ended */
   signedOut(): void;
 }
@@ -46,6 +50,8 @@ export interface LiveChange {
   commits: CommitEvent[];
   /** A workspace came, went, or changed its name, description, category, archived state or the person's role */
   list?: boolean;
+  /** An account people see changed, or the connection came back and something may have: People and a person read again */
+  people?: boolean;
 }
 
 type Message =
@@ -104,7 +110,7 @@ export function setLiveView(fn: ((c: LiveChange) => void) | null) {
 
 /** Tells the open page now, outside a burst (after the app read the list again) */
 export function liveChanged(c: LiveChange) {
-  if (c.workspaces.size || c.commits.length || c.list) view?.(c);
+  if (c.workspaces.size || c.commits.length || c.list || c.people) view?.(c);
 }
 
 function queue(e: CommitEvent) {
@@ -146,6 +152,11 @@ function handle(type: string, data: unknown) {
   } else if (type === "workspaces") {
     if (document.hidden) missed = true;
     else hooks.workspaces();
+  } else if (type === "preferences" || type === "people") {
+    // A hidden tab reads everything again when it is seen (resync), as after a cut
+    if (document.hidden) missed = true;
+    else if (type === "preferences") hooks.preferences();
+    else hooks.people();
   }
 }
 

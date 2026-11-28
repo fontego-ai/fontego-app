@@ -36,7 +36,7 @@ export const liveOperations = [
     method: "GET",
     path: "/events",
     summary:
-      "Server-Sent Events for you: ready (with who is around), then the commits of every workspace you read, who is in one each time that changes, and changes in the workspaces you see. No replay: on every ready, read again what you show",
+      "Server-Sent Events for you: ready (with who is around), then the commits of every workspace you read, who is in one each time that changes, changes in the workspaces you see, in your own preferences (to sessions only) and in people's accounts. No replay: on every ready, read again what you show",
     access: "user",
     cli: { builtins: ["events"] },
     handler: ({ req, ctx, me, server }) => {
@@ -87,7 +87,7 @@ export const liveOperations = [
           { name: "doing", type: "string", to: "body.activity", value: "WHAT", description: "working (the default), editing or reading" },
           { name: "minutes", type: "number", to: "body.minutes", value: "N", description: "How long it shows unless you say it again (default 15, at most 120)" },
         ],
-        output: { kind: "record", lines: ["In {workspace} you show as {you.doing} until {you.until|datetime} (UTC).", "Stop showing: fontego here clear {workspace}"] },
+        output: { kind: "record", lines: ["In {workspace} you show as {you.doing} until {you.until|datetime}.", "Stop showing: fontego here clear {workspace}"] },
       },
     },
     answers: answer<PresenceAnnouncement>(),

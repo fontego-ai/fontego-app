@@ -6,10 +6,11 @@
 import type { LiveEvent } from "@fontego/core";
 
 /**
- * Who an event is for: whoever can read a workspace when it is delivered (commits, presence), or some people
- * (a change in the workspaces they see).
+ * Who an event is for: whoever can read a workspace when it is delivered (commits, presence), some people (a change
+ * in the workspaces they see, or in their own preferences), or everyone with a stream open (a change in the accounts
+ * everyone sees).
  */
-export type Audience = { workspace: string } | { users: number[] };
+export type Audience = { workspace: string } | { users: number[] } | { everyone: true };
 
 type Listener = (event: LiveEvent, to: Audience) => void;
 
@@ -18,7 +19,7 @@ export class LiveBus {
 
   /** Without `to`, an event of a workspace goes to whoever can read it. */
   publish(event: LiveEvent, to?: Audience) {
-    const audience = to ?? (event.workspace !== null ? { workspace: event.workspace } : null);
+    const audience = to ?? ("workspace" in event && event.workspace !== null ? { workspace: event.workspace } : null);
     if (!audience) throw new Error(`A ${event.type} event without a workspace needs to say who it is for.`);
     for (const fn of this.listeners) {
       try {

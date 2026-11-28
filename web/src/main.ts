@@ -946,7 +946,7 @@ async function refreshWorkspaces(signal?: AbortSignal) {
  * After a cut, coming back to a hidden tab, or a change in the workspaces this person sees: read the list again, and
  * tell the open page which workspaces have new commits and whether the list itself changed.
  */
-async function catchUp() {
+async function catchUp(people = false) {
   if (!state.me) return;
   const before = state.workspaces;
   try {
@@ -959,7 +959,7 @@ async function catchUp() {
   const heads = new Set(state.workspaces.filter((w) => old.get(w.slug)?.head !== w.head).map((w) => w.slug));
   const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !sameDescription(old.get(w.slug)!, w));
   paintHere();
-  liveChanged({ workspaces: heads, commits: [], list });
+  liveChanged({ workspaces: heads, commits: [], list, people });
 }
 
 const liveHooks: LiveHooks = {
@@ -970,8 +970,26 @@ const liveHooks: LiveHooks = {
     state.archived = state.archived.map(patch);
   },
   workspaces: () => void catchUp(),
-  resync: () => void catchUp(),
+  // After a cut, or seen again: whatever shows people reads them again too, as nothing is replayed
+  resync: () => void catchUp(true),
   presence: () => paintHere(),
+  // Pinned elsewhere (another browser, fontego pin): the sidebar as the API has it now
+  preferences: () =>
+    void refreshPrefs()
+      .then(() => shellReady && renderSidebar(parseRoute(location.hash)))
+      .catch(() => {}),
+  // Their own name or photo may be the one that changed: the sidebar shows it
+  people: () => {
+    liveChanged({ workspaces: new Set(), commits: [], people: true });
+    void api
+      .me()
+      .then((me) => {
+        if (!state.me || me.user.id !== state.me.user.id) return;
+        state.me = me;
+        if (shellReady) renderSidebar(parseRoute(location.hash));
+      })
+      .catch(() => {});
+  },
   signedOut: () => {
     if (state.me) sessionChanged(navigation?.signal ?? new AbortController().signal, "#/login");
   },

@@ -272,11 +272,13 @@ export async function runDoctor(
           ? published
             ? `${published.raw} on the machine that runs Docker (FONTEGO_BIND)`
             : "the port Docker publishes on the machine that runs it (FONTEGO_BIND)"
-          : `port ${config.port} of this machine`;
+          : ["0.0.0.0", "::", ""].includes(config.host)
+            ? `port ${config.port} of this machine`
+            : ownUrl(config);
         const detail = `nothing answers at ${config.publicUrl} (${at.cause})`;
         if (!running) add("public URL", "fail", `${detail}, nor the server itself on port ${config.port}`, inside ? "Is it running? docker compose ps and docker compose logs server say." : "Is the server running (fontego-server serve)?");
         else if (local) {
-          add("public URL", "fail", `${detail}; the server answers at ${ownUrl(config)}`, `Set FONTEGO_PUBLIC_URL (or publicUrl) to http://127.0.0.1:${config.port}, or pass ${config.publicUrl} to it.`);
+          add("public URL", "fail", `${detail}; the server answers at ${ownUrl(config)}`, `Set FONTEGO_PUBLIC_URL (or publicUrl) to ${ownUrl(config)}, or pass ${config.publicUrl} to it.`);
         } else add("public URL", "fail", `${detail}; the server itself answers`, `Do DNS and the proxy point that address at ${listens}?`);
       }
     }

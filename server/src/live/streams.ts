@@ -239,8 +239,18 @@ export class Streams {
   private deliver(event: LiveEvent, to: Audience) {
     const open = this.credentialCheck();
     const frame = sseFrame(event.type, event);
-    const slug = "workspace" in to ? to.workspace : event.workspace;
+    const slug = "workspace" in to ? to.workspace : "workspace" in event ? event.workspace : null;
     const reaches = this.scopeCheck(slug);
+    // Preferences are read only with a session, never with a token: their change goes to sessions alone
+    const takes = (s: Stream) => event.type !== "preferences" || s.me.credential.type === "session";
+    if ("everyone" in to) {
+      for (const s of [...this.all]) {
+        if (s.kind !== "person") continue;
+        if (!open(s)) s.close();
+        else if (takes(s)) s.send(frame);
+      }
+      return;
+    }
     if ("users" in to) {
       // "Your workspaces changed", for a token that doesn't reach that one (it was taken out, or the workspace is gone,
       // or it never could): that something changed, without the name
@@ -249,11 +259,12 @@ export class Streams {
         for (const s of [...(this.byUser.get(userId) ?? [])]) {
           if (!open(s)) s.close();
           else if (s.kind === "person") {
+            if (!takes(s)) continue;
             if (reaches(s)) s.send(frame);
             else if (anonymous) s.send(anonymous);
           }
           // Their workspaces changed: the stream of one they can no longer read ends.
-          else if (!this.access.readers(s.workspace!)?.has(userId)) s.close();
+          else if (event.type === "workspaces" && !this.access.readers(s.workspace!)?.has(userId)) s.close();
         }
       }
       return;

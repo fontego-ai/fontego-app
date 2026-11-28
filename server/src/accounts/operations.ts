@@ -20,7 +20,7 @@ import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import type { Principal } from "../identity.ts";
-import { notifyLive } from "../live/live.ts";
+import { peopleChanged } from "../live/live.ts";
 import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 import { photoFromBase64 } from "./images.ts";
 import { photoUrl } from "./photos.ts";
@@ -44,8 +44,15 @@ function meOf(ctx: Context, me: Principal): Me {
   return { user: { id: u.id, email: u.email, name: u.name, isAdmin: me.user.isAdmin, photoUrl: photoUrl(u.id, u.photo) }, credential: me.credential };
 }
 
-/** A name or a photo changed: who is here shows it now, not at the next sweep */
-const presenceAgain = (ctx: Context) => notifyLive(() => ctx.live.presence.sweep());
+/**
+ * After an account people see changed (live/live.ts, peopleChanged): whoever shows people reads them again, and who is
+ * here shows the account as it is now, not at the next sweep. The answer goes back as it was.
+ */
+async function toldPeople<T>(ctx: Context, answer: T | Promise<T>): Promise<T> {
+  const r = await answer;
+  peopleChanged(ctx);
+  return r;
+}
 
 const NO_ONE = (ref: string) => notFound(`No one with the email or id "${ref}" here.`, "`fontego people` lists everyone with an account here.");
 
@@ -53,7 +60,7 @@ const NO_ONE = (ref: string) => notFound(`No one with the email or id "${ref}" h
 export const invitationOutput: CommandOutput = {
   kind: "record",
   lines: [
-    "Link for {user.email}, valid until {expiresAt|datetime} UTC.",
+    "Link for {user.email}, valid until {expiresAt|datetime}.",
     "{delivery.status|map:sent=Sent by mail.}",
     "Not sent ({delivery.reason}). Pass them this link yourself:",
     "  {delivery.link}",
@@ -123,7 +130,7 @@ export const accountOperations = [
         if (photo === null) ctx.photos.remove(me.user.id);
         else if (photo) ctx.photos.set(me.user.id, photo);
       });
-      presenceAgain(ctx);
+      peopleChanged(ctx);
       return meOf(ctx, me);
     },
   }),
@@ -267,6 +274,8 @@ export const accountOperations = [
     cli: { exempt: BROWSER_ONLY },
     handler: async ({ req, ctx, params, body, logAs }) => {
       const userId = await ctx.accounts.useLink(params.token, body.password, body.name);
+      // An invitation accepted: the account is active now, and may have a name
+      peopleChanged(ctx);
       return openWebSession(req, ctx, userId, logAs);
     },
   }),
@@ -326,7 +335,7 @@ export const accountOperations = [
             "{$photo|map:none=Their photo is removed; only they can put one again.,NONE=Their photo is removed; only they can put one again.}",
             "{emailChange.previous|if:It was }{emailChange.previous}{emailChange.previous|if:. Links sent there stopped working; their sessions and tokens stay open.}",
             "{emailChange.previousNotice.status|if:Mail to the old address: }{emailChange.previousNotice.status}{emailChange.previousNotice.reason|if: (}{emailChange.previousNotice.reason}{emailChange.previousNotice.reason|if:)}",
-            "{emailChange.newAddress.kind|map:notice=Mail to the new address: ,invitation=New invitation to the new address: }{emailChange.newAddress.delivery.status}{emailChange.newAddress.delivery.reason|if: (}{emailChange.newAddress.delivery.reason}{emailChange.newAddress.delivery.reason|if:)}{emailChange.newAddress.expiresAt|if:, valid until }{emailChange.newAddress.expiresAt|datetime}{emailChange.newAddress.expiresAt|if: UTC}",
+            "{emailChange.newAddress.kind|map:notice=Mail to the new address: ,invitation=New invitation to the new address: }{emailChange.newAddress.delivery.status}{emailChange.newAddress.delivery.reason|if: (}{emailChange.newAddress.delivery.reason}{emailChange.newAddress.delivery.reason|if:)}{emailChange.newAddress.expiresAt|if:, valid until }{emailChange.newAddress.expiresAt|datetime}",
             "{emailChange.newAddress.delivery.link|if:Pass them this link yourself:}",
             "  {emailChange.newAddress.delivery.link}",
           ],
@@ -336,7 +345,7 @@ export const accountOperations = [
     answers: answer<AccountEdit>(),
     handler: async ({ ctx, me, params, body }) => {
       const edited = await ctx.accounts.edit(params.person, body, me);
-      presenceAgain(ctx);
+      peopleChanged(ctx);
       return edited;
     },
   }),
@@ -362,7 +371,7 @@ export const accountOperations = [
         output: invitationOutput,
       },
     },
-    handler: ({ ctx, me, body }) => ctx.accounts.invite(body.email, { name: body.name, admin: body.admin }, me),
+    handler: ({ ctx, me, body }) => toldPeople(ctx, ctx.accounts.invite(body.email, { name: body.name, admin: body.admin }, me)),
   }),
 
   operation({
@@ -399,7 +408,7 @@ export const accountOperations = [
         output: { kind: "message", text: "{email} can't sign in any more; their sessions and tokens are closed." },
       },
     },
-    handler: ({ ctx, me, params }) => ctx.accounts.disable(params.person, me),
+    handler: ({ ctx, me, params }) => toldPeople(ctx, ctx.accounts.disable(params.person, me)),
   }),
 
   operation({
@@ -417,7 +426,7 @@ export const accountOperations = [
         output: { kind: "message", text: "{email} can sign in again{status|map:invited=; they still have to set a password,no-password=; they still have to set a password}." },
       },
     },
-    handler: ({ ctx, params }) => ctx.accounts.enable(params.person),
+    handler: ({ ctx, params }) => toldPeople(ctx, ctx.accounts.enable(params.person)),
   }),
 
   operation({
@@ -443,11 +452,14 @@ export const accountOperations = [
     },
     handler: ({ ctx, body }) => {
       if (ctx.users.byEmail(body.email)) throw new ApiError(409, "exists", `User ${body.email} already exists.`);
+      let created;
       try {
-        return ctx.accounts.summary(ctx.users.create(body.email, body.name ?? "", body.isAdmin === true));
+        created = ctx.users.create(body.email, body.name ?? "", body.isAdmin === true);
       } catch (e) {
         throw badRequest("invalid_email", (e as Error).message);
       }
+      peopleChanged(ctx);
+      return ctx.accounts.summary(created);
     },
   }),
 

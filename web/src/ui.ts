@@ -66,6 +66,10 @@ export function whoOf(c: MadeBy): string {
   return c.by?.agent ? `${firstName(name)}'s agent` : name;
 }
 
+/** Whether something is being typed in a part of the page: a field whose text isn't the one it was drawn with */
+export const typedIn = (root: ParentNode) =>
+  [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=search]), textarea")].some((el) => el.value !== el.defaultValue);
+
 export const messageOf = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.hint ? ` ${e.hint}` : ""}` : "Can't reach the server.");
 
 export function button(label: string | Array<Node | string>, onclick: (b: HTMLButtonElement) => void, cls = ""): HTMLButtonElement {
@@ -155,6 +159,18 @@ let flash: Notice | null = null;
 export const setNotice = (n: Notice | null) => (flash = n);
 /** A notice as the top of a page shows it */
 export const noticeOf = (n: Notice): HTMLElement => h("div", { class: `notice ${n.ok ? "ok" : "fail"}`, role: "status" }, n.content);
+/**
+ * The notice at the top of a page, kept for the next drawing of it, when that drawing comes by itself (a change made
+ * elsewhere) and no action has a notice of its own waiting: nothing someone is reading goes from under them.
+ */
+export function keepNotice(root: ParentNode) {
+  const shown = root.querySelector<HTMLElement>(".notice[role=status]");
+  if (!shown || flash) return;
+  const content = document.createDocumentFragment();
+  content.append(...shown.childNodes);
+  flash = { ok: shown.classList.contains("ok"), content };
+}
+
 /** The notice waiting to be shown, once: the next page drawn after this one doesn't show it again */
 export function takeNotice(): HTMLElement | null {
   const f = flash;

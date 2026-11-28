@@ -78,7 +78,11 @@ Two streams of server-sent events:
   server sends something) and `presence` (who is around in the workspaces you read). Then `commit` for every change
   in a workspace you read, `presence` with the whole list of a workspace each time it changes, and `workspaces` when
   your list of workspaces changes (you were added or taken out, your role changed, one was renamed, archived or
-  deleted): read `GET /v1/workspaces` again.
+  deleted): read `GET /v1/workspaces` again. Two more carry nothing but their name: `preferences` when your own
+  preferences change (a pin, grid or tree, from another browser or the CLI; only to your sessions, never to a token),
+  to read `GET /v1/me/preferences` again, and `people` when an account changes (someone new, a name, an email or a
+  photo, a server admin made or no longer one, disabled, enabled, removed, a password set), to everyone, to read
+  `GET /v1/people` again if you show it.
 - `GET /v1/workspaces/{workspace}/events`, a workspace's: `ready`, then one `commit` per change. `fontego watch` uses
   it to sync as soon as someone else changes something.
 

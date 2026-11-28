@@ -8,7 +8,7 @@ import type { Principal } from "../src/identity.ts";
 import { LiveBus } from "../src/live/bus.ts";
 import { cleanPlace, doingText, MAX_SPOTS_PER_PERSON, placeOf, Presence, WORKING_MS } from "../src/live/presence.ts";
 import { STREAM_LIMITS } from "../src/live/streams.ts";
-import { openStream, startTestServer, type TestServer } from "./helpers.ts";
+import { openStream, signedIn, startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
 let ana: { token: string; id: number }; // editor of team
@@ -474,5 +474,64 @@ describe("presence, inside", () => {
     expect(doingText("working", "a/", "web")).toBe("working in a/");
     expect(doingText("working", null, "cli")).toBe("working here");
     expect(doingText("reading", "a/", "cli")).toBe("reading a/");
+  });
+});
+
+describe("preferences and people, in each person's stream", () => {
+  const count = (st: { got: Array<{ type: string }> }, type: string) => st.got.filter((g) => g.type === type).length;
+
+  test("a pin or another preference reaches the person's sessions, never a token of theirs nor anyone else", async () => {
+    const mine = await open(ana.token);
+    const laptop = await open(signedIn(s.ctx, ana.id, "laptop"));
+    const script = await open(s.token(ana.id, { name: "events" }));
+    const other = await open(bea.token);
+    for (const st of [mine, laptop, script, other]) await st.next("ready");
+
+    expect((await s.call(ana.token, "PUT", "/v1/me/preferences/pinned/team")).status).toBe(200);
+    expect(await laptop.next("preferences")).toEqual({ type: "preferences" });
+    expect(await mine.next("preferences")).toEqual({ type: "preferences" });
+    expect((await s.call(ana.token, "PUT", "/v1/me/preferences/filesView", { value: "tree" })).status).toBe(200);
+    await laptop.next("preferences");
+    expect((await s.call(ana.token, "DELETE", "/v1/me/preferences/filesView")).status).toBe(200);
+    await laptop.next("preferences");
+    expect((await s.call(ana.token, "DELETE", "/v1/me/preferences/pinned/team")).status).toBe(200);
+    await laptop.next("preferences");
+    // Refused: nothing changed, nothing said
+    expect((await s.call(ana.token, "PUT", "/v1/me/preferences/pinned/solo")).status).toBe(404);
+    await marker();
+    await laptop.next("commit", (d) => d.workspace === "other");
+    expect(count(laptop, "preferences")).toBe(4);
+    expect(count(script, "preferences")).toBe(0);
+    expect(count(other, "preferences")).toBe(0);
+    for (const st of [mine, laptop, script, other]) st.close();
+  });
+
+  test("an account that changes reaches everyone with a stream open, whatever they read, tokens too", async () => {
+    const streams = [await open(ana.token), await open(carl.token), await open(s.token(carl.id, { name: "carl's" })), await open(s.adminToken)];
+    for (const st of streams) await st.next("ready");
+    let expected = 0;
+    const everyoneHears = async (what: string, call: () => Promise<{ status: number }>, status = 200) => {
+      expect([what, (await call()).status]).toEqual([what, status]);
+      expected++;
+      for (const st of streams) await st.next("people", () => count(st, "people") === expected);
+    };
+    await everyoneHears("own name", () => s.call(dan.token, "PATCH", "/v1/me", { name: "Dan Brown" }));
+    await everyoneHears("invited", () => s.call(s.adminToken, "POST", "/v1/admin/users/invitations", { email: "fay@example.org", name: "Fay" }), 201);
+    const fay = s.ctx.users.byEmail("fay@example.org")!;
+    await everyoneHears("an admin edits", () => s.call(s.adminToken, "PATCH", `/v1/admin/users/${fay.id}`, { name: "Fay Lin" }));
+    await everyoneHears("server admin", () => s.call(s.adminToken, "PUT", `/v1/admin/users/${fay.id}/admin`));
+    await everyoneHears("no longer", () => s.call(s.adminToken, "DELETE", `/v1/admin/users/${fay.id}/admin`));
+    await everyoneHears("disabled", () => s.call(s.adminToken, "POST", `/v1/admin/users/${fay.id}/disable`));
+    await everyoneHears("enabled", () => s.call(s.adminToken, "POST", `/v1/admin/users/${fay.id}/enable`));
+    const link = s.ctx.accounts.manualLink("fay@example.org").link.split("#/link/")[1]!;
+    await everyoneHears("password set", () => fetch(`${s.url}/v1/links/${link}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "a long password" }) }));
+    await everyoneHears("removed", () => s.call(s.adminToken, "DELETE", `/v1/admin/users/${fay.id}`, { confirm: true }));
+    await everyoneHears("added", () => s.call(s.adminToken, "POST", "/v1/admin/users", { email: "bot@example.org" }), 201);
+    // Refused: nothing is said
+    expect((await s.call(s.adminToken, "DELETE", `/v1/admin/users/${carl.id}`, {})).status).toBe(400);
+    await marker();
+    await streams[3]!.next("commit", (d) => d.workspace === "other");
+    for (const st of streams) expect(count(st, "people")).toBe(expected);
+    for (const st of streams) st.close();
   });
 });

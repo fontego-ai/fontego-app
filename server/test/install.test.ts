@@ -136,7 +136,10 @@ describe("fontego-server doctor", () => {
       const away = await runDoctor({ ...config, port: Number(new URL(s.url).port), publicUrl: "http://fontego.invalid" }, { container: false });
       expect(away.ok).toBe(false);
       expect(Object.fromEntries(away.checks.map((c) => [c.check, c.status]))).toMatchObject({ "public URL": "fail", HTTPS: "fail" });
-      expect(away.checks.find((c) => c.check === "public URL")!.hint).toBe(`Do DNS and the proxy point that address at port ${new URL(s.url).port} of this machine?`);
+      // The test server listens on 127.0.0.1 only: that is where the proxy must lead
+      expect(away.checks.find((c) => c.check === "public URL")!.hint).toBe(`Do DNS and the proxy point that address at http://127.0.0.1:${new URL(s.url).port}?`);
+      const everywhere = await runDoctor({ ...config, host: "0.0.0.0", port: Number(new URL(s.url).port), publicUrl: "http://fontego.invalid" }, { container: false });
+      expect(everywhere.checks.find((c) => c.check === "public URL")!.hint).toBe(`Do DNS and the proxy point that address at port ${new URL(s.url).port} of this machine?`);
     } finally {
       s.stop();
     }

@@ -31,7 +31,9 @@ export async function renderActivity(page: Page) {
   });
   if (signal.aborted) return;
   // Changes that come in while the page is open go on top, marked New; the filters, what was loaded and the scroll stay.
-  setLiveView(() => void refresh());
+  setLiveView((c) => {
+    if (c.commits.length || c.workspaces.size || c.list) void refresh();
+  });
   clear(main);
   append(main, [
     h(

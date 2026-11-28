@@ -2,11 +2,20 @@
 // Always the caller's own: there is no way to read or change someone else's. The list is in core (preferences.ts).
 
 import { PREFERENCE_KEYS, PreferenceValueBody, type CommandArg, type CommandOutput, type PreferenceEntry, type PreferencesResponse } from "@fontego/core";
+import type { Context } from "../context.ts";
 import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
+import type { Principal } from "../identity.ts";
+import { preferencesChanged } from "../live/live.ts";
 
 const KEY: CommandArg = { name: "KEY", to: "path.key", description: "Which preference (fontego preferences)", choices: { values: [...PREFERENCE_KEYS] } };
 const GROUP = "Account";
+
+/** After a change: the person's other tabs and browsers hear of it, and the answer goes back as it was */
+function changed<T>(ctx: Context, me: Principal, answer: T): T {
+  preferencesChanged(ctx, me.user.id);
+  return answer;
+}
 
 const entryOutput: CommandOutput = {
   kind: "record",
@@ -64,7 +73,7 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params, body }) => ctx.preferences.set(me, params.key, body.value),
+    handler: async ({ ctx, me, params, body }) => changed(ctx, me, await ctx.preferences.set(me, params.key, body.value)),
   }),
 
   operation({
@@ -82,7 +91,7 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.reset(me, params.key),
+    handler: async ({ ctx, me, params }) => changed(ctx, me, await ctx.preferences.reset(me, params.key)),
   }),
 
   operation({
@@ -100,7 +109,7 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.pin(me, params.workspace),
+    handler: async ({ ctx, me, params }) => changed(ctx, me, await ctx.preferences.pin(me, params.workspace)),
   }),
 
   operation({
@@ -118,6 +127,6 @@ export const preferenceOperations = [
       },
     },
     answers: answer<PreferenceEntry>(),
-    handler: ({ ctx, me, params }) => ctx.preferences.unpin(me, params.workspace),
+    handler: async ({ ctx, me, params }) => changed(ctx, me, await ctx.preferences.unpin(me, params.workspace)),
   }),
 ];

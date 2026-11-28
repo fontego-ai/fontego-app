@@ -10,7 +10,7 @@ import { append, clear, h, relativeTime } from "./dom.ts";
 import { newestChanges } from "./feed.ts";
 import { setLiveView } from "./live.ts";
 import { hrefs, workspaceHref } from "./routes.ts";
-import { act, avatar, cliLine, copyable, messageOf, notFound, plural, ROLE_TEXT, section, setNotice, table, takeNotice, type Cell, type Page } from "./ui.ts";
+import { act, avatar, cliLine, copyable, messageOf, notFound, plural, ROLE_TEXT, keepNotice, section, setNotice, table, takeNotice, typedIn, type Cell, type Page } from "./ui.ts";
 
 const byName = (a: Person, b: Person) => (a.name || a.email).localeCompare(b.name || b.email, undefined, { sensitivity: "base" });
 
@@ -25,6 +25,9 @@ export async function loadPeople(signal?: AbortSignal): Promise<Person[]> {
   cache = [...list].sort(byName);
   return cache;
 }
+
+/** What a person's page shows of their account, to tell whether it changed */
+const accountShown = (p: Person) => JSON.stringify([p.name, p.email, p.isAdmin, p.photoUrl, p.status ?? null]);
 
 /** Their workspaces as this page shows them: archived ones stay in Archived, as on the home page */
 const liveWorkspaces = (p: Person) => p.workspaces.filter((w) => !w.archivedAt);
@@ -138,11 +141,9 @@ function inviteForm(page: Page): HTMLElement {
 /** What is typed in the filter, kept while the page is drawn again */
 let query = "";
 
-export async function renderPeople(page: Page, invite: boolean) {
+/** The list of People: one row per account, with what a server admin manages */
+function peopleTable(page: Page, people: Person[]): HTMLElement {
   const admin = page.me.user.isAdmin;
-  const people = await loadPeople(page.signal);
-  if (page.signal.aborted) return;
-  document.title = `People · ${page.appName}`;
   const rows = people.map((p): Cell[] => {
     if (!admin || !p.status) return [personCell(page, p), workspacesCell(p)];
     return [
@@ -154,11 +155,19 @@ export async function renderPeople(page: Page, invite: boolean) {
       h("div", { class: "actions" }, personActions(page, p)),
     ];
   });
-  const list = h(
-    "div",
-    { class: "people-table" },
-    table(admin ? ["Person", "Status", "Role", "Last active", "Workspaces", ""] : ["Person", "Workspaces you share"], rows, "Nobody yet."),
-  );
+  return table(admin ? ["Person", "Status", "Role", "Last active", "Workspaces", ""] : ["Person", "Workspaces you share"], rows, "Nobody yet.");
+}
+
+const peopleIntro = (admin: boolean, n: number): Array<Node | string> =>
+  admin ? [`${plural(n, "account")} in this Fontego. Everything here is also in `, h("code", {}, "fontego admin users"), "."] : ["Everyone with an account in this Fontego."];
+
+export async function renderPeople(page: Page, invite: boolean) {
+  const admin = page.me.user.isAdmin;
+  const people = await loadPeople(page.signal);
+  if (page.signal.aborted) return;
+  document.title = `People · ${page.appName}`;
+  const list = h("div", { class: "people-table" }, peopleTable(page, people));
+  const intro = h("p", { class: "muted" }, peopleIntro(admin, people.length));
   const filter = h("input", { class: "filter", type: "search", id: "people-filter", placeholder: "Filter by name or email", "aria-label": "Filter people", autocomplete: "off", value: query });
   const apply = () => {
     const t = query.toLowerCase();
@@ -172,21 +181,7 @@ export async function renderPeople(page: Page, invite: boolean) {
   const { main } = page;
   clear(main);
   append(main, [
-    h(
-      "div",
-      { class: "page-head" },
-      h(
-        "div",
-        {},
-        h("h1", {}, "People"),
-        h(
-          "p",
-          { class: "muted" },
-          admin ? [`${plural(people.length, "account")} in this Fontego. Everything here is also in `, h("code", {}, "fontego admin users"), "."] : "Everyone with an account in this Fontego.",
-        ),
-      ),
-      filter,
-    ),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "People"), intro), filter),
     takeNotice(),
     h(
       "div",
@@ -196,6 +191,33 @@ export async function renderPeople(page: Page, invite: boolean) {
     ),
   ]);
   if (invite && admin) document.getElementById("invite-email")?.focus();
+  // Someone changed elsewhere (added, renamed, disabled, removed): the list again, in place; the filter, the invitation
+  // being typed and the scroll stay as they are. One read at a time; a change while it reads reads again after it.
+  let reading = false;
+  let again = false;
+  const reread = async () => {
+    if (reading) return void (again = true);
+    reading = true;
+    try {
+      do {
+        again = false;
+        const now = await loadPeople(page.signal);
+        if (page.signal.aborted) return;
+        clear(list);
+        list.appendChild(peopleTable(page, now));
+        clear(intro);
+        append(intro, peopleIntro(admin, now.length));
+        apply();
+      } while (again);
+    } catch {
+      // the next change, or the next time the page is drawn, reads them again
+    } finally {
+      reading = false;
+    }
+  };
+  setLiveView((c) => {
+    if (c.people) void reread();
+  });
 }
 
 /** Typed again to delete an account, so it isn't done by a slip */
@@ -368,8 +390,20 @@ export async function renderPerson(page: Page, id: number) {
       admin && !self ? deleteZone(page, p) : null,
     ),
   ]);
-  // A change of theirs that comes in goes on top of their recent changes, marked New; nothing else moves
+  // A change of theirs that comes in goes on top of their recent changes, marked New; nothing else moves. Their account
+  // changed elsewhere (renamed, disabled, removed): the page again, with the notice it shows, unless something is being
+  // typed in it. A change this page made itself is already drawn: it reads the same, and nothing moves.
   setLiveView((c) => {
     if (c.commits.length) void recent.refresh();
+    if (!c.people) return;
+    void api.person(id, page.signal).then(
+      (now) => accountShown(now) !== accountShown(p) && again(),
+      (e) => e instanceof ApiError && e.status === 404 && again(),
+    );
   });
+  const again = () => {
+    if (page.signal.aborted || typedIn(page.main)) return;
+    keepNotice(page.main);
+    void page.redraw();
+  };
 }

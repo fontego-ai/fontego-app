@@ -72,6 +72,23 @@ export function everyWorkspaceChanged(ctx: Context, userId: number) {
   });
 }
 
+/** Someone's own preferences changed (a pin, grid or tree): their other tabs and browsers read them again. */
+export function preferencesChanged(ctx: Context, userId: number) {
+  notifyLive(() => ctx.live.bus.publish({ type: "preferences" }, { users: [userId] }));
+}
+
+/**
+ * An account people see changed (someone new, a name, an email, a photo, server admin or not, disabled, enabled,
+ * removed, a password set): everyone with a stream open reads People again if they show it, and presence looks again,
+ * since it names people as their accounts are now. The event says nothing else, so it can go to everyone.
+ */
+export function peopleChanged(ctx: Context) {
+  notifyLive(() => {
+    ctx.live.bus.publish({ type: "people" }, { everyone: true });
+    ctx.live.presence.sweep();
+  });
+}
+
 /**
  * Tells whoever is watching about something already done (a commit, a new member). It never undoes it, nor makes its
  * answer fail: if telling fails, it is logged, and clients catch up when they read again.
