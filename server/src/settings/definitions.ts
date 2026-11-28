@@ -1,8 +1,9 @@
 // The settings of an instance that an admin can change while it runs: its visible name, how mail goes out, how long
-// sessions last, and the paths workspaces protect or reject unless they have their own. One list says, for each, its type, its default, and where the server's own config can pin it.
+// sessions last, the paths workspaces protect or reject unless they have their own, and the categories workspaces
+// can have. One list says, for each, its type, its default, and where the server's own config can pin it.
 // Settings that need a restart (address, port, data folder, storage...) stay in config.ts.
 
-import { pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
+import { MAX_CATEGORY, pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
 
 export interface SettingDef {
   key: string;
@@ -62,6 +63,25 @@ const DEFAULT_REJECTED = [
   "**/.opencode/plugin/**",
   "**/.opencode/plugins/**",
 ];
+
+/** At most this many categories, each a name of at most MAX_CATEGORY characters (the API's limit on a category). */
+export const MAX_CATEGORIES = 100;
+
+const categories = (v: SettingValue) => {
+  const list = v as string[];
+  if (list.length > MAX_CATEGORIES) return `at most ${MAX_CATEGORIES} categories`;
+  for (const c of list) {
+    if (c.length > MAX_CATEGORY) return `"${c.slice(0, 20)}…": at most ${MAX_CATEGORY} characters`;
+    // Written as text (the environment, the CLI), a list is split on commas and new lines.
+    if (/[,\u0000-\u001f\u007f]/.test(c)) return `"${c}": no commas or line breaks in a category`;
+  }
+  const seen = new Set<string>();
+  for (const c of list) {
+    if (seen.has(c.toLowerCase())) return `"${c}" is in the list twice`;
+    seen.add(c.toLowerCase());
+  }
+  return null;
+};
 
 const sessions = (kind: "web" | "cli", what: "idle" | "max"): SettingDef => ({
   key: `sessions.${kind}.${what}Days`,
@@ -152,6 +172,17 @@ export const SETTINGS: SettingDef[] = [
     env: "FONTEGO_PATHS_REJECTED",
     file: ["paths", "rejected"],
     check: patterns,
+  },
+  {
+    key: "workspaces.categories",
+    group: "workspaces",
+    type: "list",
+    description:
+      "The categories a workspace can have, in the order the web app shows them; a workspace has one of them or none. Empty: any text. Changing the list leaves each workspace's category as it is until someone edits it",
+    default: [],
+    env: "FONTEGO_WORKSPACES_CATEGORIES",
+    file: ["workspaces", "categories"],
+    check: categories,
   },
 ];
 

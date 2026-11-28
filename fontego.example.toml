@@ -45,6 +45,8 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # [sessions.web]
 # idleDays = 30
 # maxDays = 90
+# [workspaces]
+# categories = ["Clients", "Internal", "Projects"]   # FONTEGO_WORKSPACES_CATEGORIES; empty: any text
 
 # --- The first run: fontego-server init (options on its command line win) ---
 

@@ -10,6 +10,7 @@ import type { Database } from "bun:sqlite";
 import { WORKSPACE_SLUG, type Role, type WorkspaceInfo } from "@fontego/core";
 import { randomBytes } from "node:crypto";
 import { now } from "../db/database.ts";
+import { notFound } from "../errors.ts";
 import type { RepoStore } from "../storage/types.ts";
 
 export interface WorkspaceRow {
@@ -35,6 +36,19 @@ export interface Reservation {
   /** The creation that was interrupted, as it left it, when this one takes it over: what it left must go first */
   interrupted: WorkspaceRow | null;
 }
+
+/** Who asks to see workspaces: a server admin sees every one, anyone else the ones they are a member of. */
+export interface Viewer {
+  id: number;
+  isAdmin: boolean;
+}
+
+/**
+ * What everyone who isn't a member of a workspace gets, whether it exists or not: nothing tells them it is there.
+ * The router answers this to calls on a workspace, and so does anything else that names one.
+ */
+export const noWorkspace = (slug: string) =>
+  notFound(`No workspace "${slug}" for you.`, "List yours with GET /v1/workspaces (or `fontego workspaces`).");
 
 export interface WorkspaceFields {
   name?: string;
@@ -142,6 +156,24 @@ export class Workspaces {
   /** The workspaces people see in their lists: not the archived ones. */
   list(): WorkspaceRow[] {
     return this.db.query("SELECT * FROM workspaces WHERE archived = 0 AND creating IS NULL ORDER BY category, slug").all() as WorkspaceRow[];
+  }
+
+  /**
+   * The workspaces in someone's lists, in one query, with their role in each: the ones they are a member of, or every
+   * one for a server admin (as admin). Archived ones only with `archived` and only for a server admin, the one who
+   * still lists them. `slugs` keeps only those.
+   */
+  visibleTo(viewer: Viewer, opts: { archived?: boolean; slugs?: string[] } = {}): Array<WorkspaceRow & { role: Role }> {
+    const admin = viewer.isAdmin ? 1 : 0;
+    return this.db
+      .query(
+        `SELECT w.*, CASE WHEN ?1 THEN 'admin' ELSE m.role END AS role
+           FROM workspaces w LEFT JOIN members m ON m.workspace_id = w.id AND m.user_id = ?2
+          WHERE w.creating IS NULL AND (?1 OR m.role IS NOT NULL) AND (w.archived = 0 OR (?1 AND ?3))
+            AND (?4 IS NULL OR w.slug IN (SELECT value FROM json_each(?4)))
+          ORDER BY w.archived, w.category, w.slug`,
+      )
+      .all(admin, viewer.id, opts.archived ? 1 : 0, opts.slugs ? JSON.stringify(opts.slugs) : null) as Array<WorkspaceRow & { role: Role }>;
   }
 
   /** Every workspace, archived ones too, for server admins. */

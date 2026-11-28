@@ -7,10 +7,12 @@ import type {
   AdminSession,
   AdminToken,
   AdminWorkspace,
+  CategoriesResponse,
   ChangeSetResult,
   ClosedSession,
   Commit,
   ErrorBody,
+  FoldersResponse,
   InstanceInfo,
   InvitationResult,
   LinkInfo,
@@ -22,6 +24,8 @@ import type {
   PathRule,
   PeopleResponse,
   PersonDetail,
+  PreferenceEntry,
+  PreferencesResponse,
   SearchHit,
   SettingEntry,
   SettingValue,
@@ -29,6 +33,7 @@ import type {
   UserSummary,
   WorkspaceInfo,
 } from "../../core/src/types.ts";
+import type { FilesView } from "../../core/src/preferences.ts";
 
 /** Someone in a path: the web app names people by id, which stays when their email changes */
 type PersonRef = number;
@@ -108,6 +113,19 @@ export const api = {
     call<ChangeSetResult>("POST", `/v1/workspaces/${enc(ws)}/changes`, { baseCommit: null, message, client: "web", ops: [{ op: "put", path, content, baseHash }] }),
   deleteFile: (ws: string, path: string, baseHash: string, message: string) =>
     call<ChangeSetResult>("POST", `/v1/workspaces/${enc(ws)}/changes`, { baseCommit: null, message, client: "web", ops: [{ op: "delete", path, baseHash }] }),
+  /** The top-level folders and what goes in each; their admins set and unset the lines */
+  folders: (ws: string, signal?: AbortSignal) => get<FoldersResponse>(`/v1/workspaces/${enc(ws)}/folders`, signal).then((r) => r.folders),
+  describeFolder: (ws: string, folder: string, description: string) =>
+    call<FoldersResponse>("PUT", `/v1/workspaces/${enc(ws)}/folders/${enc(folder)}`, { description }).then((r) => r.folders),
+  undescribeFolder: (ws: string, folder: string) => call<FoldersResponse>("DELETE", `/v1/workspaces/${enc(ws)}/folders/${enc(folder)}`).then((r) => r.folders),
+  /** The instance's list of categories (fixed), or the ones in use */
+  categories: (signal?: AbortSignal) => get<CategoriesResponse>("/v1/categories", signal),
+  /** The person's own preferences, kept with their account */
+  preferences: (signal?: AbortSignal) => get<PreferencesResponse>("/v1/me/preferences", signal).then((r) => r.preferences),
+  setPinned: (pinned: string[]) => call<PreferenceEntry>("PUT", "/v1/me/preferences/pinned", { value: pinned }),
+  pin: (slug: string) => call<PreferenceEntry>("PUT", `/v1/me/preferences/pinned/${enc(slug)}`),
+  unpin: (slug: string) => call<PreferenceEntry>("DELETE", `/v1/me/preferences/pinned/${enc(slug)}`),
+  setFilesView: (view: FilesView) => call<PreferenceEntry>("PUT", "/v1/me/preferences/filesView", { value: view }),
   search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {

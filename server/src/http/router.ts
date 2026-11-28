@@ -8,7 +8,7 @@ import { ApiError, badRequest, forbidden, notFound } from "../errors.ts";
 import { AttemptLimiter } from "../accounts/limiter.ts";
 import { bearerToken, cookieToken, type Principal } from "../identity.ts";
 import { addressKey, clientIp } from "./client-ip.ts";
-import type { WorkspaceRow } from "../workspaces/workspaces.ts";
+import { noWorkspace, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
 import { API_HEADERS, json, readJson, Reply } from "./respond.ts";
 import type { Operation, ServerHandle } from "./operation.ts";
@@ -59,7 +59,7 @@ function match(c: Compiled, parts: string[]): Record<string, string> | null {
 function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
   const row = ctx.workspaces.get(slug);
   const role: Role | null = row ? (me.user.isAdmin ? "admin" : ctx.workspaces.roleOf(row.id, me.user.id)) : null;
-  if (!row || !role) throw notFound(`No workspace "${slug}" for you.`, "List yours with GET /v1/workspaces (or `fontego workspaces`).");
+  if (!row || !role) throw noWorkspace(slug);
   if (!roleAtLeast(role, needed)) {
     throw forbidden(`You are ${role} in "${slug}"; this needs ${needed}.`, `Ask an admin of "${slug}" to make you ${needed}.`);
   }

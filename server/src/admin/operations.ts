@@ -348,7 +348,10 @@ export const adminOperations = [
         if (row.creating) {
           ctx.audit.forgetCreation(row.slug, row.created_at);
           ctx.workspaces.release(row);
-        } else ctx.workspaces.remove(row.id);
+        } else {
+          ctx.workspaces.remove(row.id);
+          ctx.preferences.forgetWorkspace(row.slug);
+        }
       });
       return { deleted: row.slug };
     },

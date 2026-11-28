@@ -3,7 +3,7 @@
 // output templates are valid. The CLI's own tests check the other half: that it can run what the server declares.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { checkTemplate, COMMANDS_HEADER, pathParams, splitTarget, templateVars, type CommandDecl, type CommandsManifest } from "@fontego/core";
+import { checkTemplate, COMMANDS_HEADER, outputTemplates, pathParams, splitTarget, templateVars, type CommandDecl, type CommandsManifest } from "@fontego/core";
 import { apiPath } from "../src/http/manifest.ts";
 import type { Operation } from "../src/http/operation.ts";
 import { OPERATIONS } from "../src/operations.ts";
@@ -28,16 +28,7 @@ function problems(r: Operation, c: CommandDecl): string[] {
   if (args.some((a, i) => !a.optional && args.slice(0, i).some((b) => b.optional))) out.push(`${where}: a required argument after an optional one`);
   if (args.some((a) => a.secret && !a.optional)) out.push(`${where}: a secret argument must be optional, so the CLI can ask for it`);
   if (r.access === "serverAdmin" && !c.admin) out.push(`${where}: only server admins can call it, so the command needs admin: true`);
-  const templates =
-    c.output.kind === "table"
-      ? c.output.columns.map((col) => col.value)
-      : c.output.kind === "lines"
-        ? [c.output.line]
-        : c.output.kind === "record"
-          ? c.output.lines
-          : c.output.kind === "message"
-            ? [c.output.text]
-            : [];
+  const templates = outputTemplates(c.output);
   // A secret never goes into what is printed.
   const vars = new Set(["url", ...args.filter((a) => !a.secret).map((a) => a.name), ...(c.flags ?? []).map((f) => f.name)]);
   for (const t of templates) {

@@ -1,10 +1,11 @@
 // The files column: a bar (grid or tree, the path with a way up, and a filter by name), then the files as a grid of
-// folders to go in and out of, or as the tree of an IDE. Each person chooses, and the choice is remembered.
+// folders to go in and out of, or as the tree of an IDE. Each person chooses, and their preferences in the API keep it.
 
 import { api } from "../api.ts";
 import { clear, formatSize, h, icon, relativeTime } from "../dom.ts";
-import { explorerMode, setExplorerMode, type ExplorerMode } from "../prefs.ts";
-import { basename, copyable, dirname, plural } from "../ui.ts";
+import type { FilesView } from "../../../core/src/preferences.ts";
+import { filesView, setFilesView } from "../prefs.ts";
+import { basename, copyable, dirname, messageOf, plural } from "../ui.ts";
 import { nameMatches, treePane, type Node as TreeNode, type TreePane, type WorkspaceTree } from "./tree.ts";
 import { fileView, isMarkdown, markdownBody, searchView, whoOf, type WorkspaceContext } from "./views.ts";
 
@@ -31,11 +32,13 @@ export function fileCount(tree: WorkspaceTree, dir: string): number {
 function tile(c: WorkspaceContext, n: TreeNode, showDir = false): HTMLElement {
   const folder = n.type === "folder";
   const link = n.mode === "120000";
+  // A top-level folder says what goes in it, as its admins wrote it; cut to two lines here, whole on hover.
+  const note = folder ? c.folderNotes.get(n.path) : undefined;
   return h(
     "a",
     { class: `tile-card pressable${folder ? " is-folder" : ""}`, href: c.href({ path: n.path, search: null }) },
     h("div", { class: "tile-top" }, icon(folder ? "folder" : link ? "link" : "file"), h("span", { class: "tile-name" }, n.name)),
-    showDir && dirname(n.path) ? h("p", { class: "tile-desc mono" }, `${dirname(n.path)}/`) : null,
+    note ? h("p", { class: "tile-desc", title: note }, note) : showDir && dirname(n.path) ? h("p", { class: "tile-desc mono" }, `${dirname(n.path)}/`) : null,
     h(
       "div",
       { class: "tile-meta" },
@@ -158,7 +161,7 @@ export interface Explorer {
 /** One per open workspace: the bar and the tree stay while moving between its files */
 export function explorer(first: WorkspaceContext, navigate: (href: string) => void, onError: (e: unknown) => HTMLElement): Explorer {
   let c = first;
-  let mode: ExplorerMode = explorerMode();
+  let mode: FilesView = filesView();
   let tree: TreePane | null = null;
   let content: HTMLElement | null = null;
   let treeBody: HTMLElement | null = null;
@@ -175,16 +178,25 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
   });
   const path = h("div", { class: "explorer-path" });
   const body = h("div", { class: "explorer-body" });
-  const modeButtons = new Map<ExplorerMode, HTMLButtonElement>();
-  const modeButton = (m: ExplorerMode, label: string) => {
+  const modeButtons = new Map<FilesView, HTMLButtonElement>();
+  const show = (m: FilesView) => {
+    mode = m;
+    for (const [k, x] of modeButtons) x.setAttribute("aria-pressed", String(k === m));
+    tree = null;
+    redraw();
+  };
+  const modeButton = (m: FilesView, label: string) => {
     const b = h("button", { type: "button", class: "pressable", "aria-pressed": String(mode === m) }, icon(m), label);
     b.addEventListener("click", () => {
       if (mode === m) return;
-      mode = m;
-      setExplorerMode(m);
-      for (const [k, x] of modeButtons) x.setAttribute("aria-pressed", String(k === m));
-      tree = null;
-      redraw();
+      const before = mode;
+      // At once; if the API says no, back as it was, and the notice at the top says why.
+      show(m);
+      setFilesView(m).catch((e: unknown) => {
+        if (mode !== m) return;
+        show(before);
+        c.done({ ok: false, content: `Couldn't keep the ${m} view: ${messageOf(e)}` });
+      });
     });
     modeButtons.set(m, b);
     return b;

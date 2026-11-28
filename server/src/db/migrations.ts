@@ -202,4 +202,21 @@ export const MIGRATIONS: string[] = [
     COALESCE((SELECT MAX(user_id) FROM access_log), 0));
   CREATE TRIGGER user_ids_last AFTER INSERT ON users BEGIN UPDATE user_ids SET last = MAX(last, NEW.id); END;
   `,
+  `
+  CREATE TABLE folder_descriptions (             -- what goes in each top-level folder, as a workspace's admins say
+    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    path         TEXT NOT NULL,                  -- the folder, as normalizePath leaves it; top-level only, for now
+    description  TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    updated_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (workspace_id, path)
+  );
+  CREATE TABLE preferences (                     -- what each person chooses for themselves (core: preferences.ts)
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,                   -- pinned, filesView...
+    value       TEXT NOT NULL,                   -- JSON
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+  );
+  `,
 ];

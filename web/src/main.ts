@@ -2,7 +2,7 @@
 // area with every workspace as a card, the open one, or one of those pages. Routes live in the URL hash, so Back,
 // reload and shared links work.
 
-import type { InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { CategoriesResponse, InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
 import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
@@ -11,9 +11,9 @@ import { api, ApiError } from "./api.ts";
 import { append, clear, h, icon, relativeTime } from "./dom.ts";
 import { fileItems, openJump, type JumpItem } from "./jump.ts";
 import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } from "./people.ts";
-import { pinned, setPrefsUser } from "./prefs.ts";
+import { forgetPrefs, pinned, refreshPrefs, usePrefs } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
-import { button, cliLine, closePopover, dateTimeText, messageOf as withHint, notFound, plural, popoverOpen, roleSpan, setNotice, takeNotice, type Page } from "./ui.ts";
+import { button, categoryControl, cliLine, closePopover, dateTimeText, messageOf as withHint, notFound, plural, popoverOpen, roleSpan, setNotice, takeNotice, type Page } from "./ui.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 
@@ -42,9 +42,17 @@ interface State {
   workspaces: WorkspaceInfo[];
   /** Server admins: the archived ones, which are in nobody's list */
   archived: WorkspaceInfo[];
+  /** The instance's list of categories (fixed), or the ones in use */
+  categories: CategoriesResponse;
   trees: Map<string, { head: string | null; tree: WorkspaceTree }>;
+  /**
+   * Whether the session's workspaces, categories and preferences came in. Connecting the CLI only needs to know who
+   * is signed in; the next page loads the rest.
+   */
+  loaded: boolean;
 }
-const state: State = { me: null, workspaces: [], archived: [], trees: new Map() };
+const NO_CATEGORIES: CategoriesResponse = { fixed: false, categories: [] };
+const state: State = { me: null, workspaces: [], archived: [], categories: NO_CATEGORIES, trees: new Map(), loaded: false };
 
 const go = (href: string) => {
   if (location.hash === href) void render();
@@ -55,8 +63,10 @@ function sessionChanged(signal: AbortSignal, destination: string, replace = fals
   state.me = null;
   state.workspaces = [];
   state.archived = [];
+  state.categories = NO_CATEGORIES;
   state.trees.clear();
-  setPrefsUser(null);
+  state.loaded = false;
+  forgetPrefs();
   forgetPeople();
   closeWorkspace();
   if (signal.aborted) {
@@ -264,13 +274,23 @@ function workspaceCard(w: WorkspaceInfo): HTMLElement {
   );
 }
 
+/**
+ * The categories of these workspaces in the order the home shows them: the instance's list first, in its order, then
+ * any a workspace kept from before the list, by name.
+ */
+function categoryOrder(list: WorkspaceInfo[]): string[] {
+  const used = new Set(list.map((w) => w.category).filter(Boolean));
+  const listed = state.categories.fixed ? state.categories.categories.map((c) => c.name).filter((c) => used.has(c)) : [];
+  return [...listed, ...[...used].filter((c) => !listed.includes(c)).sort(byName)];
+}
+
 /** What is typed in the home's filter, kept while moving between categories */
 let homeQuery = "";
 let newOpen = false;
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
-function newWorkspaceForm(categories: string[], notice: HTMLElement): HTMLElement {
+function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   const slugify = (s: string) =>
     s
       .toLowerCase()
@@ -282,9 +302,8 @@ function newWorkspaceForm(categories: string[], notice: HTMLElement): HTMLElemen
   let touched = false;
   const name = h("input", { id: "new-name", name: "name", autocomplete: "off" });
   const slug = h("input", { id: "new-slug", name: "slug", autocomplete: "off", spellcheck: "false", placeholder: "lowercase-and-dashes", required: true });
-  const category = h("input", { id: "new-cat", name: "category", autocomplete: "off", list: "new-cats" });
+  const { control: category, extra: cats } = categoryControl("new-cat", state.categories, null);
   const description = h("input", { id: "new-desc", name: "description", autocomplete: "off" });
-  const cats = h("datalist", { id: "new-cats" }, categories.map((c) => h("option", { value: c })));
   const cli = cliLine("fontego workspace create ID");
   const quote = (s: string) => `"${s.replace(/(["\\$`])/g, "\\$1")}"`;
   const sync = () => {
@@ -304,6 +323,7 @@ function newWorkspaceForm(categories: string[], notice: HTMLElement): HTMLElemen
     sync();
   });
   category.addEventListener("input", sync);
+  category.addEventListener("change", sync);
   description.addEventListener("input", sync);
   const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Create");
   const form = h(
@@ -358,7 +378,7 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
   if (route.newOpen && admin) newOpen = true;
   const live = state.workspaces;
   const archived = admin ? state.archived : [];
-  const cats = [...new Set(live.map((w) => w.category).filter(Boolean))].sort(byName);
+  const cats = categoryOrder(live);
   const category = route.archived ? (archived.length ? "archived" : "all") : route.category !== null && cats.includes(route.category) ? route.category : "all";
   document.title = `Workspaces · ${APP_NAME}`;
 
@@ -441,7 +461,7 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
       h("div", { class: "head-tools" }, live.length + archived.length > 1 ? filter : null, toggle),
     ),
     notice,
-    admin && newOpen ? newWorkspaceForm(cats, notice) : null,
+    admin && newOpen ? newWorkspaceForm(notice) : null,
     live.length || archived.length
       ? [live.length > 1 || archived.length ? chips : null, results]
       : h(
@@ -473,6 +493,7 @@ const page: PageHost = {
   appName: APP_NAME,
   me: () => state.me!,
   workspaces: () => state.workspaces,
+  categories: () => state.categories,
   navigate: go,
   render: async () => {
     await render();
@@ -794,11 +815,19 @@ const pageFor = (signal: AbortSignal): Page => ({
   },
 });
 
-/** The workspaces this person sees, again: after a change, and in the background on every page */
+/**
+ * The workspaces this person sees, the categories and their own preferences, again: after a change, and in the
+ * background on every page, so a change made elsewhere (another browser, the CLI) shows here too.
+ */
 async function refreshWorkspaces(signal?: AbortSignal) {
-  const list = await api.workspaces(signal);
+  const [list, categories] = await Promise.all([
+    api.workspaces(signal),
+    api.categories(signal).catch(() => state.categories),
+    refreshPrefs(signal).catch(() => {}),
+  ]);
   if (signal?.aborted) return;
   state.workspaces = list;
+  state.categories = categories;
   if (shellReady) renderSidebar(parseRoute(location.hash));
 }
 
@@ -834,7 +863,6 @@ async function render() {
         const me = await api.me(signal);
         if (signal.aborted) return;
         state.me = me;
-        setPrefsUser(me.user.id);
       } catch (e) {
         if (signal.aborted) return;
         if (e instanceof ApiError && e.status === 401) return renderLogin(signal, undefined, location.hash.replace(/^#/, ""));
@@ -844,15 +872,22 @@ async function render() {
     }
     return route.name === "authorize" ? renderAuthorize(route.query, signal) : renderDevice(route.code, signal);
   }
-  if (!state.me) {
+  if (!state.me || !state.loaded) {
     try {
       const me = await api.me(signal);
       signal.throwIfAborted();
-      const list = await api.workspaces(signal);
+      const [list, categories, prefs] = await Promise.all([
+        api.workspaces(signal),
+        api.categories(signal).catch(() => NO_CATEGORIES),
+        api.preferences(signal).catch(() => null),
+      ]);
       if (signal.aborted) return;
       state.me = me;
       state.workspaces = list;
-      setPrefsUser(me.user.id);
+      state.categories = categories;
+      await usePrefs(me.user.id, prefs, list.map((w) => w.slug));
+      if (signal.aborted) return;
+      state.loaded = true;
     } catch (e) {
       if (signal.aborted) return;
       if (e instanceof ApiError && e.status === 401) {

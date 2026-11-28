@@ -36,7 +36,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 |---|---|
 | `server/src/http/` | `operation.ts` (what an operation declares: its route, access, input, CLI command and handler), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the operations) |
 | `server/src/operations.ts` | Every operation, in one list |
-| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`, and who sees whom in `people.ts`: the directory, one person, a workspace's members, the list admins manage), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with folder and zip readers in `import/sources.ts`, common file checks in `import/checks.ts` and Git access in `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting and moving one file without a copy in `file-operations.ts`, every write through `write.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
+| `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, tokens, `/me`, and who sees whom in `people.ts`: the directory, one person, a workspace's members, the list admins manage), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, what goes in each top-level folder in `folders.ts`, the categories in `categories.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with folder and zip readers in `import/sources.ts`, common file checks in `import/checks.ts` and Git access in `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting and moving one file without a copy in `file-operations.ts`, every write through `write.ts`, live events in `events.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `preferences/` (each person's own preferences, from core's closed list), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
@@ -44,7 +44,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 | `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, templates, member, doctor |
 | `server/src/install/` | `init.ts` (the first run without questions, from options or `[init]` in the config file) and `doctor.ts` (what production still needs) |
 | `server/src/web.ts` | Serves the web app, bundled on the first request |
-| `web/` | The web app: every workspace as a card by category; inside one, two columns that don't step on each other: the files on the left (a grid of folders or a tree, each person's choice, remembered with the pinned workspaces in the browser) and its tabs on the right (About, Activity, Access, Security, Settings), where its admins manage members, paths and its name, and a server admin archives or deletes it; editing one file in place (a change set of one operation, as `fontego write`); Activity (every change in the workspaces someone sees, each one's history put together, `src/activity.ts` with `src/feed.ts`), People and a person's page (everyone sees every account that isn't disabled and the workspaces they share, one call each; a server admin also invites people there, sees their status, last activity and sessions, changes their name and email, and manages them, `src/people.ts`), Your account (your name, and where you are signed in, `src/account.ts`), Admin for sessions and tokens, mail, the calls to the API and the settings (`src/admin.ts`, the same `/v1/admin` routes as `fontego admin`); sign in with a password, accept an invitation, set a new password and connect the CLI. Every form says its command underneath. `index.html`, `app.css` (the design system: its tokens and pieces) and `src/` in dependency-free TypeScript. Hash routes live in `src/routes.ts`; the workspace page in `src/workspace/` (`page.ts` the frame, `explorer.ts` and `tree.ts` the files, `views.ts` a file and its editor, `panels.ts` the tabs). The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML. The brand (the symbol: a folder on three arches over the river; the wordmark: Fontego with the F's arm stretched into a roof; the app icon with the version) is `src/brand.ts`, also used by the server for `/favicon.svg`; the docs keep copies in `docs/public/favicon.svg` and `docs/src/assets/logo-*.svg`, so change them together |
+| `web/` | The web app: every workspace as a card by category; inside one, two columns that don't step on each other: the files on the left (a grid of folders, each top-level one with its line, or a tree: each person's choice, kept with the pinned workspaces in their preferences in the API, `src/prefs.ts`, which brings up once what a browser kept before) and its tabs on the right (About, Activity, Access, Security, Settings), where its admins manage members, paths, its name, its category (a drop-down when the instance fixes the list) and the line of each top-level folder, and a server admin archives or deletes it; editing one file in place (a change set of one operation, as `fontego write`); Activity (every change in the workspaces someone sees, each one's history put together, `src/activity.ts` with `src/feed.ts`), People and a person's page (everyone sees every account that isn't disabled and the workspaces they share, one call each; a server admin also invites people there, sees their status, last activity and sessions, changes their name and email, and manages them, `src/people.ts`), Your account (your name, and where you are signed in, `src/account.ts`), Admin for sessions and tokens, mail, the calls to the API and the settings (`src/admin.ts`, the same `/v1/admin` routes as `fontego admin`); sign in with a password, accept an invitation, set a new password and connect the CLI. Every form says its command underneath. `index.html`, `app.css` (the design system: its tokens and pieces) and `src/` in dependency-free TypeScript. Hash routes live in `src/routes.ts`; the workspace page in `src/workspace/` (`page.ts` the frame, `explorer.ts` and `tree.ts` the files, `views.ts` a file and its editor, `panels.ts` the tabs). The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML. The brand (the symbol: a folder on three arches over the river; the wordmark: Fontego with the F's arm stretched into a roof; the app icon with the version) is `src/brand.ts`, also used by the server for `/favicon.svg`; the docs keep copies in `docs/public/favicon.svg` and `docs/src/assets/logo-*.svg`, so change them together |
 | `core` → `../fontego-cli/core` | `@fontego/core`. It lives in `fontego-cli`; this link makes it part of this Bun workspace, so edits there show up here at once |
 | `Dockerfile`, `compose.yaml` | The server in a container, with git and the templates, a health check, and data in the `/data` volume (0700); compose runs it locked down (read-only, `/tmp` in memory, no capabilities, no new privileges, limits of memory, CPU and processes) |
 | `scripts/try-docker.sh` | The install end to end in Docker, repeatable: build, start on a free port with an empty volume, `init` with the demo template and a token (twice), sign the CLI in, clone, sync a change, `doctor`, take it all down |
@@ -179,16 +179,17 @@ machines without a browser. Only a signed-in browser can approve either. Tokens 
 don't expire. A client may say which agent runs it (`fontego-agent` header); the access log and the commits note it,
 as a label, not as trust.
 
-**Settings** (`server/src/settings/`): the visible name, SMTP and session lifetimes. Each value comes from the first
-of three places that has it: the server's config (a `FONTEGO_*` variable or the config file), which pins it and wins;
-what a server admin set from the web or with `fontego admin settings set`, kept in the database and in effect at once;
-or the default. `definitions.ts` lists them, with their variable and config-file key: `displayName`
-(`FONTEGO_DISPLAY_NAME`), `smtp.host`, `.port`, `.secure`, `.user`, `.password`, `.from` (`FONTEGO_SMTP_*`,
-`[smtp]`), `sessions.web.idleDays`, `.maxDays`, `sessions.cli.idleDays`, `.maxDays` (`FONTEGO_SESSIONS_WEB_IDLE_DAYS`...,
-`[sessions.web]`, `[sessions.cli]`). The SMTP password can be set, never read back; `FONTEGO_SMTP_PASSWORD_FILE` keeps
-it out of the database. A bad value in the config stops the server at start without printing it. Settings that need a
-restart (address, port, data folder, public URL, storage, identity, file policy, templates, backups) stay in
-`config.ts`.
+**Settings** (`server/src/settings/`): the visible name, SMTP, session lifetimes, the default path rules and the
+categories. Each value comes from the first of three places that has it: the server's config (a `FONTEGO_*` variable or
+the config file), which pins it and wins; what a server admin set from the web or with `fontego admin settings set`,
+kept in the database and in effect at once; or the default. `definitions.ts` lists them, with their variable and
+config-file key: `displayName` (`FONTEGO_DISPLAY_NAME`), `smtp.host`, `.port`, `.secure`, `.user`, `.password`, `.from`
+(`FONTEGO_SMTP_*`, `[smtp]`), `sessions.web.idleDays`, `.maxDays`, `sessions.cli.idleDays`, `.maxDays`
+(`FONTEGO_SESSIONS_WEB_IDLE_DAYS`..., `[sessions.web]`, `[sessions.cli]`), `paths.protected`, `paths.rejected`,
+`workspaces.categories` (`FONTEGO_WORKSPACES_CATEGORIES`, `[workspaces]`). The SMTP password can be set, never read
+back; `FONTEGO_SMTP_PASSWORD_FILE` keeps it out of the database. A bad value in the config stops the server at start
+without printing it. Settings that need a restart (address, port, data folder, public URL, storage, identity, file
+policy, templates, backups) stay in `config.ts`.
 
 **Mail:** the invitation ends with the three steps to work from a computer: install the CLI, `fontego login` with this
 instance's public URL, and `fontego setup` for the agents there. Without SMTP nothing breaks: messages wait in
@@ -206,6 +207,27 @@ never handed to sync, so one already in a workspace reaches nobody. A workspace'
 its rejected list takes a server admin (`fontego workspace paths ...`). Patterns (`matchPath` in core): whole paths
 from the top, `*` and `?` within a name, `**` for any number of folders, case ignored. Folders a protected symlink
 points to need their own pattern: `.claude/skills` pointing to `.agents/skills` is why `**/.agents/**` is protected.
+
+**What goes in each top-level folder** (`server/src/workspaces/folders.ts`): one line a workspace's admins write
+for each top-level folder (`fontego workspace folders set|unset`), kept in the database like its name, never as a
+file in it. Members read them with the workspace (`GET /workspaces/{ws}`, `fontego info`), in `GET .../folders` and
+next to the folders in a listing of the top (`fontego ls`); the web app shows them on the tiles and edits them in
+Settings › Top folders. Git has no folders, so a line stays under its folder's name when the folder is moved or
+deleted: every read compares with the top of the head, marks it `exists: false`, and listings leave it out, until an
+admin unsets it; if the folder comes back, so does its line. Deeper folders are refused (their README says it).
+
+**Categories** (`server/src/workspaces/categories.ts`): free text, unless the setting `workspaces.categories` fixes
+the list; then creating a workspace (`createWorkspace`, for the API and `fontego-server` alike) or changing its
+category takes one of the list, spelled as the list spells it, or none (422 `invalid_category` names the list). Only a
+change is checked, so a workspace keeps a category from before the list until someone changes it. `GET /categories`
+(`fontego categories`) gives everyone with a session the list, or the ones in use, counted among what they see.
+
+**Preferences** (`server/src/preferences/`): what each person chooses for themselves (the workspaces they pin and
+grid or tree), from the closed list in core (`core/src/preferences.ts`: each one's schema and default), so they follow
+the person everywhere. `/v1/me/preferences` (`fontego preferences`, `pin`, `unpin`) is always the caller's own. A pin
+shows only while its workspace is in the person's lists (`Workspaces.visibleTo`, one query); pinning one they don't
+see is the router's own 404 (`noWorkspace`), unpinning answers the same either way, and deleting a workspace for good
+takes it out of every pinned list.
 
 **Writing one file** (`fontego write`, `rm`, `mv`; `PUT` and `DELETE /files/{path}`, `POST /move`): for agents and
 scripts without a synced copy. Each is a change set of one operation, through `files/write.ts` like every write, so

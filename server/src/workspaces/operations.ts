@@ -7,12 +7,14 @@ import {
   WorkspacesQuery,
   type CommandOutput,
   type MembersResponse,
+  type WorkspaceDetails,
   type WorkspaceInfo,
   type WorkspacesResponse,
 } from "@fontego/core";
 import { PERSON_ARG } from "../accounts/operations.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
+import { checkCategory } from "./categories.ts";
 import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
 import { workspaceInfo } from "./workspaces.ts";
@@ -34,7 +36,7 @@ const membersTable: CommandOutput = {
 const editFlags = [
   { name: "name", type: "string", to: "body.name", value: "NAME", description: "Name people see" },
   { name: "description", type: "string", to: "body.description", value: "TEXT", description: "What it is for" },
-  { name: "category", type: "string", to: "body.category", value: "CATEGORY", description: "Category it is listed under" },
+  { name: "category", type: "string", to: "body.category", value: "CATEGORY", description: "Category it is listed under (fontego categories); empty for none" },
 ] as const;
 
 export const workspaceOperations = [
@@ -66,10 +68,9 @@ export const workspaceOperations = [
     answers: answer<WorkspacesResponse>(),
     handler: async ({ ctx, me, query }) => {
       const out: WorkspaceInfo[] = [];
-      for (const w of ctx.workspaces.list()) {
+      for (const w of ctx.workspaces.visibleTo(me.user)) {
         if (query.category && w.category !== query.category) continue;
-        const role = me.user.isAdmin ? "admin" : ctx.workspaces.roleOf(w.id, me.user.id);
-        if (role) out.push(await workspaceInfo(ctx.repos, w, role));
+        out.push(await workspaceInfo(ctx.repos, w, w.role));
       }
       return { workspaces: out };
     },
@@ -150,13 +151,13 @@ export const workspaceOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}",
-    summary: "A workspace: description, category, your role and its last change",
+    summary: "A workspace: description, category, your role, its last change, and what goes in each top-level folder",
     access: { workspace: "reader" },
     cli: {
       command: {
         name: "workspace info",
         aliases: ["info"],
-        summary: "A workspace: description, category, your role and its last change",
+        summary: "A workspace: description, category, your role, its last change and its top-level folders",
         group: "Explore",
         args: [WORKSPACE],
         output: {
@@ -167,11 +168,15 @@ export const workspaceOperations = [
             "category: {category|dash} · your role: {role} · head: {head|short|dash}",
             "last change: {updatedAt|datetime} by {updatedBy}",
           ],
+          list: { title: "Top-level folders:", rows: "folders", line: "{path}/{exists|map:false= (gone)}  {description}" },
         },
       },
     },
-    answers: answer<WorkspaceInfo>(),
-    handler: ({ ctx, workspace }) => workspaceInfo(ctx.repos, workspace.row, workspace.role),
+    answers: answer<WorkspaceDetails>(),
+    handler: async ({ ctx, workspace }) => {
+      const info = await workspaceInfo(ctx.repos, workspace.row, workspace.role);
+      return { ...info, folders: await ctx.folders.list(workspace.row, info.head) };
+    },
   }),
 
   operation({
@@ -191,7 +196,9 @@ export const workspaceOperations = [
       },
     },
     handler: ({ ctx, workspace, body }) => {
-      ctx.workspaces.update(workspace.row.slug, body);
+      // A category from before the instance's list stays until someone changes it: only a new one is checked.
+      const changed = body.category !== undefined && body.category.trim() !== workspace.row.category;
+      ctx.workspaces.update(workspace.row.slug, { ...body, category: changed ? checkCategory(ctx.settings, body.category!) : undefined });
       return workspaceInfo(ctx.repos, ctx.workspaces.get(workspace.row.slug)!, workspace.role);
     },
   }),

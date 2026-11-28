@@ -94,4 +94,21 @@ error as `{"error": {"code", "message", "hint"}}`. Exit codes, for scripts:
 
 `fontego open [WORKSPACE]` opens the web app in the browser, already signed in.
 
+## Your preferences
+
+What you pin in the web app's sidebar and whether you see a workspace's files as a grid or a tree are kept with your
+account, so they are the same in every browser:
+
+```sh
+fontego preferences                   # each one, and whether you set it
+fontego pin handbook                  # at the end of your pinned workspaces
+fontego unpin handbook
+fontego preferences set filesView tree
+fontego preferences set pinned "notes,handbook"   # the whole list, in its order
+fontego preferences reset filesView   # back to its default
+```
+
+Only workspaces you see can be pinned. One you stop seeing (you leave it, or it is archived) stops showing among
+your pins.
+
 Every command, with all its options: [CLI reference](/reference/cli/).

@@ -20,12 +20,14 @@ import { Mailer } from "./mail/mailer.ts";
 import { Outbox } from "./mail/outbox.ts";
 import type { TransportFactory } from "./mail/transport.ts";
 import { OPERATIONS } from "./operations.ts";
+import { PreferenceStore } from "./preferences/preferences.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
 import { OAuth } from "./sessions/oauth.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
 import { createWeb } from "./web.ts";
+import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
 
@@ -41,6 +43,8 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const mailer = new Mailer(settings.mail, outbox, opts.transport);
   const policies = settings.policies;
   const sessions = new Sessions(db, policies);
+  const workspaces = new Workspaces(db);
+  const repos = new GitDiskStore(join(config.dataDir, "repos"));
   return {
     config,
     settings,
@@ -53,10 +57,12 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer),
     people: new People(db, sessions),
     loginCodes: new LoginCodes(db),
-    workspaces: new Workspaces(db),
+    workspaces,
     pathRules: new PathRules(db, settings),
+    folders: new FolderDescriptions(db, repos),
+    preferences: new PreferenceStore(db, workspaces),
     audit: new Audit(db),
-    repos: new GitDiskStore(join(config.dataDir, "repos")),
+    repos,
     identity: new LocalIdentity(tokens, sessions, (id) => users.byId(id)),
     bus: new EventBus(),
     queue: new WriteQueue(),

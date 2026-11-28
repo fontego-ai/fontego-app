@@ -1,8 +1,8 @@
-// Small pieces the pages share: buttons, copyable text, the CLI line under a form, the notice after an action, the
-// empty picture of a person, and the floating panel a button opens.
+// Small pieces the pages share: buttons, copyable text, the CLI line under a form, where a category is chosen, the
+// notice after an action, the empty picture of a person, and the floating panel a button opens.
 
 import type { Role } from "../../core/src/schemas.ts";
-import type { Me, WorkspaceInfo } from "../../core/src/types.ts";
+import type { CategoriesResponse, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { ApiError } from "./api.ts";
 import { h, icon } from "./dom.ts";
 
@@ -55,6 +55,28 @@ export function copyable(text: string): HTMLElement {
   return h("div", { class: "copyable" }, h("code", {}, text), copy);
 }
 
+/**
+ * Where a workspace's category is chosen. With the instance's list (fixed), a drop-down of it, and none at the end; a
+ * workspace's category from before the list stays as one more choice, so saving something else keeps it. Without a
+ * list, a box that suggests the ones in use. `current` null: a new workspace, which starts at the list's first.
+ */
+export function categoryControl(id: string, categories: CategoriesResponse, current: string | null): { control: HTMLInputElement | HTMLSelectElement; extra: HTMLElement | null } {
+  const names = categories.categories.map((c) => c.name);
+  if (categories.fixed) {
+    const kept = current && !names.includes(current) ? [h("option", { value: current, selected: true }, `${current} (not in the list)`)] : [];
+    const control = h(
+      "select",
+      { id, name: "category" },
+      kept,
+      names.map((c) => h("option", { value: c, selected: c === current }, c)),
+      h("option", { value: "", selected: current === "" }, "No category"),
+    );
+    return { control, extra: null };
+  }
+  const control = h("input", { id, name: "category", value: current ?? "", autocomplete: "off", list: `${id}-list` });
+  return { control, extra: h("datalist", { id: `${id}-list` }, names.map((c) => h("option", { value: c }))) };
+}
+
 /** The same action from a terminal, under the form that does it here */
 export const cliLine = (text: string) => h("p", { class: "muted small cli-line" }, "In the terminal: ", h("code", {}, text));
 
@@ -104,11 +126,13 @@ export type Notice = { ok: boolean; content: Node | string };
 let flash: Notice | null = null;
 
 export const setNotice = (n: Notice | null) => (flash = n);
+/** A notice as the top of a page shows it */
+export const noticeOf = (n: Notice): HTMLElement => h("div", { class: `notice ${n.ok ? "ok" : "fail"}`, role: "status" }, n.content);
 /** The notice waiting to be shown, once: the next page drawn after this one doesn't show it again */
 export function takeNotice(): HTMLElement | null {
   const f = flash;
   flash = null;
-  return f && f.content !== "" ? h("div", { class: `notice ${f.ok ? "ok" : "fail"}`, role: "status" }, f.content) : null;
+  return f && f.content !== "" ? noticeOf(f) : null;
 }
 
 // --- dates ---

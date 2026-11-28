@@ -14,10 +14,12 @@ import type { Mailer } from "./mail/mailer.ts";
 import type { Outbox } from "./mail/outbox.ts";
 import type { LoginCodes } from "./sessions/login-codes.ts";
 import type { OAuth } from "./sessions/oauth.ts";
+import type { PreferenceStore } from "./preferences/preferences.ts";
 import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 import type { Settings } from "./settings/settings.ts";
 import type { RepoStore } from "./storage/types.ts";
+import type { FolderDescriptions } from "./workspaces/folders.ts";
 import type { PathRules } from "./workspaces/paths.ts";
 import type { Workspaces } from "./workspaces/workspaces.ts";
 
@@ -41,6 +43,10 @@ export interface Context {
   workspaces: Workspaces;
   /** The paths each workspace protects or rejects */
   pathRules: PathRules;
+  /** What goes in each top-level folder of a workspace */
+  folders: FolderDescriptions;
+  /** Each person's own preferences: their pinned workspaces, how they see files */
+  preferences: PreferenceStore;
   audit: Audit;
   repos: RepoStore;
   identity: IdentityProvider;

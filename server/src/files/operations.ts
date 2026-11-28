@@ -14,6 +14,7 @@ import {
   TreeQuery,
   type ChangeSetResult,
   type SyncResponse,
+  type TreeResponse,
 } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
@@ -80,16 +81,28 @@ export const fileOperations = [
           columns: [
             { header: "PATH", value: "{path}{type|map:tree=/}" },
             { header: "SIZE", value: "{size|bytes}" },
+            { header: "DESCRIPTION", value: "{description}" },
           ],
           empty: "(empty)",
         },
       },
     },
+    answers: answer<TreeResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       const r = await revision(ctx, slug, query.rev);
       if (!r) return { rev: null, entries: [] };
-      return { rev: r, entries: await ctx.repos.tree(slug, r, asPrefix(query.path), isOn(query.recursive)) };
+      const prefix = asPrefix(query.path);
+      const entries = await ctx.repos.tree(slug, r, prefix, isOn(query.recursive));
+      // A listing that reaches the top says what goes in each top-level folder that has a line (workspaces/folders.ts).
+      if (!prefix) {
+        const said = ctx.folders.byPath(workspace.row);
+        for (const e of entries) {
+          const description = e.type === "tree" && !e.path.includes("/") ? said.get(e.path) : undefined;
+          if (description) e.description = description;
+        }
+      }
+      return { rev: r, entries };
     },
   }),
 

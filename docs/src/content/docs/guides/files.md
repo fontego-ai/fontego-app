@@ -9,13 +9,15 @@ An agent or a script doesn't need a synced folder to use a workspace: it can rea
 
 ```sh
 fontego workspaces                    # the workspaces you can see, with your role
+fontego info notes                    # what it is for, and what goes in each top-level folder
 fontego ls notes                      # a folder (-r for everything below it)
 fontego cat notes docs/plan.md        # a file
 fontego log notes docs/plan.md        # its history, newest first
 fontego search notes "opening hours"  # text in the workspace's files
 ```
 
-`ls` and `cat` take `--rev REV` to look at an earlier version.
+`ls` and `cat` take `--rev REV` to look at an earlier version. A listing of the top shows, next to each folder, the
+line its admins wrote to say what goes in it.
 
 ## Write
 

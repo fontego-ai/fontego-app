@@ -1,6 +1,6 @@
 ---
 title: Workspaces
-description: Create workspaces from a template or a Git repository, give people roles, and archive or delete them.
+description: Create workspaces from a template or a Git repository, give people roles, say what goes in each folder, choose the categories, and archive or delete them.
 ---
 
 ## Create one
@@ -37,6 +37,41 @@ fontego members remove notes ana@example.org
 The person needs an account first ([People and accounts](/admin/people/)). A workspace's admins manage its members, its details (`fontego workspace edit`) and its
 [protected paths](/admin/paths/).
 
+## What goes in each folder
+
+A workspace's admins write one line for each top-level folder, to say what goes in it. It shows on the folder's tile in
+the web app, next to the folder in `fontego ls`, and with the workspace in `fontego info`, so people and their agents
+know where things go:
+
+```sh
+fontego workspace folders notes                                   # its top-level folders, and their lines
+fontego workspace folders set notes clients "One folder per client: context, meetings and proposals."
+fontego workspace folders unset notes clients                     # the line goes; the folder stays
+```
+
+In the web app it's Settings › Top folders. A line is one line of up to 300 characters, and only top-level folders
+take one: say what goes in a deeper folder in a `README.md` inside it, which the web app shows under its files.
+
+The lines live with the workspace, not in its files. Moving or deleting a folder doesn't take its line along: the line
+stays under the old name, marked as gone (`(gone)` in the CLI, apart in Settings), until an admin takes it away. If
+the folder comes back, so does its line.
+
+## Categories
+
+The home of the web app groups workspaces by category. By default a category is any text. A server admin can fix
+the list instead, in the order the web app shows them:
+
+```sh
+fontego admin settings set workspaces.categories "Clients,Internal,Projects"
+fontego categories                                   # the list, or the ones in use, and how many of yours have each
+fontego workspace edit notes --category internal     # stored as the list spells it: Internal
+```
+
+With a list, a workspace's category is one of it or none, and anything else is refused with the list. Creating or
+editing a workspace in the web app offers a drop-down of it. A workspace that already had a category outside the list
+keeps it until someone changes its category. An empty list (`fontego admin settings reset workspaces.categories`)
+lets any text through again.
+
 ## Archive and delete
 
 ```sh
@@ -46,6 +81,6 @@ fontego admin workspaces unarchive notes
 fontego admin workspaces delete notes --confirm notes
 ```
 
-An archived workspace leaves everyone's list and takes no writes: its files, description and members stay as they
-were, and synced folders keep their own changes until it is brought back. Only an archived workspace can be deleted
+An archived workspace leaves everyone's list and takes no writes: its files, description, folder lines and members
+stay as they were, and synced folders keep their own changes until it is brought back. Only an archived workspace can be deleted
 (or an unfinished creation), for good, with its files and history, and the command asks for its name again.

@@ -16,6 +16,8 @@ export interface WorkspaceContext {
   w: WorkspaceInfo;
   tree: WorkspaceTree;
   rules: PathRules;
+  /** What goes in each top-level folder, as its admins wrote it */
+  folderNotes: Map<string, string>;
   loc: WorkspaceLocation;
   serverAdmin: boolean;
   meEmail: string;

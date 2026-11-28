@@ -1,13 +1,13 @@
 // One workspace: its header, then two columns that don't step on each other. On the left the files (explorer.ts), on
 // the right its tabs (panels.ts). Moving between files redraws only the left; changing tab, only the right.
 
-import type { Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
+import type { CategoriesResponse, FolderInfo, Member, Me, PathRule, WorkspaceInfo } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { connectPopover } from "../connect.ts";
 import { clear, h, icon, relativeTime } from "../dom.ts";
-import { pinned, togglePin } from "../prefs.ts";
+import { pinned, setPin } from "../prefs.ts";
 import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
-import { basename, button, dateText, dirname, messageOf, plural, roleSpan, setNotice, takeNotice, type Notice } from "../ui.ts";
+import { basename, button, dateText, dirname, messageOf, noticeOf, plural, roleSpan, setNotice, takeNotice, type Notice } from "../ui.ts";
 import { explorer, type Explorer } from "./explorer.ts";
 import { panel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
@@ -19,6 +19,8 @@ export interface PageHost {
   appName: string;
   me: () => Me;
   workspaces: () => WorkspaceInfo[];
+  /** The instance's list of categories, or the ones in use */
+  categories: () => CategoriesResponse;
   navigate: (href: string) => void;
   /** Draws the page at the current address again */
   render: () => Promise<void>;
@@ -75,15 +77,24 @@ export function upHref(): string | null {
 
 export const focusFiles = () => frame?.explorer.focusFilter();
 
-function header(host: PageHost, w: WorkspaceInfo, members: Member[]): HTMLElement {
+function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTMLElement): HTMLElement {
   const isPinned = () => pinned().includes(w.slug);
   const pinLabel = h("span", {}, isPinned() ? "Pinned" : "Pin");
   const pin = h("button", { class: "tool pressable", type: "button", "aria-pressed": String(isPinned()) }, icon("star"), pinLabel);
-  pin.addEventListener("click", () => {
-    togglePin(w.slug);
+  const show = () => {
     pin.setAttribute("aria-pressed", String(isPinned()));
     pinLabel.textContent = isPinned() ? "Pinned" : "Pin";
     host.renderSidebar();
+  };
+  // At once, here and in the sidebar; if the API says no, back as it was, and the notice at the top says why.
+  pin.addEventListener("click", () => {
+    const on = !isPinned();
+    const done = setPin(w.slug, on);
+    show();
+    done.catch((e: unknown) => {
+      show();
+      notice.replaceChildren(noticeOf({ ok: false, content: `Couldn't ${on ? "pin" : "unpin"} ${w.name}: ${messageOf(e)}` }));
+    });
   });
   const connect = h(
     "button",
@@ -167,18 +178,18 @@ function archivedNotice(host: PageHost, w: WorkspaceInfo, done: WorkspaceContext
 }
 
 async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Promise<Frame> {
-  const [tree, rules, members] = await Promise.all([
+  const [tree, rules, members, folders] = await Promise.all([
     host.getTree(w.slug, w.head, signal),
     api.paths(w.slug, signal).catch((): PathRule[] => []),
     api.members(w.slug, signal).catch((): Member[] => []),
+    api.folders(w.slug, signal).catch((): FolderInfo[] => []),
   ]);
   signal.throwIfAborted();
-  const categories = [...new Set(host.workspaces().map((x) => x.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const f: Frame = {
     w,
     tree,
     rules: pathRules(rules),
-    data: { members, categories },
+    data: { members, categories: host.categories(), folders },
     root: h("div", {}),
     notice: h("div", {}),
     explorer: null as unknown as Explorer,
@@ -193,7 +204,7 @@ async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Pro
   const first = context(host, f, { slug: w.slug, path: null, search: null, tab: "about", only: false });
   f.explorer = explorer(first, host.navigate, host.errorPanel);
   f.root.append(
-    header(host, w, members),
+    header(host, w, members, f.notice),
     f.notice,
     w.archivedAt ? archivedNotice(host, w, first.done) : "",
     h("div", { class: "ws-split" }, f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel)),
@@ -206,6 +217,7 @@ function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceCon
     w: f.w,
     tree: f.tree,
     rules: f.rules,
+    folderNotes: new Map(f.data.folders.filter((x) => x.exists && x.description).map((x) => [x.path, x.description!])),
     loc,
     serverAdmin: host.me().user.isAdmin,
     meEmail: host.me().user.email,

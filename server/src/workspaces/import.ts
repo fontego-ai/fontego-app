@@ -18,6 +18,7 @@ import { ApiError } from "../errors.ts";
 import { recordCommit, writerTrailers, type Writer } from "../files/write.ts";
 import { GitError } from "../git.ts";
 import type { WriteChange } from "../storage/types.ts";
+import { checkCategory } from "./categories.ts";
 import { GitSource, redactUrl } from "./git-source.ts";
 import type { WorkspaceFields, WorkspaceRow } from "./workspaces.ts";
 import { ImportChecker, Skipped, type Candidate } from "./import/checks.ts";
@@ -218,6 +219,7 @@ export async function createWorkspace(
 ): Promise<{ row: WorkspaceRow; imported: WorkspaceImport }> {
   const before = ctx.workspaces.find(slug);
   if (before && !(before.creating && !ctx.workspaces.running(before))) taken(ctx, slug);
+  if (fields.category !== undefined) fields = { ...fields, category: checkCategory(ctx.settings, fields.category) };
   if (source.kind === "template") templateDir(ctx.config, source.name);
   let git: GitSource | null = null;
   if (source.kind === "git") {

@@ -2,20 +2,25 @@
 // Every form here calls the same route as the command in the line under it.
 
 import type { Role } from "../../../core/src/schemas.ts";
-import type { Member, PathRule } from "../../../core/src/types.ts";
+import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { h, relativeTime } from "../dom.ts";
 import { feed, type FeedFilter } from "../feed.ts";
 import { hrefs } from "../routes.ts";
-import { avatar, button, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
+import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { fileCount } from "./explorer.ts";
 import { agentMark, manages, type WorkspaceContext } from "./views.ts";
 
 export interface PanelData {
   members: Member[];
-  /** Categories in use, offered when changing this one's */
-  categories: string[];
+  /** The instance's list of categories, or the ones in use, offered when changing this one's */
+  categories: CategoriesResponse;
+  /** Its top-level folders with what goes in each, then the lines whose folder is gone */
+  folders: FolderInfo[];
 }
+
+/** As long as core's MAX_FOLDER_DESCRIPTION (the server checks it too) */
+const MAX_FOLDER_DESCRIPTION = 300;
 
 const firstLine = (m: string) => m.split("\n")[0] || "(no message)";
 const ROLES: Role[] = ["reader", "editor", "admin"];
@@ -300,6 +305,94 @@ function security(c: WorkspaceContext): Node[] {
   ];
 }
 
+// --- Settings › Top folders: one line for each, on its tile, so people and agents know what goes where ---
+
+/** Saves each line that changed, one by one; says which were saved if one fails. */
+async function saveFolderLines(c: WorkspaceContext, rows: Array<{ path: string; before: string; input: HTMLInputElement }>, submit: HTMLButtonElement) {
+  const changed = rows.map((r) => ({ ...r, after: r.input.value.trim() })).filter((r) => r.after !== r.before);
+  if (!changed.length) return c.done({ ok: true, content: "Nothing changed." });
+  submit.disabled = true;
+  const saved: string[] = [];
+  for (const r of changed) {
+    try {
+      if (r.after) await api.describeFolder(c.w.slug, r.path, r.after);
+      else await api.undescribeFolder(c.w.slug, r.path);
+      saved.push(`${r.path}/`);
+    } catch (e) {
+      const before = saved.length ? `Saved ${saved.join(", ")}; ` : "";
+      return c.done({ ok: false, content: `${before}couldn't save ${r.path}/: ${messageOf(e)}` }, { changed: saved.length > 0 });
+    }
+  }
+  c.done({ ok: true, content: changed.length === 1 ? `Saved what goes in ${changed[0]!.path}/.` : "Folder descriptions saved." }, { changed: true });
+}
+
+function topFolders(c: WorkspaceContext, d: PanelData): HTMLElement | null {
+  const slug = c.w.slug;
+  // Hidden folders (.agents, .claude…) only when someone gave them a line already, from the CLI
+  const shown = d.folders.filter((f) => f.exists && (!f.path.startsWith(".") || f.description));
+  const gone = d.folders.filter((f) => !f.exists);
+  if (!shown.length && !gone.length) return null;
+  const rows = shown.map((f, i) => ({
+    path: f.path,
+    before: f.description ?? "",
+    input: h("input", {
+      id: `fd-${i}`,
+      name: `folder-${f.path}`,
+      value: f.description ?? "",
+      placeholder: "What goes in this folder",
+      autocomplete: "off",
+      maxlength: String(MAX_FOLDER_DESCRIPTION),
+    }),
+  }));
+  const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+  const form = h(
+    "form",
+    { class: "settings-form folders-form" },
+    rows.map((r) => h("div", { class: "setting" }, h("label", { for: r.input.id }, h("code", {}, `${r.path}/`)), r.input, h("div", { class: "setting-actions" }))),
+    h("div", { class: "setting-save" }, submit),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void saveFolderLines(c, rows, submit);
+  });
+  const goneList = gone.length
+    ? [
+        h("p", { class: "muted small" }, "No longer in the workspace: their folder was moved or deleted. A line comes back with its folder; remove the ones you don't need."),
+        h(
+          "ul",
+          { class: "pattern-list-ul gone-folders" },
+          gone.map((f) =>
+            h(
+              "li",
+              {},
+              h("span", {}, h("code", {}, `${f.path}/`), " ", h("span", { class: "muted small" }, f.description ?? "")),
+              button(
+                "Remove",
+                async (b) => {
+                  b.disabled = true;
+                  try {
+                    await api.undescribeFolder(slug, f.path);
+                    c.done({ ok: true, content: `The line of ${f.path}/ is gone.` }, { changed: true });
+                  } catch (e) {
+                    c.done({ ok: false, content: messageOf(e) });
+                  }
+                },
+                "danger",
+              ),
+            ),
+          ),
+        ),
+      ]
+    : [];
+  return section(
+    "Top folders",
+    h("p", { class: "muted small" }, "A line for each top-level folder. It shows on its tile, so people and agents know what goes where."),
+    rows.length ? form : null,
+    goneList,
+    cliLine(`fontego workspace folders set ${slug} FOLDER "WHAT GOES IN IT"`),
+  );
+}
+
 // --- Settings: its name, category and description; archiving and deleting it (server admins) ---
 
 let deleting: string | null = null;
@@ -309,8 +402,7 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
   const parts: Node[] = [];
   if (!c.w.archivedAt) {
     const name = h("input", { id: "s-name", name: "name", value: c.w.name, autocomplete: "off", required: true });
-    const category = h("input", { id: "s-cat", name: "category", value: c.w.category, autocomplete: "off", list: "s-cats" });
-    const cats = h("datalist", { id: "s-cats" }, d.categories.map((x) => h("option", { value: x })));
+    const { control: category, extra: cats } = categoryControl("s-cat", d.categories, c.w.category);
     const description = h("textarea", { id: "s-desc", name: "description", rows: "2" });
     description.value = c.w.description;
     const row = (id: string, label: string, control: HTMLElement, hint?: string) =>
@@ -339,6 +431,8 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
       }
     });
     parts.push(section("General", form, cliLine(`fontego workspace edit ${slug} --name NAME --category CATEGORY --description TEXT`)));
+    const folders = topFolders(c, d);
+    if (folders) parts.push(folders);
   }
   if (!c.serverAdmin) {
     parts.push(section("Archive and delete", h("p", { class: "muted small" }, "Only a server admin can archive or delete a workspace.")));
