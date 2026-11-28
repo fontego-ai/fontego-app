@@ -9,12 +9,12 @@ import {
   looksLikeText,
   normalizePath,
   PathError,
+  symlinkTarget,
   type ChangeOp,
   type ChangeSet,
   type ChangeSetResult,
   type Conflict,
 } from "@fontego/core";
-import { posix } from "node:path";
 import { ApiError, badRequest } from "../errors.ts";
 import { mergeText } from "../git.ts";
 import { checkFile, type Policy } from "../policy.ts";
@@ -58,14 +58,17 @@ function decodeContent(op: { content?: string; contentBase64?: string }, path: s
   }
 }
 
+/**
+ * Where a symlink points, by core's rule (symlinkTarget), which every client applies too: it keeps every link inside
+ * the workspace however links combine. A refusal is a 422 that names the file, like the other refusals of one file, so
+ * sync sets that link aside and sends the rest.
+ */
 function checkSymlink(path: string, bytes: Uint8Array) {
-  const target = new TextDecoder().decode(bytes);
-  if (!target || target.includes("\0") || target.includes("\n") || target.startsWith("/")) {
-    throw badRequest("invalid_symlink", `${path}: a symlink must point to a relative path.`);
-  }
-  const resolved = posix.normalize(posix.join(posix.dirname(path), target));
-  if (resolved === ".." || resolved.startsWith("../")) {
-    throw badRequest("path_escapes", `${path}: the symlink points outside the workspace.`);
+  try {
+    symlinkTarget(path, bytes);
+  } catch (e) {
+    if (e instanceof PathError) throw new ApiError(422, e.code, e.message, e.hint, { path });
+    throw e;
   }
 }
 

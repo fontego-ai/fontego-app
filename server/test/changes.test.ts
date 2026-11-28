@@ -138,6 +138,24 @@ describe("change sets", () => {
     expect(r.status).toBe("committed");
   });
 
+  test("however links combine: a -> ., b -> a/.. and c -> b/secret.txt can't be made, b refused by name", async () => {
+    const link = (path: string, target: string) => ({ op: "put" as const, path, content: target, baseHash: null, mode: "120000" as const });
+    const e = await expectError(apply({ baseCommit: null, ops: [link("a", "."), link("b", "a/.."), link("c", "b/secret.txt")] }), "path_escapes");
+    // A refusal of one file, like the others: a 422 that names it, so sync sets it aside and sends the rest.
+    expect([e.status, e.details]).toEqual([422, { path: "b" }]);
+    for (const [target, code] of [["/home/ana", "invalid_symlink"], ["..\\secret", "invalid_symlink"], ["C:/Users", "invalid_symlink"], [".git/hooks/pre-commit", "reserved_path"]]) {
+      const bad = await expectError(apply({ baseCommit: null, ops: [link("x", target!)] }), code!);
+      expect([target, bad.status, bad.details]).toEqual([target, 422, { path: "x" }]);
+    }
+    expect(await read("a")).toBeNull();
+  });
+
+  test("moving a link checks it again from where it lands", async () => {
+    await apply({ baseCommit: null, ops: [{ op: "put", path: "deep/up", content: "../doc.md", baseHash: null, mode: "120000" }] });
+    const e = await expectError(apply({ baseCommit: null, ops: [{ op: "move", from: "deep/up", to: "up", baseHash: h("../doc.md") }] }), "path_escapes");
+    expect(e.details).toEqual({ path: "up" });
+  });
+
   test("binaries changed on both sides conflict", async () => {
     const v1 = Buffer.from([0, 1, 2]).toString("base64");
     const v2 = Buffer.from([0, 1, 3]).toString("base64");

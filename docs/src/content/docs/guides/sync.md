@@ -63,6 +63,11 @@ content, after a while (5 minutes, then twice as long after each refusal, up to 
 A reader's changes wait too: once you are made an editor, the next sync sends them, and a running `fontego watch`
 notices within a few minutes (it asks again after 1 minute, then waits longer each time, up to an hour).
 
+A symlink that points outside the folder (to an absolute path, or up past its top) isn't sent either, nor where it
+points: `fontego status` and `fontego sync` name it, and it stays in your folder as it is. A file of the workspace
+that can't be written in your folder (one of your folders has its name, or your system doesn't take the name) is
+named the same way, and comes down by itself once nothing is in its way.
+
 ## Folders that can't be read
 
 When `fontego` can't read a folder or a file in your copy (its permissions, a disk error), it leaves it as it was:
@@ -79,6 +84,9 @@ up. They use the same syntax as `.gitignore`, with case ignored, in three levels
 | built in | `.git`, `.fontego`, and system and editor junk |
 | `.fontego/ignore` | this copy only; it is never synced |
 | `.fontegoignore`, at the top or in any folder | everyone: it syncs with the workspace and travels with templates. A deeper one wins |
+
+Your copy's own rules win: `.fontego/ignore` is applied last, so a `!` in a shared `.fontegoignore` can't send up a
+file you keep to yourself.
 
 As in Git, **a rule never deletes anything**: it only keeps new files from going up. A file that is already in the
 workspace keeps syncing both ways even if a rule matches it; `fontego status` says so, with the `fontego rm` that

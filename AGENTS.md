@@ -128,7 +128,8 @@ the settings (SQLite's `data_version`). With `--json`, `fontego-server` errors c
 in `fontego-server init` and `workspace create`; through the API (`fontego workspace create`), only a template or an
 https repository, never a path on the server's disk. Every file goes through the checks of any write (`checkWrite` in
 `files/changes.ts`) and the ignore rules the source carries (`.fontegoignore`, from `core`; for Git, its last
-commit's, for every version). The importer becomes the workspace's admin, so protected paths come in. What is refused
+commit's, for every version), read as a synced copy reads them: only from a plain file (on a disk `rulesOnDisk`,
+never through a symlink), and only their first MiB. The importer becomes the workspace's admin, so protected paths come in. What is refused
 is left out and listed (`imported.skipped`). A clean Git history comes in with the same commits; otherwise
 `importHistory` (`storage/git-disk.ts`) rewrites it through `fast-export --no-data` and `fast-import`, borrowing the
 source's objects and repacking only what the new history reaches, so nothing left out is stored. `createWorkspace`
@@ -189,7 +190,13 @@ person is `User-Id`.
   git is pinned to them (`http.curloptResolve`) and follows no redirect (`publicHost` in `workspaces/git-source.ts`).
   `[import] privateNetworks` allows private ones. `fontego-server` on the machine itself takes any URL or path.
 - `.git` and `.fontego` are reserved path segments at any depth (`normalizePath` in core): `.fontego` holds each synced
-  copy's own state.
+  copy's own state. So are the names Windows and macOS take for them, as Git's protectNTFS and protectHFS check:
+  trailing dots and spaces, a stream after a colon (`.git::$INDEX_ALLOCATION`), the short names `GIT~1` and
+  `FONTEG~1`, and the invisible code points HFS+ skips. Names that are only invalid on Windows (`CON`, `a:b`, a
+  trailing dot) stay valid: a copy on Windows leaves them out. Control characters are refused, C1 included.
+- A symlink points up some `..` (no more than the folders above it) and then down by names a workspace may hold, with
+  no backslash or colon (`symlinkTarget` in core, which every client checks again before making one): since nothing
+  sits inside a link, no chain of links leads out (`a -> .`, `b -> a/..`). A bad one is a 422 that names it.
 
 **Sessions:** a browser or a CLI signs in to a session that ends when it goes unused for its `idleDays`, or at its
 `maxDays` (30 and 90 by default, for both; they are settings, below). Lowering either shortens open sessions at once;

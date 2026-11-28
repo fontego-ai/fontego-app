@@ -151,8 +151,11 @@ describe("what browsers may do with the API", () => {
     expect(err.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  test("no one can write into the folder where each synced copy keeps its state", async () => {
-    for (const path of [".fontego/state.json", "team/.fontego/ignore", ".FONTEGO/lock"]) {
+  test("no one can write into the folder where each synced copy keeps its state, nor into Git's, by any of their names", async () => {
+    // As Windows or macOS read them: a trailing dot or space, a stream after a colon, the short name, an invisible
+    // character HFS+ skips.
+    const aliases = [".fontego./state.json", ".fontego /state.json", "FONTEG~1/state.json", ".fontego::$INDEX_ALLOCATION/lock", ".fonte\u200cgo/state.json"];
+    for (const path of [".fontego/state.json", "team/.fontego/ignore", ".FONTEGO/lock", ...aliases, "GIT~1/hooks/post-checkout", ".git./config"]) {
       const r = await s.call(s.adminToken, "POST", "/v1/workspaces/team/changes", {
         baseCommit: null,
         ops: [{ op: "put", path, content: '{"url":"https://elsewhere.example"}', baseHash: null }],

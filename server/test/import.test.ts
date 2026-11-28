@@ -80,6 +80,19 @@ describe("importing into a new workspace", () => {
     expect(imported.summary).toBe("6 files from the folder folder; 8 left out.");
   });
 
+  test("from a folder whose ignore files are a link to /dev/zero or a pipe: it comes in, and those rules don't count", async () => {
+    const dir = join(src, "odd-rules");
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "a.log"), "a\n");
+    writeFileSync(join(dir, "docs", "b.log"), "b\n");
+    symlinkSync("/dev/zero", join(dir, ".fontegoignore"));
+    expect(Bun.spawnSync(["mkfifo", join(dir, "docs", ".fontegoignore")]).exitCode).toBe(0); // nobody ever writes to it
+    const { imported } = await createWorkspace(s.ctx, "odd-rules", {}, sourceFrom({ from: dir }), who());
+    expect(await tree("odd-rules")).toEqual(["100644 a.log", "100644 docs/b.log"]);
+    // Neither comes in as a file either: one is a link that points outside, the other no file.
+    expect(skippedCodes(imported)).toEqual({ ".fontegoignore": "invalid_symlink", "docs/.fontegoignore": "not_a_file" });
+  });
+
   test("from a zip: the folder it wraps comes in at the top, with modes and symlinks; macOS junk stays out", async () => {
     const zip = join(src, "notes.zip");
     writeFileSync(

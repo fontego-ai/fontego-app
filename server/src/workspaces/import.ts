@@ -9,9 +9,8 @@
 // and may say what a workspace made from it starts with besides its files: its icon, tags and folder lines
 // (templates.ts).
 
-import { IgnoreRules, type WorkspaceImport } from "@fontego/core";
+import { IgnoreRules, rulesOnDisk, type WorkspaceImport } from "@fontego/core";
 import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
@@ -61,13 +60,18 @@ async function commitFiles(ctx: Context, slug: string, files: Array<{ path: stri
   return commit;
 }
 
+/** Whether a zip's or a Git tree's entry is a plain file: a symlink's bytes are where it points, not rules. */
+const isPlain = (mode: string) => mode === "100644" || mode === "100755";
+
 /** Fills an empty workspace from a source (a template's folder found already); the workspace's admin `who` writes it. */
 async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, template: Template | null, git: GitSource | null, who: Writer): Promise<WorkspaceImport> {
   const slug = row.slug;
   const guard = ctx.pathRules.guard(row, "admin");
   const policy = ctx.config.policy;
   const skipped = new Skipped();
-  const fromDisk = (root: string) => IgnoreRules.load((p) => readFile(join(root, p), "utf8"));
+  // The rules a source carries, read as a synced copy reads them: only from a plain file (on a disk never through a
+  // symlink, which could lead to /dev/zero or a pipe), and only their first MiB.
+  const fromDisk = (root: string) => IgnoreRules.load(rulesOnDisk(root));
 
   if (source.kind === "empty") {
     return { kind: "empty", source: "empty", files: 0, commits: 0, head: null, skipped: [], summary: `It is empty. To bring in a folder of yours: fontego link ${slug} FOLDER` };
@@ -98,8 +102,12 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, templ
   }
 
   if (source.kind === "zip") {
-    const { candidates, read } = zipCandidates(source.path, policy);
-    const rules = await IgnoreRules.load(read);
+    const { candidates } = zipCandidates(source.path, policy);
+    const byPath = new Map(candidates.map((c) => [c.path, c]));
+    const rules = await IgnoreRules.load(async (p) => {
+      const c = byPath.get(p);
+      return c && isPlain(c.mode) ? new TextDecoder().decode(await c.read()) : null;
+    });
     const label = basename(source.path);
     return importSnapshot(candidates, rules, label, `Import ${label}`);
   }
@@ -110,7 +118,7 @@ async function fill(ctx: Context, row: WorkspaceRow, source: ImportSource, templ
   const tipByPath = new Map(tipFiles.map((f) => [f.path, f]));
   const rules = await IgnoreRules.load(async (p) => {
     const f = tipByPath.get(p);
-    return f && f.type === "blob" ? new TextDecoder().decode(await src.objects.read(f.hash)) : null;
+    return f && f.type === "blob" && isPlain(f.mode) ? new TextDecoder().decode(await src.objects.read(f.hash)) : null;
   });
   const label = `${redactUrl(source.url)} (${src.branch})`;
 
