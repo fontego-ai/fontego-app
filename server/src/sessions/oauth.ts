@@ -92,6 +92,7 @@ export class OAuth {
   /** The person approved: a code for the CLI, in the redirect back to it. */
   approve(a: Authorization, userId: number): string {
     this.check(a);
+    this.forgetOld();
     const code = randomBytes(32).toString("base64url");
     this.db
       .query(
@@ -106,6 +107,11 @@ export class OAuth {
   deny(a: Authorization): string {
     this.check(a);
     return withParams(a.redirectUri, { error: "access_denied", ...(a.state ? { state: a.state } : {}) });
+  }
+
+  /** Codes that expired a day ago are no use to anyone: they go, so asking for codes can't grow the database. */
+  private forgetOld() {
+    this.db.query("DELETE FROM oauth_grants WHERE expires_at < ?").run(new Date(Date.now() - 86_400_000).toISOString());
   }
 
   /** Swaps an authorization code, with the PKCE verifier, for a CLI session. */
@@ -124,6 +130,7 @@ export class OAuth {
 
   startDevice(p: { clientId: string; machine?: string }): { deviceCode: string; userCode: string; expiresIn: number; interval: number } {
     this.checkClient(p.clientId);
+    this.forgetOld();
     const deviceCode = randomBytes(32).toString("base64url");
     const raw = Array.from({ length: 8 }, () => USER_CODE_ALPHABET[randomInt(USER_CODE_ALPHABET.length)]).join("");
     this.db

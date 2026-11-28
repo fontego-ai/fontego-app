@@ -11,6 +11,7 @@ import { ApiError, notFound } from "../errors.ts";
 import type { Principal } from "../identity.ts";
 import type { Mailer } from "../mail/mailer.ts";
 import { invitationMail, passwordChangedMail, resetMail } from "../mail/messages.ts";
+import { addressKey } from "../http/client-ip.ts";
 import { AttemptLimiter } from "./limiter.ts";
 import { linkUrl, type Links } from "./links.ts";
 import { hashPassword, verifyNothing, verifyPassword } from "./passwords.ts";
@@ -133,7 +134,7 @@ export class Accounts {
 
   /** Checks an email and password. Too many failures make that address, or that IP, wait. */
   async signIn(email: string, password: string, ip: string | null): Promise<number> {
-    const keys = [`email:${email.trim().toLowerCase()}`, ...(ip ? [`ip:${ip}`] : [])];
+    const keys = [`email:${email.trim().toLowerCase()}`, ...(ip ? [`ip:${addressKey(ip)}`] : [])];
     const wait = Math.max(this.byEmail.wait(keys[0]!), ip ? this.byIp.wait(keys[1]!) : 0);
     if (wait > 0) {
       throw new ApiError(429, "too_many_attempts", `Too many failed attempts. Try again in ${minutes(wait)} minute(s).`, "Forgot the password? Ask for a new one.");

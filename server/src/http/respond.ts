@@ -1,6 +1,18 @@
 // JSON answers and request bodies.
 
-import { badRequest } from "../errors.ts";
+import { ApiError, badRequest } from "../errors.ts";
+
+/**
+ * Headers on every API answer. A file's bytes come back as they are, so no browser may run them, sniff them into
+ * something else or frame them; and nothing here is for search engines.
+ */
+export const API_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+  "cross-origin-resource-policy": "same-origin",
+  "referrer-policy": "no-referrer",
+  "x-robots-tag": "noindex, nofollow",
+};
 
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(data, null, 2) + "\n", {
@@ -16,10 +28,18 @@ export async function readBody(req: Request): Promise<unknown> {
   return readJson(req);
 }
 
-/** The request's JSON body; an empty body counts as {}. */
+/**
+ * The request's JSON body; an empty body counts as {}. It must say it is JSON: a form on another site can send a
+ * plain-text body without asking, but not one marked application/json, so this keeps other sites from signing a
+ * browser in, or asking for links, on someone's behalf.
+ */
 export async function readJson(req: Request): Promise<unknown> {
   const text = await req.text();
   if (text.trim() === "") return {};
+  const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json" && !/^application\/[a-z0-9.+-]+\+json$/.test(type)) {
+    throw new ApiError(415, "unsupported_media_type", "The body must be JSON, sent with Content-Type: application/json.");
+  }
   try {
     return JSON.parse(text);
   } catch {

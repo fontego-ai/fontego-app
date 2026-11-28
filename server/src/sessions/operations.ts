@@ -18,6 +18,7 @@ import { ApiError, forbidden } from "../errors.ts";
 import { json, readBody } from "../http/respond.ts";
 import { operation, type Call, type ServerHandle } from "../http/operation.ts";
 import { cookieToken, SESSION_COOKIE, type Principal } from "../identity.ts";
+import { clientIp } from "../http/client-ip.ts";
 import { CLI_CLIENT_ID, OAuthError } from "./oauth.ts";
 import { ACCESS_TOKEN_SECONDS, browserLabel, type TokenPair } from "./sessions.ts";
 
@@ -39,8 +40,7 @@ export function openWebSession(req: Request, ctx: Context, userId: number, logAs
   return json({ user: { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1 } }, 200, { "set-cookie": sessionCookie(req, ctx, cookie, maxAge) });
 }
 
-export const clientIp = (req: Request, server?: ServerHandle): string | null => server?.requestIP?.(req)?.address ?? null;
-
+export { clientIp } from "../http/client-ip.ts";
 export const BROWSER_ONLY = "proving who you are stays in the browser";
 
 /** Connecting a CLI is a person's decision, made in a signed-in browser, not by whoever holds a token. */
@@ -103,7 +103,7 @@ export const sessionOperations = [
     cli: { exempt: BROWSER_ONLY },
     handler: async ({ req, ctx, body, logAs, server }) => {
       let userId: number | null;
-      if ("email" in body) userId = await ctx.accounts.signIn(body.email, body.password, clientIp(req, server));
+      if ("email" in body) userId = await ctx.accounts.signIn(body.email, body.password, clientIp(req, server, ctx.config.clientIpHeader));
       else if ("code" in body) userId = ctx.loginCodes.use(body.code);
       else userId = ctx.tokens.principal(body.token)?.user.id ?? null;
       if (!userId) {

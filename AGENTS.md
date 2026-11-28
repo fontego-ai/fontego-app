@@ -46,7 +46,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 | `server/src/web.ts` | Serves the web app, bundled on the first request |
 | `web/` | The web app: browse workspaces (read-only for now), sign in with a password, accept an invitation, set a new password, connect the CLI, and the admin pages (`src/admin.ts`), which call the same `/v1/admin` routes as `fontego admin`. `index.html`, `app.css` and `src/` in dependency-free TypeScript. The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML |
 | `core` → `../fontego-cli/core` | `@fontego/core`. It lives in `fontego-cli`; this link makes it part of this Bun workspace, so edits there show up here at once |
-| `Dockerfile`, `compose.yaml` | The server in a container, with git and the templates, a health check, and data in the `/data` volume (0700) |
+| `Dockerfile`, `compose.yaml` | The server in a container, with git and the templates, a health check, and data in the `/data` volume (0700); compose runs it locked down (read-only, `/tmp` in memory, no capabilities, no new privileges, limits of memory, CPU and processes) |
 | `scripts/try-docker.sh` | The install end to end in Docker, repeatable: build, start on a free port with an empty volume, `init` with the demo template and a token (twice), sign the CLI in, clone, sync a change, `doctor`, take it all down |
 | `examples/demo/` | A sample workspace with made-up data (a fictional bakery), with a starter `.fontegoignore` (dependencies, caches, temporary and office lock files, local `.env` files). Each folder in `examples/` is also a template (`init --template demo`) |
 | `fontego.example.toml` | Every key of the config file, commented: how the server runs, the settings it can pin, and `[init]` |
@@ -104,6 +104,23 @@ doctor checks its age (`maxAgeHours`, 36). Exits 1 when something fails, or also
 one-time link to set a password (Argon2id, at least 15 characters). Links carry their secret after `#`, so it never
 reaches a server log, and only its SHA-256 is stored. Signing in and asking for a new password never say whether an
 address has an account. `fontego-server admin-link EMAIL` prints a link when nobody can sign in or there is no mail.
+
+**Facing the internet** (`server/test/security.test.ts`; keep each of these when changing the code around it):
+- Every Argon2id hash or check (64 MiB each) waits in one gate (`PasswordGate` in `accounts/passwords.ts`: two at a
+  time, 64 waiting, then 503), so a flood of sign-ins can't exhaust the machine's memory.
+- Failed sign-ins count per address and per email; anonymous calls have a budget per address (`ANONYMOUS_CALLS` in
+  `http/router.ts`, then 429, not logged), and anonymous calls to routes that don't exist aren't logged, so nobody fills
+  the disk with log rows. Behind a proxy, `clientIpHeader` (`FONTEGO_CLIENT_IP_HEADER`, e.g. `cf-connecting-ip`) says
+  which header holds the caller's address; without it every caller has the proxy's. An IPv6 caller counts as its /64.
+- A JSON body must come with `Content-Type: application/json` (415 otherwise), so a form on another site can't post to
+  the API; with the cookie, changes also need `X-Requested-With: fontego-web`. Every API answer carries nosniff, a CSP
+  with `sandbox`, CORP same-origin and no-referrer, so a file's bytes never run in a browser; the web app has its own
+  strict CSP. Both say noindex, and `/robots.txt` disallows everything.
+- A Git import through the API only reaches the public internet: every address the host resolves to must be public,
+  git is pinned to them (`http.curloptResolve`) and follows no redirect (`publicHost` in `workspaces/git-source.ts`).
+  `[import] privateNetworks` allows private ones. `fontego-server` on the machine itself takes any URL or path.
+- `.git` and `.fontego` are reserved path segments at any depth (`normalizePath` in core): `.fontego` holds each synced
+  copy's own state.
 
 **Sessions:** a browser or a CLI signs in to a session that ends when it goes unused for its `idleDays`, or at its
 `maxDays` (30 and 90 by default, for both; they are settings, below). Lowering either shortens open sessions at once;

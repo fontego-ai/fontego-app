@@ -12,6 +12,20 @@ services:
         fontego-cli: ../fontego-cli
     image: fontego-server
     restart: unless-stopped
+    # Locked down: it writes only to /data and /tmp, holds no Linux capabilities, can't gain privileges, and has a
+    # ceiling of memory, CPU and processes, so whatever happens inside stays inside and the machine it shares keeps
+    # running. Raise the limits for big workspaces. Never mount the Docker socket into it.
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    mem_limit: ${FONTEGO_MEMORY:-1g}
+    memswap_limit: ${FONTEGO_MEMORY:-1g}
+    cpus: ${FONTEGO_CPUS:-1.0}
+    pids_limit: 256
     ports:
       # Only this machine. For other people, put a proxy with HTTPS in front (Caddy, nginx, a Cloudflare Tunnel) and
       # set FONTEGO_PUBLIC_URL to its https:// address; fontego-server doctor says what is still missing.

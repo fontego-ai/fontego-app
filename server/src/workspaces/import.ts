@@ -39,7 +39,7 @@ export type ImportSource =
   | { kind: "template"; name: string }
   | { kind: "folder"; path: string }
   | { kind: "zip"; path: string }
-  | { kind: "git"; url: string; branch?: string; history: boolean };
+  | { kind: "git"; url: string; branch?: string; history: boolean; pin?: string[] };
 
 /** The templates that ship with the server: the sample workspaces in examples/. */
 const BUILT_IN_TEMPLATES = fileURLToPath(new URL("../../../examples", import.meta.url));
@@ -367,7 +367,7 @@ export async function createWorkspace(
   let git: GitSource | null = null;
   if (source.kind === "git") {
     try {
-      git = await GitSource.clone(source.url, source.branch);
+      git = await GitSource.clone(source.url, source.branch, source.pin);
     } catch (e) {
       if (e instanceof GitError) throw new ApiError(422, "clone_failed", `Couldn't clone ${redactUrl(source.url)}: ${e.message}`, "Check the URL and the branch, and that this server can reach it.");
       throw e;

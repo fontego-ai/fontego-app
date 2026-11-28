@@ -5,10 +5,12 @@
 import { COMMANDS_HEADER, roleAtLeast, type Role, type z } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, forbidden, notFound } from "../errors.ts";
+import { AttemptLimiter } from "../accounts/limiter.ts";
 import { bearerToken, cookieToken, type Principal } from "../identity.ts";
+import { addressKey, clientIp } from "./client-ip.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
-import { json, readJson } from "./respond.ts";
+import { API_HEADERS, json, readJson } from "./respond.ts";
 import type { Operation, ServerHandle } from "./operation.ts";
 
 type Segment = { literal: string } | { param: string; rest: boolean };
@@ -78,9 +80,16 @@ function validate(schema: z.ZodType, value: unknown, code: string, where: string
   throw badRequest(code, `${first.path ? `${where} ${first.path}` : where}: ${first.message}.`, "GET /v1 shows what each endpoint takes.", { issues });
 }
 
+/**
+ * How much someone without a credential may ask, per address: plenty for signing in, a CLI waiting for its device
+ * code or a page loading, and a ceiling for anyone hammering the server, whose calls past it are not even logged.
+ */
+export const ANONYMOUS_CALLS = { max: 600, windowMs: 10 * 60_000 };
+
 export function createApi(ctx: Context, operations: Operation[]) {
   const compiled = operations.map(compile);
   const version = commandsManifest(operations).version;
+  const anonymous = new AttemptLimiter(ANONYMOUS_CALLS.max, ANONYMOUS_CALLS.windowMs);
 
   return async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
     const url = new URL(req.url);
@@ -90,8 +99,19 @@ export function createApi(ctx: Context, operations: Operation[]) {
     let me: Principal | null = null;
     const logAs: { userId?: number; by?: { type: "session" | "token"; id: number } } = {};
     let status = 500;
+    let log = true;
     const agent = agentOf(req);
+    const anonymousCall = !bearerToken(req) && !cookieToken(req);
     try {
+      if (anonymousCall) {
+        const key = addressKey(clientIp(req, server, ctx.config.clientIpHeader) ?? "unknown");
+        const wait = anonymous.wait(key);
+        if (wait > 0) {
+          log = false;
+          throw new ApiError(429, "too_many_requests", `Too many requests from this address. Try again in ${Math.ceil(wait / 1000)} seconds.`);
+        }
+        anonymous.fail(key);
+      }
       if (parts[0] !== "v1") throw notFound("The API lives under /v1.");
       const allowed = new Set<string>();
       for (const c of compiled) {
@@ -136,18 +156,21 @@ export function createApi(ctx: Context, operations: Operation[]) {
       const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, logAs } as never);
       const res = out instanceof Response ? out : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
+      for (const [k, v] of Object.entries(API_HEADERS)) res.headers.set(k, v);
       status = res.status;
       return res;
     } catch (e) {
       if (e instanceof ApiError) {
         status = e.status;
-        return json(e.body(), e.status, { [COMMANDS_HEADER]: version });
+        return json(e.body(), e.status, { [COMMANDS_HEADER]: version, ...API_HEADERS });
       }
       console.error(e);
       status = 500;
-      return json(new ApiError(500, "internal", "Unexpected server error.").body(), 500, { [COMMANDS_HEADER]: version });
+      return json(new ApiError(500, "internal", "Unexpected server error.").body(), 500, { [COMMANDS_HEADER]: version, ...API_HEADERS });
     } finally {
-      if (found?.op.log !== false) {
+      // Nobody's calls to routes that don't exist aren't worth a row each: anyone could fill the disk with them.
+      if (!found && anonymousCall) log = false;
+      if (log && found?.op.log !== false) {
         ctx.audit.logAccess({
           userId: me?.user.id ?? logAs.userId,
           by: me?.credential ?? logAs.by,

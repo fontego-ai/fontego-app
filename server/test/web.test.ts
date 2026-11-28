@@ -12,6 +12,7 @@ beforeAll(async () => {
 });
 afterAll(() => s.stop());
 
+const JSON_TYPE = { "content-type": "application/json" };
 const cookieOf = (res: Response) => (res.headers.get("set-cookie") ?? "").split(";")[0]!;
 
 describe("web app", () => {
@@ -34,9 +35,9 @@ describe("web app", () => {
 
 describe("browser sessions", () => {
   test("a token opens a session in an HttpOnly cookie, never the token itself", async () => {
-    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: "fontego_nope" }) });
+    const bad = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: "fontego_nope" }) });
     expect(bad.status).toBe(401);
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
     expect(res.status).toBe(200);
     const header = res.headers.get("set-cookie")!;
     expect(header).toContain("HttpOnly");
@@ -48,7 +49,7 @@ describe("browser sessions", () => {
   });
 
   test("changes made with the cookie need the app's header", async () => {
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
     const cookie = cookieOf(res);
     const body = JSON.stringify({ baseCommit: null, ops: [{ op: "put", path: "a.md", content: "a", baseHash: null }] });
     const forged = await fetch(`${s.url}/v1/workspaces/team/changes`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body });
@@ -69,14 +70,14 @@ describe("browser sessions", () => {
     const code = await s.call(ana.token, "POST", "/v1/session/code");
     expect(code.status).toBe(201);
     expect(code.data.url).toContain("#/login?code=");
-    const first = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ code: code.data.code }) });
+    const first = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ code: code.data.code }) });
     expect(first.status).toBe(200);
-    const again = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ code: code.data.code }) });
+    const again = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ code: code.data.code }) });
     expect(again.status).toBe(401);
   });
 
   test("signing out revokes the session", async () => {
-    const res = await fetch(`${s.url}/v1/session`, { method: "POST", body: JSON.stringify({ token: ana.token }) });
+    const res = await fetch(`${s.url}/v1/session`, { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ token: ana.token }) });
     const cookie = cookieOf(res);
     const out = await fetch(`${s.url}/v1/session`, { method: "DELETE", headers: { cookie } });
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");

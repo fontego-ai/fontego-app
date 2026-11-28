@@ -15,6 +15,8 @@ const SECURITY_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",
   "cache-control": "no-cache",
+  // A private place behind a sign-in: nothing in it is for search engines.
+  "x-robots-tag": "noindex, nofollow",
 };
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -59,6 +61,7 @@ export function createWeb(name: () => string): (req: Request) => Promise<Respons
     if (path === "/app.js") return send(a.js, "text/javascript; charset=utf-8");
     if (path === "/app.css") return send(a.css, "text/css; charset=utf-8");
     if (path === "/favicon.svg") return send(a.icon, "image/svg+xml");
+    if (path === "/robots.txt") return send("User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8");
     if (path === "/" || path === "/index.html") return send(a.html.replaceAll("{{NAME}}", escapeHtml(name())), "text/html; charset=utf-8");
     // Addresses the CLI sends people to; the pages themselves live in the app, under #.
     const search = new URL(req.url).search;

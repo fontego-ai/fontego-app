@@ -36,6 +36,18 @@ export interface Config {
   /** This instance's own templates for new workspaces, one folder each, besides those that ship with the server */
   templatesDir: string | null;
   backups: BackupConfig | null;
+  /**
+   * The request header that carries the caller's address, set by the proxy in front (`cf-connecting-ip` behind a
+   * Cloudflare Tunnel, `x-real-ip` behind nginx). Null: the address of the connection. Only set it when every request
+   * comes through that proxy, since anyone else can write the header; without it, behind a proxy, every caller has
+   * the proxy's address, and the limit of failed sign-ins per address turns into one limit for everybody.
+   */
+  clientIpHeader: string | null;
+  /**
+   * Whether a Git import through the API may reach private addresses (loopback, the local network, link-local, a
+   * VPN's range). Off by default, so a server admin can't use the server to reach what sits next to it.
+   */
+  importPrivateNetworks: boolean;
   /** The [init] table of the config file: what `fontego-server init` sets up when no option says otherwise */
   init: Record<string, unknown>;
   /** Settings the config sets, which win over what an admin sets (settings/settings.ts) */
@@ -121,6 +133,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const maxAgeHours = Number(env.FONTEGO_BACKUP_MAX_AGE_HOURS ?? backupFile.maxAgeHours ?? 36);
   if (!(maxAgeHours > 0)) throw new Error(`Invalid FONTEGO_BACKUP_MAX_AGE_HOURS (or maxAgeHours in [backups]): a number of hours, more than 0.`);
   const templatesDir = pick("templatesDir", "FONTEGO_TEMPLATES_DIR");
+  const clientIpHeader = String(pick("clientIpHeader", "FONTEGO_CLIENT_IP_HEADER") ?? "").trim().toLowerCase();
+  if (clientIpHeader && !/^[a-z0-9-]+$/.test(clientIpHeader)) throw new Error(`Invalid FONTEGO_CLIENT_IP_HEADER (or clientIpHeader): a header name, like cf-connecting-ip.`);
+  const importFile = (file.import ?? {}) as Record<string, unknown>;
+  const importPrivate = env.FONTEGO_IMPORT_PRIVATE_NETWORKS ?? importFile.privateNetworks;
 
   const maxFileBytes = Number(env.FONTEGO_MAX_FILE_BYTES ?? policyFile.maxFileBytes ?? DEFAULT_POLICY.maxFileBytes);
   const blockSecretsRaw = env.FONTEGO_BLOCK_SECRETS ?? policyFile.blockSecrets;
@@ -137,6 +153,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     policy: { maxFileBytes, blockSecrets },
     templatesDir: templatesDir ? resolve(String(templatesDir)) : null,
     backups: stamp ? { stamp: resolve(String(stamp)), maxAgeHours } : null,
+    clientIpHeader: clientIpHeader || null,
+    importPrivateNetworks: importPrivate !== undefined && String(importPrivate) === "true",
     init: (file.init ?? {}) as Record<string, unknown>,
     pinned: loadPinned(env, file),
   };

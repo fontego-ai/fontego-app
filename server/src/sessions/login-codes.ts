@@ -11,6 +11,7 @@ export class LoginCodes {
   create(userId: number, seconds = 120): { code: string; expiresAt: string } {
     const code = randomBytes(24).toString("base64url");
     const expiresAt = new Date(Date.now() + seconds * 1000).toISOString();
+    this.db.query("DELETE FROM login_codes WHERE expires_at < ?").run(new Date(Date.now() - 86_400_000).toISOString());
     this.db.query("INSERT INTO login_codes (hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(sha256(code), userId, now(), expiresAt);
     return { code, expiresAt };
   }

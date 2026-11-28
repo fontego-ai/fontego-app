@@ -3,7 +3,7 @@
 import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo } from "@fontego/core";
 import { badRequest, notFound } from "../errors.ts";
 import { operation } from "../http/operation.ts";
-import { gitUrlProblem, redactUrl } from "./git-source.ts";
+import { gitUrlProblem, publicHost, redactUrl } from "./git-source.ts";
 import { createWorkspace, listTemplates, sourceFrom } from "./import.ts";
 import { workspaceInfo } from "./workspaces.ts";
 
@@ -100,7 +100,9 @@ export const workspaceOperations = [
       }
       // Cloning and checking a history can take longer than a request usually may.
       if (body.git || body.template) server?.timeout?.(req, 0);
-      const source = sourceFrom({ template: body.template, git: body.git, branch: body.branch, history: body.history });
+      let source = sourceFrom({ template: body.template, git: body.git, branch: body.branch, history: body.history });
+      // The server may sit next to other services: through the API, a repository on the public internet only.
+      if (source.kind === "git" && !ctx.config.importPrivateNetworks) source = { ...source, pin: await publicHost(source.url) };
       const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client: "api", agent });
       return { ...(await workspaceInfo(ctx.repos, row, "admin")), imported };
     },
