@@ -285,6 +285,21 @@ export class Workspaces {
     return found ?? null;
   }
 
+  /**
+   * The most someone may do in any workspace of their lists through a credential (reach): admin, editor, reader, or
+   * null when they reach none. One query, for what the MCP shows them (a reader isn't offered tools that write).
+   */
+  topRole(viewer: Viewer): Role | null {
+    const r = reach(viewer);
+    const found = this.db
+      .query(
+        `SELECT MAX(CASE role WHEN 'admin' THEN 3 WHEN 'editor' THEN 2 WHEN 'reader' THEN 1 END) AS rank
+           FROM (SELECT ${r.role} AS role FROM workspaces w ${r.join} WHERE w.creating IS NULL AND w.archived = 0 AND ${r.reaches})`,
+      )
+      .get(r.args) as { rank: number | null };
+    return found.rank === 3 ? "admin" : found.rank === 2 ? "editor" : found.rank === 1 ? "reader" : null;
+  }
+
   /** Every workspace, archived ones too, for server admins. */
   listAll(): WorkspaceRow[] {
     return this.db.query("SELECT * FROM workspaces WHERE creating IS NULL ORDER BY archived, category, slug").all() as WorkspaceRow[];

@@ -46,6 +46,7 @@ export function systemOperations(all: () => Operation[]): Operation[] {
       access: "public",
       log: false,
       cli: { builtins: ["help"] },
+      mcp: { exempt: "the CLI's own commands; an MCP client gets tools/list" },
       handler: () => commandsManifest(all()),
     }),
   ];

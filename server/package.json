@@ -6,6 +6,7 @@
   "type": "module",
   "dependencies": {
     "@fontego/core": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
     "nodemailer": "10.3.1"
   },
   "bin": {

@@ -12,7 +12,7 @@ sync, made so that each person works with their own agent. This repo is the serv
   about AGENTS.md, skills or agents. That belongs in templates and policies.
 - **No company or brand in the code.** Fontego is the project's name. Each deployment sets the name its web app shows
   (`displayName`, "Fontego" by default).
-- **Everything goes through the API** (`/v1`). The CLI, a future MCP server and the web app are all clients of it.
+- **Everything goes through the API** (`/v1`). The CLI, the MCP (`/mcp`) and the web app are all clients of it.
 - **Anything the web app can do, the CLI can do too.** A new action in the web app isn't done until `fontego` has it.
   The only exception is proving who you are (a password, an invitation, authorizing a machine), which stays in the
   browser. Each operation says how the CLI reaches it (`cli` in its declaration): a command declared right there,
@@ -37,6 +37,7 @@ sync, made so that each person works with their own agent. This repo is the serv
 | `server/src/http/` | `operation.ts` (what an operation declares: its route, access, input, CLI command and handler), `router.ts` (matching, authentication, access, validation, errors, access log), `manifest.ts` (`GET /v1` and `GET /v1/commands`, built from the operations) |
 | `server/src/operations.ts` | Every operation, in one list |
 | `server/src/<area>/` | One folder per area, each with its `operations.ts` and its data: `accounts/` (people, invitations, passwords, one-time links, `/me`, each person's photo in `photos.ts` and what is kept of it in `images.ts`, who sees whom in `people.ts`: the directory, one person, a workspace's members, the list admins manage; each person's tokens in `tokens.ts`, their operations in `token-operations.ts`, the mail a week before one ends in `token-notices.ts`), `sessions/` (browser and CLI sessions with their lifetime, and OAuth for the CLI in `oauth.ts`), `workspaces/` (workspaces, members, the paths each protects or rejects in `paths.ts`, what goes in each top-level folder in `folders.ts`, the categories in `categories.ts`, each one's icon in `icons.ts` and tags in `tags.ts`, the templates and what each brings in `templates.ts`, and filling a new one from a template, a folder, a zip or Git in `import.ts`, with folder and zip readers in `import/sources.ts`, common file checks in `import/checks.ts` and Git access in `git-source.ts`), `files/` (tree, files, history, search, sync, change sets in `changes.ts`, writing, deleting, moving and editing by pieces one file without a copy in `file-operations.ts` (the pieces in `edits.ts`), every write through `write.ts`, which also publishes each commit and who wrote it, the last change of each entry in `last-change.ts`), `activity/` (the changes of every workspace someone reads in `operations.ts`, from the commit index in `history.ts`; who made a change and which of its files a workspace rejects, the same for history, activity and last changes, in `changes.ts`), `live/` (what happens now: the bus every live event goes through in `bus.ts`, the open event streams in `streams.ts`, who is in each workspace in `presence.ts`), `audit/` (access and change logs), `mail/` (SMTP through Nodemailer, or the outbox an admin passes on), `settings/` (the instance's settings, in layers: the server's config pins a value, else what an admin set, else the default), `preferences/` (each person's own preferences, from core's closed list), `admin/` (for server admins: everyone's sessions and tokens, every workspace, archiving and deleting workspaces, the activity, removing people and admin rights), `system/` (index, health, commands) |
+| `server/src/mcp/` | The MCP at `/mcp`, the only part that loads the official SDK (`@modelcontextprotocol/server`): `endpoint.ts` (who calls, the 401, the Origin, the SDK's handler for both eras of the protocol), `tools.ts` (each operation's tool, made from its command, and who sees which), `call.ts` (a call through the router, and its answer: data, the CLI's text, cuts), `resource.ts` (its address and its protected resource metadata, RFC 9728), `instructions.ts` (what it tells a client when it connects) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
 | `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
@@ -116,6 +117,35 @@ terminal, never to a script or an agent. Arguments many operations share, with t
 `server/src/http/args.ts` (`WORKSPACE`, `ANY_WORKSPACE`) and next to `PERSON_ARG` (`PERSON`, `USER`, `personFrom`).
 `server/test/operations.test.ts` checks that each list's route exists and that people who can run the command can
 read it, and calls each one to see its rows give a value.
+
+**The MCP** (`server/src/mcp/`, docs/guides/mcp): `POST /mcp`, outside `/v1` (its own protocol, with its own
+versions; a client of the API). The SDK (2.4.0) serves both eras: 2026-07-28, each request on its own with its
+`_meta` envelope, and 2025-11-25 with its handshake, without sessions (`legacy: "stateless"`); GET and DELETE are 405.
+Tools are the low-level `Server`'s `tools/list` and `tools/call`, since the schemas are already JSON Schema and the
+validation that counts is the router's. **Every operation with a command is a tool** (`toolCatalog`, made once): its
+name is the command's words joined by `_` (hyphens too), its description the summary, who may use it and the command
+line (hints speak of commands), its fields the arguments (lowercase) and flags (`_` for `-`), each with the body's
+own schema from Zod or the command's type for the path and the query, a file flag taking the body's value (never a
+path), and its marks from the method. An operation without one says why (`mcp: { exempt }`, or the CLI's own
+exemption); `server/test/mcp.test.ts` fails otherwise, or if two tools or two fields clash. **Who sees what:** like
+the CLI's help, `tools/list` leaves out what that credential can't use: `session` operations for anything with a
+scope (`me.scope !== null`: a token, an app's access), server admins' for everyone else, and a workspace's for
+whoever has that role in none they reach (`Workspaces.topRole`, one query). **A call is the API's:** core's
+`buildRequest` makes the request and `Api.as` runs it through the router as the person `/mcp` authenticated (never
+reachable over HTTP), with the client `mcp` and the agent (the `fontego-agent` header, or the 2026 envelope's
+`clientInfo.name`), so access, validation, errors and the log are the same. A tool it doesn't list still runs, and
+the router says why not. **Answers:** the API's data in `structuredContent` and the CLI's text (core's `renderOutput`),
+cut at 40,000 characters at a line's end with what is left and which fields ask for less; data over 64 KiB doesn't
+come. A file (`cat`) is its text, cut by lines with how to ask for the next ones (`GET /files/{path}?lines=A-B`,
+`files/lines.ts`, which says `x-lines` and `x-total-lines`; the hash stays the whole file's), and a binary only its
+data. An error is the tool's (`isError`), with `error:` and `hint:`. **Signing in:** only `Authorization: Bearer`
+(the cookie isn't one here), through `ctx.identity` as for the API; a foreign `Origin` is 403; calls without a
+credential count in the router's budget per address (`Api.anonymousWait`). The 401 says `WWW-Authenticate: Bearer`,
+with `error="invalid_token"` when something came, and, when there is an authorization server (`ctx.authorization`),
+`resource_metadata` and `scope`; the protected resource metadata (RFC 9728) is at
+`/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`, CORS `*`, and 404 without
+one. The resource is the public URL's origin and `/mcp` (`mcpResource`). Machines connect with their session through
+`fontego mcp add` (fontego-cli).
 
 **Installing without questions** (`server/src/install/`), so an agent can install Fontego from start to finish. What
 the server needs before it starts (address, public URL, data folder, `[storage]` and `[identity]`, each a table so S3

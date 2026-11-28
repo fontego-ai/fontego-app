@@ -97,6 +97,7 @@ export const sessionOperations = [
     access: "public",
     log: false,
     cli: { builtins: ["login"] },
+    mcp: { exempt: "signing in, which the CLI does for its machine" },
     handler: ({ ctx }): InstanceInfo => {
       const base = ctx.config.publicUrl.replace(/\/+$/, "");
       return {
@@ -159,6 +160,7 @@ export const sessionOperations = [
     access: "session",
     status: 201,
     cli: { builtins: ["open"] },
+    mcp: { exempt: "opens the web app in a browser on the machine" },
     handler: ({ ctx, me }) => {
       const { code, expiresAt } = ctx.loginCodes.create(me.user.id);
       return { code, expiresAt, url: `${ctx.config.publicUrl.replace(/\/+$/, "")}/#/login?code=${code}` };
@@ -265,6 +267,7 @@ export const sessionOperations = [
     access: "public",
     body: DeviceStartBody,
     cli: { builtins: ["login"] },
+    mcp: { exempt: "signing in, which the CLI does for its machine" },
     handler: ({ ctx, body }): DeviceAuthorization => {
       try {
         const d = ctx.oauth.startDevice({ clientId: body.client_id, machine: body.machine });
@@ -323,6 +326,7 @@ export const sessionOperations = [
     summary: "OAuth token endpoint (form or JSON): an authorization code with PKCE, a device code or a refresh token, for an access token (one hour) and a new refresh token",
     access: "public",
     cli: { builtins: ["login"] },
+    mcp: { exempt: "signing in, which the CLI does for its machine" },
     handler: async ({ req, ctx, logAs }) => {
       const parsed = TokenBody.safeParse(await readBody(req));
       if (!parsed.success) return oauthError("invalid_request", parsed.error.issues[0]?.message ?? "Malformed request.");
@@ -356,6 +360,7 @@ export const sessionOperations = [
     summary: "Close the session of an access or refresh token (RFC 7009); answers 200 even for unknown tokens",
     access: "public",
     cli: { builtins: ["logout"] },
+    mcp: { exempt: "signing out, which the CLI does for its machine" },
     handler: async ({ req, ctx, logAs }) => {
       const parsed = RevokeBody.safeParse(await readBody(req));
       if (!parsed.success) return oauthError("invalid_request", "Send the token to revoke.");

@@ -325,4 +325,8 @@ export const MIGRATIONS: string[] = [
   CREATE TRIGGER ids_tokens AFTER INSERT ON tokens BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'tokens'; END;
   CREATE TRIGGER ids_workspaces AFTER INSERT ON workspaces BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'workspaces'; END;
   `,
+  `
+  -- The client each call came through (http/router.ts, clientOf): fontego, web, mcp or api. The changes have theirs.
+  ALTER TABLE access_log ADD COLUMN client TEXT;
+  `,
 ];

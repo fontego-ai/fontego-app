@@ -34,6 +34,15 @@ follow it, or put its output in the agent's instructions.
 
 When an agent runs `fontego` and gets a command wrong, the error's `hint` points it to that guide too.
 
+## Or give them Fontego's tools
+
+```sh
+fontego mcp add
+```
+
+connects the agents on this machine to Fontego's MCP server, with this machine's session: every command is then also
+a tool, for agents that work better with tools, or outside a terminal. See [MCP](/guides/mcp/).
+
 ## What an agent can rely on
 
 - **Every command accepts `--json`,** with output that can be parsed without guessing.

@@ -64,6 +64,8 @@ export class Audit {
     userId?: number;
     by?: Credential | AuditCredential;
     agent?: string | null;
+    /** The client it came through: fontego, web, mcp or api */
+    client?: string;
     method: string;
     route: string;
     workspace?: string;
@@ -75,8 +77,8 @@ export class Audit {
     const due = new Date(Date.parse(at) - ACTIVITY_EVERY_MS).toISOString();
     this.db.transaction(() => {
       this.db
-        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, target, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.target ?? null, a.status);
+        .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, client, method, route, workspace, target, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(at, a.userId ?? null, ...ids(a.by), a.agent ?? null, a.client ?? null, a.method, a.route, a.workspace ?? null, a.target ?? null, a.status);
       if (a.userId !== undefined) {
         this.db.query("UPDATE users SET last_active_at = ?1 WHERE id = ?2 AND (last_active_at IS NULL OR last_active_at <= ?3)").run(at, a.userId, due);
       }
@@ -92,7 +94,7 @@ export class Audit {
     if (f.since) (where.push("a.at >= ?"), args.push(f.since));
     const rows = this.db
       .query(
-        `SELECT a.at, u.email, a.method, a.route, a.workspace, a.target, a.status, a.agent,
+        `SELECT a.at, u.email, a.method, a.route, a.workspace, a.target, a.status, a.agent, a.client,
                 s.kind AS s_kind, s.label AS s_label, t.id AS t_id, t.label AS t_label
          FROM access_log a
          LEFT JOIN users u ON u.id = a.user_id
@@ -107,6 +109,7 @@ export class Audit {
       user: (r.email as string | null) ?? null,
       credential: describe(r),
       agent: (r.agent as string | null) ?? null,
+      client: (r.client as string | null) ?? null,
       method: r.method as string,
       route: r.route as string,
       workspace: (r.workspace as string | null) ?? null,

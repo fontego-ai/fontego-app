@@ -52,6 +52,7 @@ export const tagOperations = [
         output: tagsLine,
       },
     },
+    mcp: { destructive: false },
     answers: answer<WorkspaceInfo>(),
     handler: ({ ctx, workspace, params }) => {
       const tag = tagFrom(params.tag);

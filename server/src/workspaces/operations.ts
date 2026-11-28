@@ -118,7 +118,7 @@ export const workspaceOperations = [
         },
       },
     },
-    handler: async ({ ctx, me, body, req, server, agent }) => {
+    handler: async ({ ctx, me, body, req, server, agent, client }) => {
       if (body.git) {
         const problem = gitUrlProblem(body.git);
         if (problem) throw badRequest("invalid_url", `${redactUrl(body.git)}: ${problem}.`, "A repository on the server's own disk can be imported there: fontego-server workspace create SLUG --git PATH.");
@@ -128,7 +128,7 @@ export const workspaceOperations = [
       let source = sourceFrom({ template: body.template, git: body.git, branch: body.branch, history: body.history });
       // The server may sit next to other services: through the API, a repository on the public internet only.
       if (source.kind === "git" && !ctx.config.importPrivateNetworks) source = { ...source, pin: await publicHost(source.url) };
-      const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client: "api", agent });
+      const { row, imported } = await createWorkspace(ctx, body.slug, body, source, { user: me.user, by: me.credential, client, agent });
       return { ...(await workspaceInfo(ctx, row, "admin")), imported };
     },
   }),

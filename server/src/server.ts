@@ -21,6 +21,8 @@ import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
 import { createLive } from "./live/live.ts";
 import { Mailer } from "./mail/mailer.ts";
+import { createMcp } from "./mcp/endpoint.ts";
+import { MCP_PATH } from "./mcp/resource.ts";
 import { Outbox } from "./mail/outbox.ts";
 import type { TransportFactory } from "./mail/transport.ts";
 import { OPERATIONS } from "./operations.ts";
@@ -75,6 +77,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     history: new HistoryIndex(db, repos, workspaces, audit),
     lastChanges: new LastChanges(repos),
     identity,
+    authorization: null,
     live: createLive({ workspaces, users, isOpen: (p) => identity.isOpen(p) }),
     queue: new WriteQueue(),
     mailer,
@@ -90,6 +93,8 @@ export function startServer(ctx: Context) {
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   ctx.tokenNotices.start();
   const api = createApi(ctx, OPERATIONS);
+  // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
+  const mcp = createMcp(ctx, api, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
   return Bun.serve({
     hostname: ctx.config.host,
@@ -98,7 +103,9 @@ export function startServer(ctx: Context) {
     idleTimeout: 120,
     fetch: (req, server) => {
       const path = new URL(req.url).pathname;
-      return path === "/v1" || path.startsWith("/v1/") ? api(req, server) : web(req);
+      if (path === "/v1" || path.startsWith("/v1/")) return api(req, server);
+      if (path === MCP_PATH) return mcp.fetch(req, server);
+      return mcp.wellKnown(req) ?? web(req);
     },
   });
 }

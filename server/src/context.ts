@@ -15,6 +15,7 @@ import type { LastChanges } from "./files/last-change.ts";
 import type { IdentityProvider } from "./identity.ts";
 import type { Live } from "./live/live.ts";
 import type { Mailer } from "./mail/mailer.ts";
+import type { AuthorizationServer } from "./mcp/resource.ts";
 import type { Outbox } from "./mail/outbox.ts";
 import type { LoginCodes } from "./sessions/login-codes.ts";
 import type { OAuth } from "./sessions/oauth.ts";
@@ -63,6 +64,8 @@ export interface Context {
   /** The last change of each file and folder, from one walk per workspace that is kept and extended */
   lastChanges: LastChanges;
   identity: IdentityProvider;
+  /** The authorization server that gives clients access to the MCP (claude.ai, Claude Desktop), when there is one */
+  authorization: AuthorizationServer | null;
   /** Live events, the streams that deliver them, and who is in each workspace now */
   live: Live;
   queue: WriteQueue;

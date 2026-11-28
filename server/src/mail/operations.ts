@@ -64,7 +64,7 @@ export const mailOperations = [
         summary: "Send a test message, to check the SMTP settings",
         group: "Server admin",
         admin: true,
-        args: [{ name: "EMAIL", to: "body.to" }],
+        args: [{ name: "EMAIL", to: "body.to", description: "Where to send it" }],
         output: {
           kind: "record",
           lines: ["{status|map:sent=Sent to,held=Not sent to} {$EMAIL}.", "{reason}"],

@@ -46,7 +46,8 @@ the list shows to tell it apart (`fontego_pat_7f8e3Q…`). You can have up to 50
 FONTEGO_URL=https://fontego.example.org FONTEGO_TOKEN=fontego_pat_… fontego clone website
 ```
 
-or, to call the API yourself, `Authorization: Bearer fontego_pat_…` (see [The API](/guides/api/)). In a CI system,
+or, to call the API yourself, `Authorization: Bearer fontego_pat_…` (see [The API](/guides/api/)), which also connects an
+MCP client to the Fontego's `/mcp` (see [MCP](/guides/mcp/#with-a-token)). In a CI system,
 keep it in its secrets, never in a file of the workspace: a token written into a workspace is refused as a secret.
 
 Every commit made with a token says so, with its name, and the access log notes it too.

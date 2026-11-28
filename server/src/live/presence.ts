@@ -59,6 +59,8 @@ interface Spot {
 
 /** What a commit's client says about where it came from */
 export const viaOfClient = (client: string): Via => (client === "web" ? "web" : client === "fontego" ? "cli" : "api");
+/** Where a write came from: the MCP is the person's agent on their machine with its session, or a script's token */
+const viaOfWrite = (client: string, me: Principal): Via => (client === "mcp" ? (me.scope === null ? "cli" : "api") : viaOfClient(client));
 /** What an announcement's credential says: a browser's session is the web; anything else, the CLI or a script */
 const viaOf = (p: Principal): Via => (p.credential.type === "session" && p.credential.kind === "web" ? "web" : "cli");
 
@@ -150,7 +152,7 @@ export class Presence {
       agent: o.agent,
       activity: "working",
       path: placeOf(o.paths),
-      via: viaOfClient(o.client),
+      via: viaOfWrite(o.client, me),
       // A streak of writes is one stretch of work
       since: old && old.until > t ? old.since : t,
       until: t + WORKING_MS,

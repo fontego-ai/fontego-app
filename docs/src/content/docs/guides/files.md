@@ -13,12 +13,15 @@ fontego info notes                    # what it is for, its tags, and what goes 
 fontego ls notes                      # a folder (-r for everything below it)
 fontego ls notes --last               # with when each entry last changed, and who changed it
 fontego cat notes docs/plan.md        # a file
+fontego cat notes logs/day.log --lines 1201-2400   # only those lines of a long one
 fontego log notes docs/plan.md        # its history, newest first (--files: what each commit changed)
 fontego activity --workspace notes    # what changed lately, by whom
 fontego search notes "opening hours"  # text in the workspace's files
 ```
 
-`ls` and `cat` take `--rev REV` to look at an earlier version. A listing of the top shows, next to each folder, the
+`ls` and `cat` take `--rev REV` to look at an earlier version. `cat --lines` takes `120-200`, `120-` to the end, or
+`120` alone; with `--json` it says which lines came (`lines`) and how many the file has (`totalLines`), and its hash is
+still the whole file's. A listing of the top shows, next to each folder, the
 line its admins wrote to say what goes in it. [History and activity](/guides/activity/) has the rest.
 
 ## Write

@@ -39,6 +39,7 @@ export const liveOperations = [
       "Server-Sent Events for you: ready (with who is around), then the commits of every workspace you read, who is in one each time that changes, changes in the workspaces you see, in your own preferences (to sessions only) and in people's accounts. No replay: on every ready, read again what you show",
     access: "user",
     cli: { builtins: ["events"] },
+    mcp: { exempt: "a stream that stays open; a tool answers once" },
     handler: ({ req, ctx, me, server }) => {
       server?.timeout?.(req, 0);
       return ctx.live.streams.person(me);
@@ -90,6 +91,7 @@ export const liveOperations = [
         output: { kind: "record", lines: ["In {workspace} you show as {you.doing} until {you.until|datetime}.", "Stop showing: fontego here clear {workspace}"] },
       },
     },
+    mcp: { destructive: false },
     answers: answer<PresenceAnnouncement>(),
     handler: ({ ctx, me, workspace, body, agent }) => {
       const slug = workspace.row.slug;
@@ -114,6 +116,7 @@ export const liveOperations = [
         output: { kind: "message", text: "You no longer show in {workspace}." },
       },
     },
+    mcp: { destructive: false },
     answers: answer<PresenceCleared>(),
     handler: ({ ctx, me, workspace, query, agent }) => {
       const slug = workspace.row.slug;

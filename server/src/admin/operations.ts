@@ -305,6 +305,7 @@ export const adminOperations = [
         output: { kind: "message", text: "Workspace {slug} is back." },
       },
     },
+    mcp: { destructive: false },
     handler: async ({ ctx, params }) => {
       const row = anyWorkspace(ctx, params.workspace);
       if (row.archived) {
@@ -389,7 +390,7 @@ export const adminOperations = [
           columns: [
             { header: "WHEN", value: "{at|datetime}" },
             { header: "WHO", value: "{user|dash}" },
-            { header: "HOW", value: "{credential|dash}{agent|if: · }{agent}" },
+            { header: "HOW", value: "{credential|dash}{agent|if: · }{agent}{client|map:mcp= · MCP}" },
             { header: "CALL", value: "{method} {route}" },
             { header: "WORKSPACE", value: "{workspace|dash}" },
             { header: "ON", value: "{target}", optional: true },

@@ -93,7 +93,7 @@ export function workspaceAccess(ctx: Context, me: Principal, slug: string, neede
 }
 
 /** The agent a client says it runs under: a short label, or nothing. */
-function agentOf(req: Request): string | null {
+export function agentOf(req: Request): string | null {
   const v = req.headers.get("fontego-agent")?.trim().toLowerCase() ?? "";
   return /^[a-z0-9][a-z0-9-]{0,39}$/.test(v) ? v : null;
 }
@@ -146,31 +146,73 @@ function validate(op: Operation, schema: z.ZodType, value: unknown, code: string
  */
 export const ANONYMOUS_CALLS = { max: 600, windowMs: 10 * 60_000 };
 
-export function createApi(ctx: Context, operations: Operation[]) {
+/**
+ * Which client a call comes from, for the access log and the commits: the CLI says so in its user agent, the web app
+ * rides on its cookie, and anything else is the API. The MCP passes its own (Api.as).
+ */
+export function clientOf(req: Request): string {
+  if ((req.headers.get("user-agent") ?? "").startsWith("fontego-cli/")) return "fontego";
+  return !bearerToken(req) && cookieToken(req) ? "web" : "api";
+}
+
+/** Someone another door of this server already authenticated (the MCP, at /mcp), and the client they came through. */
+export interface Caller {
+  me: Principal;
+  client: string;
+  agent: string | null;
+  /**
+   * The outer request's server, so a long operation (an import) can lift the idle timeout of the request that is
+   * really open, and the caller's address is that request's.
+   */
+  server?: ServerHandle;
+}
+
+export interface Api {
+  (req: Request, server?: ServerHandle): Promise<Response>;
+  /**
+   * The same call, for someone already authenticated: the same access, validation, errors and log, with their client
+   * and agent. Only the server's own code reaches it (the MCP runs each tool through it), never a request: nothing in
+   * one can say who it is but its credential.
+   */
+  as(req: Request, caller: Caller): Promise<Response>;
+  /**
+   * A call without a credential at another door (/mcp) counts in the same budget per address: how long it must wait
+   * first (milliseconds), or 0 to go on.
+   */
+  anonymousWait(req: Request, server?: ServerHandle): number;
+}
+
+export function createApi(ctx: Context, operations: Operation[]): Api {
   const compiled = operations.map(compile);
   const version = commandsManifest(operations).version;
   const anonymous = new AttemptLimiter(ANONYMOUS_CALLS.max, ANONYMOUS_CALLS.windowMs);
 
-  return async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
+  const anonymousWait = (req: Request, server?: ServerHandle): number => {
+    const key = addressKey(clientIp(req, server, ctx.config.clientIpHeader) ?? "unknown");
+    const wait = anonymous.wait(key);
+    if (wait === 0) anonymous.fail(key);
+    return wait;
+  };
+
+  async function handle(req: Request, server: ServerHandle | undefined, caller: Caller | null): Promise<Response> {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter(Boolean);
     const rest = parts.slice(1); // drop "v1"
     let found: { op: Operation; params: Record<string, string> } | null = null;
-    let me: Principal | null = null;
+    let me: Principal | null = caller?.me ?? null;
     const logAs: LogAs = {};
     let status = 500;
     let log = true;
-    const agent = agentOf(req);
-    const anonymousCall = !bearerToken(req) && !cookieToken(req);
+    const agent = caller ? caller.agent : agentOf(req);
+    const client = caller ? caller.client : clientOf(req);
+    const anonymousCall = !caller && !bearerToken(req) && !cookieToken(req);
     try {
       if (anonymousCall) {
-        const key = addressKey(clientIp(req, server, ctx.config.clientIpHeader) ?? "unknown");
-        const wait = anonymous.wait(key);
+        const wait = anonymousWait(req, server);
         if (wait > 0) {
           log = false;
           throw new ApiError(429, "too_many_requests", `Too many requests from this address. Try again in ${Math.ceil(wait / 1000)} seconds.`);
         }
-        anonymous.fail(key);
       }
       if (parts[0] !== "v1") throw notFound("The API lives under /v1.");
       const allowed = new Set<string>();
@@ -192,7 +234,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
       const { op: r, params } = found;
 
       if (r.access !== "public") {
-        me = await ctx.identity.authenticate(req);
+        if (!caller) me = await ctx.identity.authenticate(req);
         if (!me) {
           throw new ApiError(
             401,
@@ -224,7 +266,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
       const query = r.query ? validate(r, r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
       const body = r.body ? validate(r, r.body, await readJson(req), "invalid_body", "body") : undefined;
 
-      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, logAs } as never);
+      const out = await r.handler({ req, url, ctx, me, params, query, body, workspace, server, agent, client, logAs } as never);
       const res = out instanceof Response ? out : out instanceof Reply ? json(out.data, out.status, out.headers) : json(out, r.status ?? 200);
       res.headers.set(COMMANDS_HEADER, version);
       for (const [k, v] of Object.entries(API_HEADERS)) res.headers.set(k, v);
@@ -249,6 +291,7 @@ export function createApi(ctx: Context, operations: Operation[]) {
           userId: me?.user.id ?? logAs.userId,
           by: me?.credential ?? logAs.by,
           agent,
+          client,
           target: logAs.target,
           method: req.method,
           route: found ? found.op.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
@@ -257,5 +300,10 @@ export function createApi(ctx: Context, operations: Operation[]) {
         });
       }
     }
-  };
+  }
+
+  return Object.assign((req: Request, server?: ServerHandle) => handle(req, server, null), {
+    as: (req: Request, caller: Caller) => handle(req, caller.server, caller),
+    anonymousWait,
+  });
 }

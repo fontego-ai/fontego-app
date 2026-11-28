@@ -194,12 +194,13 @@ async function mail(): Promise<HTMLElement> {
 
 async function activity(): Promise<HTMLElement> {
   const entries = await api.admin.audit({ limit: "100" });
-  const how = (credential: string | null, agent: string | null) => [credential ?? "—", agent ? ` (${agent})` : ""].join("");
+  const how = (credential: string | null, agent: string | null, client: string | null) =>
+    [credential ?? "—", agent ? ` (${agent})` : "", client === "mcp" ? " · MCP" : ""].join("");
   return section(
     "Calls to the API",
     table(
       ["When", "Who", "How", "Call", "Workspace", "Status"],
-      entries.map((e) => [relativeTime(e.at), e.user ?? "—", how(e.credential, e.agent), `${e.method} ${e.route}`, e.workspace ?? "", String(e.status)]),
+      entries.map((e) => [relativeTime(e.at), e.user ?? "—", how(e.credential, e.agent, e.client), `${e.method} ${e.route}`, e.workspace ?? "", String(e.status)]),
       "Nothing yet.",
     ),
   );

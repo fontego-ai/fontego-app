@@ -214,6 +214,7 @@ export const accountOperations = [
         output: { kind: "raw", meta: { type: "content-type", version: "x-photo-version" } },
       },
     },
+    mcp: { exempt: "an image for a person to see; people show says who someone is" },
     handler: ({ ctx, me, params, query, req }) => {
       const who = ctx.people.find(me, params.person);
       if (!who) throw NO_ONE(params.person);
@@ -245,10 +246,11 @@ export const accountOperations = [
         name: "password-reset",
         summary: "Ask for a link to set a new password, by mail",
         group: "Account",
-        args: [{ name: "EMAIL", to: "body.email" }],
+        args: [{ name: "EMAIL", to: "body.email", description: "Your email" }],
         output: { kind: "message", text: "If {$EMAIL} has an account here, a link to set a new password is on its way. It works once, for one hour." },
       },
     },
+    mcp: { exempt: "a link to set a password: proving who you are stays in the browser" },
     handler: ({ ctx, body }) => {
       // In the background: how long the answer takes must not tell whether the address has an account.
       void ctx.accounts.requestReset(body.email).catch((e) => console.error(`password reset: ${(e as Error).message}`));
@@ -363,7 +365,7 @@ export const accountOperations = [
         summary: "Invite someone: they get a link to set their password",
         group: "Server admin",
         admin: true,
-        args: [{ name: "EMAIL", to: "body.email" }],
+        args: [{ name: "EMAIL", to: "body.email", description: "Their email" }],
         flags: [
           { name: "name", type: "string", to: "body.name", value: "NAME", description: "Their name, as others will see it" },
           { name: "admin", type: "boolean", to: "body.admin", description: "Make them a server admin" },
@@ -408,6 +410,8 @@ export const accountOperations = [
         output: { kind: "message", text: "{email} can't sign in any more; their sessions and tokens are closed." },
       },
     },
+    // A POST, yet it locks someone out
+    mcp: { destructive: true },
     handler: ({ ctx, me, params }) => toldPeople(ctx, ctx.accounts.disable(params.person, me)),
   }),
 
@@ -442,7 +446,7 @@ export const accountOperations = [
         summary: "Create an account for tokens only, without a password (to invite a person: admin users invite)",
         group: "Server admin",
         admin: true,
-        args: [{ name: "EMAIL", to: "body.email" }],
+        args: [{ name: "EMAIL", to: "body.email", description: "Their email" }],
         flags: [
           { name: "name", type: "string", to: "body.name", value: "NAME", description: "Their name, as others will see it" },
           { name: "admin", type: "boolean", to: "body.isAdmin", description: "Make them a server admin" },

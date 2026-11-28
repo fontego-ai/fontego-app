@@ -27,6 +27,7 @@ import { reply } from "../http/respond.ts";
 import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
 import { isOn } from "../http/query.ts";
+import { lineSlice, parseLines } from "./lines.ts";
 import { writeChanges } from "./write.ts";
 
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
@@ -125,7 +126,7 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/files/{+path}",
-    summary: "A file's content (meta=1 for its hash, mode and size instead; download=1 to save it)",
+    summary: "A file's content (meta=1 for its hash, mode and size instead; download=1 to save it; lines=120-200 for only those lines of a text file)",
     access: { workspace: "reader" },
     query: FileQuery,
     cli: {
@@ -133,9 +134,12 @@ export const fileOperations = [
         name: "cat",
         summary: "Print a file",
         group: "Explore",
-        args: [WORKSPACE, { name: "PATH", to: "path.path" }],
-        flags: [{ name: "rev", type: "string", to: "query.rev", value: "REV", description: "As it was at this commit" }],
-        output: { kind: "raw", meta: { hash: "x-blob-hash", mode: "x-file-mode", rev: "x-rev" } },
+        args: [WORKSPACE, { name: "PATH", to: "path.path", description: "The file, by its path in the workspace: notes/plan.md" }],
+        flags: [
+          { name: "rev", type: "string", to: "query.rev", value: "REV", description: "As it was at this commit" },
+          { name: "lines", type: "string", to: "query.lines", value: "RANGE", description: "Only these lines of a text file: 120-200, 120- to the end, or 120" },
+        ],
+        output: { kind: "raw", meta: { hash: "x-blob-hash", mode: "x-file-mode", rev: "x-rev", lines: "x-lines", totalLines: "x-total-lines" } },
       },
     },
     handler: async ({ ctx, workspace, params, query }) => {
@@ -147,9 +151,29 @@ export const fileOperations = [
       if (entry.type === "tree") throw badRequest("is_folder", `${path} is a folder.`, "List it with /tree?path=...");
       const bytes = await ctx.repos.readBlob(slug, entry.hash);
       if (isOn(query.meta)) return { path, hash: entry.hash, mode: entry.mode, size: bytes.length, rev: r, text: looksLikeText(bytes) };
-      return new Response(bytes, {
+      const text = looksLikeText(bytes);
+      // Some lines of it: the hash is still the whole file's, the one an edit starts from.
+      let part: ReturnType<typeof lineSlice> = null;
+      if (query.lines !== undefined) {
+        if (!text) throw badRequest("not_text", `${path} isn't text, so it has no lines.`, "Read it whole, without lines.");
+        const range = parseLines(query.lines);
+        if (range.end !== null && range.end < range.start) {
+          throw badRequest("invalid_query", `lines ${query.lines}: the first line comes after the last.`, "Write them in order, as 120-200.");
+        }
+        part = lineSlice(bytes, range);
+        if (!part) {
+          const total = lineSlice(bytes, { start: 1, end: null })?.total ?? 0;
+          throw badRequest(
+            "lines_out_of_range",
+            `${path} has ${total} line${total === 1 ? "" : "s"}, so lines ${query.lines} aren't there.`,
+            total ? `Ask for lines between 1 and ${total}.` : "It's empty.",
+          );
+        }
+      }
+      return new Response(part ? part.bytes : bytes, {
         headers: {
-          "content-type": looksLikeText(bytes) ? "text/plain; charset=utf-8" : "application/octet-stream",
+          "content-type": text ? "text/plain; charset=utf-8" : "application/octet-stream",
+          ...(part ? { "x-lines": `${part.first}-${part.last}`, "x-total-lines": String(part.total) } : {}),
           "x-blob-hash": entry.hash,
           "x-file-mode": entry.mode,
           "x-rev": r,
@@ -211,6 +235,7 @@ export const fileOperations = [
     access: { workspace: "reader" },
     query: SyncQuery,
     cli: { builtins: SYNC_COMMANDS },
+    mcp: { exempt: "keeps a folder of the machine in step; one file at a time is write, rm and mv" },
     answers: answer<SyncResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
@@ -242,7 +267,7 @@ export const fileOperations = [
         name: "search",
         summary: "Find text in the workspace's files",
         group: "Explore",
-        args: [WORKSPACE, { name: "TEXT", to: "query.q" }],
+        args: [WORKSPACE, { name: "TEXT", to: "query.q", description: "What to look for" }],
         flags: [
           { name: "path", type: "string", to: "query.path", value: "FOLDER", description: "Only inside this folder" },
           { name: "limit", type: "number", to: "query.limit", value: "N", description: "At most this many lines (default 100)" },
@@ -266,9 +291,11 @@ export const fileOperations = [
     access: { workspace: "editor" },
     body: ChangeSetBody,
     cli: { builtins: SYNC_COMMANDS },
+    mcp: { exempt: "keeps a folder of the machine in step; one file at a time is write, rm and mv" },
     answers: answer<ChangeSetResult>(),
-    handler: async ({ ctx, me, workspace, body, agent }) => {
-      const result = await writeChanges(ctx, me, workspace, body, { client: body.client || "api", agent });
+    handler: async ({ ctx, me, workspace, body, agent, client }) => {
+      // A client may name itself in the change set (the sync engine, the web app); else the router's.
+      const result = await writeChanges(ctx, me, workspace, body, { client: body.client || client, agent });
       return reply(result, result.status === "committed" ? 201 : 200);
     },
   }),
@@ -279,6 +306,7 @@ export const fileOperations = [
     summary: "Server-Sent Events: ready, then commit on every change; it ends when you can no longer read the workspace",
     access: { workspace: "reader" },
     cli: { builtins: ["watch"] },
+    mcp: { exempt: "a stream that stays open, for a synced folder" },
     handler: ({ req, ctx, me, workspace, server }) => {
       server?.timeout?.(req, 0);
       return ctx.live.streams.workspace(me, workspace.row.slug);

@@ -43,9 +43,6 @@ const written: CommandOutput = {
   empty: "Nothing changed: it was already like that.",
 };
 
-/** The CLI says so in its user agent; anything else that doesn't say is the API. */
-const clientOf = (req: Request) => ((req.headers.get("user-agent") ?? "").startsWith("fontego-cli/") ? "fontego" : "api");
-
 function asPath(raw: string, what: string): string {
   try {
     return normalizePath(raw);
@@ -79,12 +76,11 @@ async function commitOne(
   workspace: { row: WorkspaceRow; role: Role },
   op: ChangeOp,
   message: string,
-  req: Request,
-  agent: string | null,
+  from: { client: string; agent: string | null },
   hint: (c: Conflict) => string = (c) => hintFor(c, workspace.row.slug, op),
 ): Promise<ChangeSetResult> {
   try {
-    return await writeChanges(ctx, me, workspace, { baseCommit: null, message, ops: [op] }, { client: clientOf(req), agent });
+    return await writeChanges(ctx, me, workspace, { baseCommit: null, message, ops: [op] }, from);
   } catch (e) {
     if (e instanceof ApiError && e.code === "conflict") {
       const c = (e.details as { conflicts: Conflict[] }).conflicts[0]!;
@@ -105,10 +101,9 @@ async function writeOne(
   workspace: { row: WorkspaceRow; role: Role },
   op: ChangeOp,
   message: string,
-  req: Request,
-  agent: string | null,
+  from: { client: string; agent: string | null },
 ): Promise<Reply<ChangeSetResult>> {
-  const result = await commitOne(ctx, me, workspace, op, message, req, agent);
+  const result = await commitOne(ctx, me, workspace, op, message, from);
   return reply(result, statusOf(result));
 }
 
@@ -178,16 +173,16 @@ export const fileWriteOperations = [
         name: "write",
         summary: "Write a whole file: a new one, or an edit of the version --base names",
         group: GROUP,
-        args: [WORKSPACE, { name: "PATH", to: "path.path" }, { name: "CONTENT", to: "body.content", optional: true, stdin: true, description: "The whole new content" }],
+        args: [WORKSPACE, { name: "PATH", to: "path.path", description: "The file, by its path in the workspace: notes/plan.md" }, { name: "CONTENT", to: "body.content", optional: true, stdin: true, description: "The whole new content" }],
         flags: [{ ...BASE, description: "Hash of the version you edit (fontego cat WORKSPACE PATH --json); left out, only a new file is written" }, MESSAGE],
         output: written,
       },
     },
     answers: answer<ChangeSetResult>(),
-    handler: ({ ctx, me, workspace, params, body, req, agent }) => {
+    handler: ({ ctx, me, workspace, params, body, agent, client }) => {
       const path = asPath(params.path, "write");
       const op: ChangeOp = { op: "put", path, baseHash: body.baseHash ?? null, content: body.content, contentBase64: body.contentBase64, mode: body.mode };
-      return writeOne(ctx, me, workspace, op, body.message || `Write ${path}`, req, agent);
+      return writeOne(ctx, me, workspace, op, body.message || `Write ${path}`, { client, agent });
     },
   }),
 
@@ -202,16 +197,16 @@ export const fileWriteOperations = [
         name: "rm",
         summary: "Delete a file, if it is still the version --base names",
         group: GROUP,
-        args: [WORKSPACE, { name: "PATH", to: "path.path" }],
+        args: [WORKSPACE, { name: "PATH", to: "path.path", description: "The file, by its path in the workspace: notes/plan.md" }],
         flags: [BASE, MESSAGE],
         output: written,
       },
     },
     answers: answer<ChangeSetResult>(),
-    handler: ({ ctx, me, workspace, params, body, req, agent }) => {
+    handler: ({ ctx, me, workspace, params, body, agent, client }) => {
       const path = asPath(params.path, "rm");
       const op: ChangeOp = { op: "delete", path, baseHash: needBase(body.baseHash, workspace.row.slug, path) };
-      return writeOne(ctx, me, workspace, op, body.message || `Delete ${path}`, req, agent);
+      return writeOne(ctx, me, workspace, op, body.message || `Delete ${path}`, { client, agent });
     },
   }),
 
@@ -226,17 +221,19 @@ export const fileWriteOperations = [
         name: "mv",
         summary: "Move or rename a file, if it is still the version --base names",
         group: GROUP,
-        args: [WORKSPACE, { name: "FROM", to: "body.from" }, { name: "TO", to: "body.to" }],
+        args: [WORKSPACE, { name: "FROM", to: "body.from", description: "The file's path now" }, { name: "TO", to: "body.to", description: "Its new path" }],
         flags: [BASE, MESSAGE],
         output: written,
       },
     },
+    // A POST, yet it takes the file away from where it was
+    mcp: { destructive: true },
     answers: answer<ChangeSetResult>(),
-    handler: ({ ctx, me, workspace, body, req, agent }) => {
+    handler: ({ ctx, me, workspace, body, agent, client }) => {
       const from = asPath(body.from, "mv (from)");
       const to = asPath(body.to, "mv (to)");
       const op: ChangeOp = { op: "move", from, to, baseHash: needBase(body.baseHash, workspace.row.slug, from) };
-      return writeOne(ctx, me, workspace, op, body.message || `Move ${from} to ${to}`, req, agent);
+      return writeOne(ctx, me, workspace, op, body.message || `Move ${from} to ${to}`, { client, agent });
     },
   }),
 
@@ -252,7 +249,7 @@ export const fileWriteOperations = [
         name: "edit",
         summary: "Change exact pieces of a text file: --old becomes --new (several with --edits)",
         group: GROUP,
-        args: [WORKSPACE, { name: "PATH", to: "path.path" }],
+        args: [WORKSPACE, { name: "PATH", to: "path.path", description: "The file, by its path in the workspace: notes/plan.md" }],
         flags: [
           { name: "old", type: "string", to: "body.old", value: "TEXT", description: "The exact text to change, as it is now; it must be there once, unless --all" },
           { name: "new", type: "string", to: "body.new", value: "TEXT", description: 'What it becomes ("" deletes it)' },
@@ -277,7 +274,7 @@ export const fileWriteOperations = [
       },
     },
     answers: answer<FileEditResult>(),
-    handler: async ({ ctx, me, workspace, params, body, req, agent }) => {
+    handler: async ({ ctx, me, workspace, params, body, agent, client }) => {
       const slug = workspace.row.slug;
       const path = asPath(params.path, "edit");
       const edits = editsOf(body);
@@ -313,7 +310,7 @@ export const fileWriteOperations = [
         throw e;
       }
       const op: ChangeOp = { op: "put", path, baseHash: base, content: edited.text };
-      const result = await commitOne(ctx, me, workspace, op, body.message || `Edit ${path}`, req, agent, (c) => editHint(c, slug));
+      const result = await commitOne(ctx, me, workspace, op, body.message || `Edit ${path}`, { client, agent }, (c) => editHint(c, slug));
       return reply({ ...result, replaced: edited.replaced }, statusOf(result));
     },
   }),
