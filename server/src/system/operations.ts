@@ -2,16 +2,16 @@
 
 import { VERSION } from "../config.ts";
 import { apiIndex, commandsManifest } from "../http/manifest.ts";
-import { route, type Route } from "../http/route.ts";
+import { operation, type Operation } from "../http/operation.ts";
 
 const WRITING =
   "A change set holds whole files. Each put/delete/move carries baseHash: the Git blob hash of the version you started " +
   "from (null for a new file). Text changed on both sides is merged; real conflicts return 409 and nothing is written.";
 
-/** `all` gives every route of the API, these included. */
-export function systemRoutes(all: () => Route[]): Route[] {
+/** `all` gives every operation of the API, these included. */
+export function systemOperations(all: () => Operation[]): Operation[] {
   return [
-    route({
+    operation({
       method: "GET",
       path: "/",
       summary: "This index: every endpoint, who may call it, what it takes and its CLI command",
@@ -19,7 +19,7 @@ export function systemRoutes(all: () => Route[]): Route[] {
       log: false,
       cli: { exempt: "the API's own description, for people and agents reading the API" },
       handler: ({ ctx }) => ({
-        name: ctx.config.displayName,
+        name: ctx.settings.displayName(),
         software: "fontego",
         version: VERSION,
         auth: "Authorization: Bearer <token>",
@@ -29,17 +29,17 @@ export function systemRoutes(all: () => Route[]): Route[] {
       }),
     }),
 
-    route({
+    operation({
       method: "GET",
       path: "/health",
       summary: "Whether the server is up, and its version",
       access: "public",
       log: false,
       cli: { exempt: "for monitoring and load balancers" },
-      handler: ({ ctx }) => ({ ok: true, version: VERSION, name: ctx.config.displayName, storage: ctx.repos.kind, identity: ctx.identity.kind }),
+      handler: ({ ctx }) => ({ ok: true, version: VERSION, name: ctx.settings.displayName(), storage: ctx.repos.kind, identity: ctx.identity.kind }),
     }),
 
-    route({
+    operation({
       method: "GET",
       path: "/commands",
       summary: "The CLI commands this server declares; every answer carries their version in the fontego-commands header",

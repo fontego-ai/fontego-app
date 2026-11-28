@@ -140,10 +140,10 @@ describe("API", () => {
   });
 
   test("admins manage people and tokens through the API too", async () => {
-    expect((await s.call(ana.token, "GET", "/v1/users")).status).toBe(403);
-    const u = await s.call(s.adminToken, "POST", "/v1/users", { email: "dan@example.org", name: "Dan" });
+    expect((await s.call(ana.token, "GET", "/v1/admin/users")).status).toBe(403);
+    const u = await s.call(s.adminToken, "POST", "/v1/admin/users", { email: "dan@example.org", name: "Dan" });
     expect(u.status).toBe(201);
-    const t = await s.call(s.adminToken, "POST", "/v1/users/dan@example.org/tokens", { label: "Dan's agent", kind: "agent" });
+    const t = await s.call(s.adminToken, "POST", "/v1/admin/users/dan@example.org/tokens", { label: "Dan's agent", kind: "agent" });
     expect(t.status).toBe(201);
     const me = await s.call(t.data.token, "GET", "/v1/me");
     expect(me.data.credential).toMatchObject({ type: "token", kind: "agent", label: "Dan's agent" });

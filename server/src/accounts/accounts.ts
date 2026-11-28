@@ -6,6 +6,7 @@
 
 import type { AccountStatus, InvitationResult, LinkInfo, UserSummary } from "@fontego/core";
 import type { Config } from "../config.ts";
+import type { Settings } from "../settings/settings.ts";
 import { ApiError, notFound } from "../errors.ts";
 import type { Principal } from "../identity.ts";
 import type { Mailer } from "../mail/mailer.ts";
@@ -28,6 +29,7 @@ export class Accounts {
 
   constructor(
     private readonly config: Config,
+    private readonly settings: Settings,
     private readonly users: Users,
     private readonly tokens: Tokens,
     private readonly sessions: Sessions,
@@ -41,12 +43,21 @@ export class Accounts {
     return this.links.pending(u.id) ? "invited" : "no-password";
   }
 
-  summary(u: UserRow): UserSummary {
-    return { id: u.id, email: u.email, name: u.name, isAdmin: u.is_admin === 1, disabled: u.disabled === 1, status: this.status(u) };
+  summary(u: UserRow, lastActiveAt?: string | null): UserSummary {
+    return {
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      isAdmin: u.is_admin === 1,
+      disabled: u.disabled === 1,
+      status: this.status(u),
+      ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
+    };
   }
 
-  list(): UserSummary[] {
-    return this.users.list().map((u) => this.summary(u));
+  /** Everyone, with when each last used the API. */
+  list(lastActive: Map<number, string> = new Map()): UserSummary[] {
+    return this.users.list().map((u) => this.summary(u, lastActive.get(u.id) ?? null));
   }
 
   private user(email: string): UserRow {
@@ -79,7 +90,7 @@ export class Accounts {
     const { token, expiresAt } = this.links.create(u.id, "invite", by.user.id);
     const link = linkUrl(this.config.publicUrl, token);
     const inviter = by.user.name || by.user.email;
-    const delivery = await this.mailer.send(invitationMail({ instance: this.config.displayName, to: u.email, link, inviter, expiresAt }));
+    const delivery = await this.mailer.send(invitationMail({ instance: this.settings.displayName(), to: u.email, link, inviter, expiresAt }));
     return { user: this.summary(this.users.byId(u.id)!), expiresAt, delivery };
   }
 
@@ -98,7 +109,7 @@ export class Accounts {
     const row = this.links.find(token);
     const u = row ? this.users.byId(row.user_id) : null;
     if (!row || !u || u.disabled) throw invalidLink();
-    return { purpose: row.purpose, email: u.email, name: u.name, expiresAt: row.expires_at, instance: this.config.displayName };
+    return { purpose: row.purpose, email: u.email, name: u.name, expiresAt: row.expires_at, instance: this.settings.displayName() };
   }
 
   /** Sets the password a link was for, and spends the link. Returns who it was. */
@@ -113,7 +124,7 @@ export class Accounts {
     this.links.revokeAll(u.id);
     if (row.purpose === "reset") {
       this.sessions.revokeAll(u.id, "the password was changed");
-      void this.mailer.send(passwordChangedMail({ instance: this.config.displayName, to: u.email }), { hold: false });
+      void this.mailer.send(passwordChangedMail({ instance: this.settings.displayName(), to: u.email }), { hold: false });
     }
     return u.id;
   }
@@ -148,7 +159,7 @@ export class Accounts {
     const u = this.users.byEmail(email);
     if (!u || u.disabled) return;
     const { token, expiresAt } = this.links.create(u.id, "reset");
-    await this.mailer.send(resetMail({ instance: this.config.displayName, to: u.email, link: linkUrl(this.config.publicUrl, token), expiresAt }));
+    await this.mailer.send(resetMail({ instance: this.settings.displayName(), to: u.email, link: linkUrl(this.config.publicUrl, token), expiresAt }));
   }
 
   // --- disabling ---
@@ -165,6 +176,37 @@ export class Accounts {
     this.tokens.revokeAll(u.id);
     this.links.revokeAll(u.id);
     return this.summary(this.users.byId(u.id)!);
+  }
+
+  /** Mails someone a link to set a new password, or holds it for the admin to pass on. */
+  async sendReset(email: string, by: Principal): Promise<InvitationResult> {
+    const u = this.user(email);
+    if (u.disabled) throw new ApiError(409, "disabled", `${email} is disabled.`, `Enable it first: fontego admin users enable ${email}`);
+    const { token, expiresAt } = this.links.create(u.id, "reset", by.user.id);
+    const delivery = await this.mailer.send(resetMail({ instance: this.settings.displayName(), to: u.email, link: linkUrl(this.config.publicUrl, token), expiresAt }));
+    return { user: this.summary(this.users.byId(u.id)!), expiresAt, delivery };
+  }
+
+  /** Makes someone a server admin, or not. The server always keeps one who can sign in. */
+  setAdmin(email: string, admin: boolean): UserSummary {
+    const u = this.user(email);
+    if (!admin && u.is_admin && !u.disabled && this.users.countActiveAdmins() <= 1) {
+      throw new ApiError(409, "last_admin", `${email} is the only server admin left.`, "Make someone else a server admin first.");
+    }
+    this.users.setAdmin(u.id, admin);
+    return this.summary(this.users.byId(u.id)!);
+  }
+
+  /** Deletes an account at once: its sessions, tokens and memberships too. What it wrote stays in the history. */
+  remove(email: string, by: Principal): { removed: string } {
+    const u = this.user(email);
+    if (u.id === by.user.id) throw new ApiError(409, "self", "You can't remove your own account.", "Ask another server admin.");
+    if (u.is_admin && !u.disabled && this.users.countActiveAdmins() <= 1) {
+      throw new ApiError(409, "last_admin", `${email} is the only server admin left.`, "Make someone else a server admin first.");
+    }
+    this.sessions.revokeAll(u.id, "the account was removed");
+    this.users.remove(u.id);
+    return { removed: u.email };
   }
 
   enable(email: string): UserSummary {

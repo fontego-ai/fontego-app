@@ -51,6 +51,10 @@ export class GitDiskStore implements RepoStore {
     await git(["config", "core.logAllRefUpdates", "always"], { gitDir: this.dir(ws) });
   }
 
+  async remove(ws: string): Promise<void> {
+    await rm(this.dir(ws), { recursive: true, force: true });
+  }
+
   async exists(ws: string): Promise<boolean> {
     try {
       return (await stat(join(this.dir(ws), "HEAD"))).isFile();

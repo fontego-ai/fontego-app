@@ -34,6 +34,15 @@ export class Tokens {
       .all(userId) as Array<{ id: number; label: string; kind: string; created_at: string; last_used_at: string | null; revoked_at: string | null }>;
   }
 
+  /** Tokens that still work, of everyone or of one person, newest first. */
+  listActive(userId?: number) {
+    return (
+      userId === undefined
+        ? this.db.query("SELECT id, user_id, label, kind, created_at, last_used_at FROM tokens WHERE revoked_at IS NULL ORDER BY id DESC").all()
+        : this.db.query("SELECT id, user_id, label, kind, created_at, last_used_at FROM tokens WHERE revoked_at IS NULL AND user_id = ? ORDER BY id DESC").all(userId)
+    ) as Array<{ id: number; user_id: number; label: string; kind: "person" | "agent"; created_at: string; last_used_at: string | null }>;
+  }
+
   /** Who a token belongs to, if it is valid; also notes that it was used. */
   principal(token: string): Principal | null {
     const row = this.db

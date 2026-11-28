@@ -2,7 +2,7 @@
 // author says.
 
 import type { Database } from "bun:sqlite";
-import type { Credential } from "@fontego/core";
+import type { AccessEntry, ChangeEntry, Credential } from "@fontego/core";
 import { now } from "../db/database.ts";
 
 /** Enough of a credential to say which one it was */
@@ -29,4 +29,78 @@ export class Audit {
       .query("INSERT INTO access_log (at, user_id, token_id, session_id, agent, method, route, workspace, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(now(), a.userId ?? null, ...ids(a.by), a.agent ?? null, a.method, a.route, a.workspace ?? null, a.status);
   }
+
+  /** When each person last used the API. */
+  lastActive(): Map<number, string> {
+    const rows = this.db.query("SELECT user_id, MAX(at) AS at FROM access_log WHERE user_id IS NOT NULL GROUP BY user_id").all() as Array<{ user_id: number; at: string }>;
+    return new Map(rows.map((r) => [r.user_id, r.at]));
+  }
+
+  /** API calls, newest first, maybe of one person or workspace, or since a moment. */
+  accesses(f: { userId?: number; workspace?: string; since?: string; limit: number }): AccessEntry[] {
+    const where: string[] = [];
+    const args: Array<string | number> = [];
+    if (f.userId !== undefined) (where.push("a.user_id = ?"), args.push(f.userId));
+    if (f.workspace) (where.push("a.workspace = ?"), args.push(f.workspace));
+    if (f.since) (where.push("a.at >= ?"), args.push(f.since));
+    const rows = this.db
+      .query(
+        `SELECT a.at, u.email, a.method, a.route, a.workspace, a.status, a.agent,
+                s.kind AS s_kind, s.label AS s_label, t.kind AS t_kind, t.label AS t_label
+         FROM access_log a
+         LEFT JOIN users u ON u.id = a.user_id
+         LEFT JOIN sessions s ON s.id = a.session_id
+         LEFT JOIN tokens t ON t.id = a.token_id
+         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY a.id DESC LIMIT ?`,
+      )
+      .all(...args, f.limit) as Array<Record<string, string | number | null>>;
+    return rows.map((r) => ({
+      at: r.at as string,
+      user: (r.email as string | null) ?? null,
+      credential: describe(r),
+      agent: (r.agent as string | null) ?? null,
+      method: r.method as string,
+      route: r.route as string,
+      workspace: (r.workspace as string | null) ?? null,
+      status: r.status as number,
+    }));
+  }
+
+  /** Commits, newest first, with who wrote them and how they had signed in. */
+  changes(f: { userId?: number; workspace?: string; limit: number }): ChangeEntry[] {
+    const where: string[] = [];
+    const args: Array<string | number> = [];
+    if (f.userId !== undefined) (where.push("c.user_id = ?"), args.push(f.userId));
+    if (f.workspace) (where.push("c.workspace = ?"), args.push(f.workspace));
+    const rows = this.db
+      .query(
+        `SELECT c.created_at AS at, c.workspace, c.commit_id, u.email, c.agent, c.client, c.paths,
+                s.kind AS s_kind, s.label AS s_label, t.kind AS t_kind, t.label AS t_label
+         FROM changes c
+         LEFT JOIN users u ON u.id = c.user_id
+         LEFT JOIN sessions s ON s.id = c.session_id
+         LEFT JOIN tokens t ON t.id = c.token_id
+         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY c.id DESC LIMIT ?`,
+      )
+      .all(...args, f.limit) as Array<Record<string, string | number | null>>;
+    return rows.map((r) => ({
+      at: r.at as string,
+      workspace: r.workspace as string,
+      commit: r.commit_id as string,
+      user: (r.email as string | null) ?? null,
+      credential: describe(r),
+      agent: (r.agent as string | null) ?? null,
+      client: r.client as string,
+      files: (JSON.parse(r.paths as string) as unknown[]).length,
+    }));
+  }
+}
+
+/** "cli joel-laptop", "web Firefox on Linux" or "token ci (agent)", from the joined columns. */
+function describe(r: Record<string, string | number | null>): string | null {
+  if (r.s_kind) return `${r.s_kind} ${r.s_label ?? ""}`.trim();
+  if (r.t_kind) return `token ${r.t_label || "unnamed"} (${r.t_kind})`;
+  return null;
 }

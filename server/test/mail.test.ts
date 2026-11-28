@@ -73,20 +73,20 @@ describe("SMTP through Nodemailer", () => {
   });
 
   test("a test message reaches the SMTP server, from the configured sender", async () => {
-    const r = await s.call(s.adminToken, "POST", "/v1/mail/test", { to: "ana@example.org" });
+    const r = await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "ana@example.org" });
     expect(r.data).toEqual({ status: "sent" });
     const m = smtp.received.at(-1)!;
     expect(m.from).toBe("no-reply@example.org");
     expect(m.to).toEqual(["ana@example.org"]);
     expect(m.data).toContain("Subject: Test message from Fontego");
-    expect((await s.call(s.adminToken, "GET", "/v1/mail")).data).toMatchObject({ transport: "smtp", host: "127.0.0.1", port: smtp.port, source: "config" });
-    expect((await s.call(s.adminToken, "GET", "/v1/mail/outbox")).data.messages).toEqual([]);
+    expect((await s.call(s.adminToken, "GET", "/v1/admin/mail")).data).toMatchObject({ transport: "smtp", host: "127.0.0.1", port: smtp.port, source: "the environment" });
+    expect((await s.call(s.adminToken, "GET", "/v1/admin/mail/outbox")).data.messages).toEqual([]);
   });
 
   test("only server admins see or test the mail", async () => {
     const ana = s.person("ana@example.org");
-    expect((await s.call(ana.token, "GET", "/v1/mail")).status).toBe(403);
-    expect((await s.call(ana.token, "POST", "/v1/mail/test", { to: "ana@example.org" })).status).toBe(403);
+    expect((await s.call(ana.token, "GET", "/v1/admin/mail")).status).toBe(403);
+    expect((await s.call(ana.token, "POST", "/v1/admin/mail/test", { to: "ana@example.org" })).status).toBe(403);
   });
 });
 
@@ -99,10 +99,10 @@ describe("when SMTP fails", () => {
   afterAll(() => s.stop());
 
   test("the message waits in the outbox, with the reason", async () => {
-    const r = await s.call(s.adminToken, "POST", "/v1/mail/test", { to: "bea@example.org" });
+    const r = await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "bea@example.org" });
     expect(r.data.status).toBe("held");
     expect(r.data.reason).toContain("sending failed");
-    const held = (await s.call(s.adminToken, "GET", "/v1/mail/outbox")).data.messages;
+    const held = (await s.call(s.adminToken, "GET", "/v1/admin/mail/outbox")).data.messages;
     expect(held[0]).toMatchObject({ to: "bea@example.org", kind: "test" });
   });
 });
@@ -115,8 +115,8 @@ describe("without SMTP", () => {
   afterAll(() => s.stop());
 
   test("nothing goes out: the server says so, and the test message waits", async () => {
-    expect((await s.call(s.adminToken, "GET", "/v1/mail")).data).toMatchObject({ transport: "none", host: null, source: "config" });
-    const r = await s.call(s.adminToken, "POST", "/v1/mail/test", { to: "admin@example.org" });
+    expect((await s.call(s.adminToken, "GET", "/v1/admin/mail")).data).toMatchObject({ transport: "none", host: null, source: "nothing is set" });
+    const r = await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "admin@example.org" });
     expect(r.data).toEqual({ status: "held", reason: "no SMTP is configured" });
   });
 });

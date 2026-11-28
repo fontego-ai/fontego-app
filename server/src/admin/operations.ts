@@ -1,0 +1,437 @@
+// What only server admins see and do, beyond inviting people (accounts/) and mail (mail/): everyone's sessions and
+// tokens, every workspace, the activity, and the weightier changes to someone's account. The web app's admin pages
+// call these same operations, and each has its fontego admin command.
+
+import { AuditQuery, ByUserQuery, ConfirmBody, DeleteWorkspaceBody, type AdminSession, type AdminToken, type AdminWorkspace, type CommandOutput } from "@fontego/core";
+import { invitationOutput } from "../accounts/operations.ts";
+import type { Context } from "../context.ts";
+import { ApiError, badRequest, notFound } from "../errors.ts";
+import { operation } from "../http/operation.ts";
+import { workspaceInfo, type WorkspaceRow } from "../workspaces/workspaces.ts";
+
+const EMAIL = { name: "EMAIL", to: "path.email" } as const;
+const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's" } as const;
+const GROUP = "Server admin";
+
+/** The person a ?user= filter names; 404 if nobody has that address. */
+function userFilter(ctx: Context, email: string | undefined): number | undefined {
+  if (!email) return undefined;
+  const u = ctx.users.byEmail(email);
+  if (!u) throw notFound(`No user ${email}.`, "List them with `fontego admin users`.");
+  return u.id;
+}
+
+/** Any workspace, archived or not; 404 if there is none. */
+function anyWorkspace(ctx: Context, slug: string): WorkspaceRow {
+  const row = ctx.workspaces.get(slug);
+  if (!row) throw notFound(`No workspace "${slug}".`, "List them with `fontego admin workspaces`.");
+  return row;
+}
+
+const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
+
+const limitOf = (raw: string | undefined, fallback: number) => Math.min(Math.max(Number(raw ?? fallback) || fallback, 1), 1000);
+
+const person = (ctx: Context, id: number) => {
+  const u = ctx.users.byId(id);
+  return { email: u?.email ?? "(removed)", name: u?.name ?? "" };
+};
+
+const sessionsTable: CommandOutput = {
+  kind: "table",
+  rows: "sessions",
+  columns: [
+    { header: "ID", value: "{id}" },
+    { header: "PERSON", value: "{user.email}" },
+    { header: "KIND", value: "{kind}" },
+    { header: "BROWSER OR MACHINE", value: "{label}" },
+    { header: "LAST USED", value: "{lastUsedAt|datetime}" },
+    { header: "ENDS", value: "{expiresAt|date}" },
+  ],
+  empty: "(no open sessions)",
+};
+
+export const adminOperations = [
+  // --- people ---
+
+  operation({
+    method: "DELETE",
+    path: "/admin/users/{email}",
+    summary: "Delete an account at once, with its sessions, tokens and memberships; what it wrote stays in the history",
+    access: "serverAdmin",
+    body: ConfirmBody,
+    cli: {
+      command: {
+        name: "admin users remove",
+        summary: "Delete an account at once (its history stays); needs --yes",
+        group: GROUP,
+        admin: true,
+        args: [EMAIL],
+        flags: [{ name: "yes", type: "boolean", to: "body.confirm", description: "Yes, delete it: this can't be undone" }],
+        output: { kind: "message", text: "{removed} no longer has an account here." },
+      },
+    },
+    handler: ({ ctx, me, params }) => ctx.accounts.remove(params.email, me),
+  }),
+
+  operation({
+    method: "PUT",
+    path: "/admin/users/{email}/admin",
+    summary: "Make someone a server admin",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin users grant-admin",
+        summary: "Make someone a server admin",
+        group: GROUP,
+        admin: true,
+        args: [EMAIL],
+        output: { kind: "message", text: "{email} is a server admin." },
+      },
+    },
+    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.email, true),
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/users/{email}/admin",
+    summary: "Stop someone being a server admin; the server always keeps one",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin users revoke-admin",
+        summary: "Stop someone being a server admin",
+        group: GROUP,
+        admin: true,
+        args: [EMAIL],
+        output: { kind: "message", text: "{email} is no longer a server admin." },
+      },
+    },
+    handler: ({ ctx, params }) => ctx.accounts.setAdmin(params.email, false),
+  }),
+
+  operation({
+    method: "POST",
+    path: "/admin/users/{email}/password-reset",
+    summary: "Send someone a link to set a new password (or get it to pass on, without mail)",
+    access: "serverAdmin",
+    status: 201,
+    cli: {
+      command: {
+        name: "admin users reset-password",
+        summary: "Send someone a link to set a new password",
+        group: GROUP,
+        admin: true,
+        args: [EMAIL],
+        output: invitationOutput,
+      },
+    },
+    handler: ({ ctx, me, params }) => ctx.accounts.sendReset(params.email, me),
+  }),
+
+  // --- sessions and tokens ---
+
+  operation({
+    method: "GET",
+    path: "/admin/sessions",
+    summary: "Open sessions (browsers and CLIs) of everyone, or of one person",
+    access: "serverAdmin",
+    query: ByUserQuery,
+    cli: {
+      command: {
+        name: "admin sessions",
+        summary: "Open sessions of everyone (browsers and CLIs)",
+        group: GROUP,
+        admin: true,
+        flags: [USER_FLAG],
+        output: sessionsTable,
+      },
+    },
+    handler: ({ ctx, query }): { sessions: AdminSession[] } => ({
+      sessions: ctx.sessions.list({ userId: userFilter(ctx, query.user) }).map((s) => ({
+        id: s.id,
+        user: person(ctx, s.user_id),
+        kind: s.kind,
+        label: s.label,
+        createdAt: s.created_at,
+        lastUsedAt: s.last_used_at,
+        expiresAt: ctx.sessions.endsAt(s).toISOString(),
+      })),
+    }),
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/sessions/{id}",
+    summary: "Close someone's session at once",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin sessions close",
+        summary: "Close someone's session at once",
+        group: GROUP,
+        admin: true,
+        args: [{ name: "ID", to: "path.id", description: "From fontego admin sessions" }],
+        output: { kind: "message", text: "Session {$ID} closed." },
+      },
+    },
+    handler: ({ ctx, params }) => {
+      const s = ctx.sessions.get(Number(params.id));
+      if (!s || !ctx.sessions.isActive(s)) throw notFound(`No open session ${params.id}.`, "List them with `fontego admin sessions`.");
+      ctx.sessions.revoke(s.id, "closed by a server admin");
+      return { ok: true };
+    },
+  }),
+
+  operation({
+    method: "GET",
+    path: "/admin/tokens",
+    summary: "Tokens that still work, of everyone or of one person (they don't expire)",
+    access: "serverAdmin",
+    query: ByUserQuery,
+    cli: {
+      command: {
+        name: "admin tokens",
+        summary: "Tokens that still work, of everyone",
+        group: GROUP,
+        admin: true,
+        flags: [USER_FLAG],
+        output: {
+          kind: "table",
+          rows: "tokens",
+          columns: [
+            { header: "ID", value: "{id}" },
+            { header: "PERSON", value: "{user.email}" },
+            { header: "KIND", value: "{kind}" },
+            { header: "LABEL", value: "{label|dash}" },
+            { header: "CREATED", value: "{createdAt|date}" },
+            { header: "LAST USED", value: "{lastUsedAt|datetime|dash}" },
+          ],
+          empty: "(no tokens)",
+        },
+      },
+    },
+    handler: ({ ctx, query }): { tokens: AdminToken[] } => ({
+      tokens: ctx.tokens.listActive(userFilter(ctx, query.user)).map((t) => ({
+        id: t.id,
+        user: person(ctx, t.user_id),
+        kind: t.kind,
+        label: t.label,
+        createdAt: t.created_at,
+        lastUsedAt: t.last_used_at,
+      })),
+    }),
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/tokens/{id}",
+    summary: "Revoke a token at once",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin tokens revoke",
+        summary: "Revoke a token at once",
+        group: GROUP,
+        admin: true,
+        args: [{ name: "ID", to: "path.id", description: "From fontego admin tokens" }],
+        output: { kind: "message", text: "Token {$ID} revoked." },
+      },
+    },
+    handler: ({ ctx, params }) => {
+      const id = Number(params.id);
+      if (!ctx.tokens.listActive().some((t) => t.id === id)) throw notFound(`No working token ${params.id}.`, "List them with `fontego admin tokens`.");
+      ctx.tokens.revoke(id);
+      return { ok: true };
+    },
+  }),
+
+  // --- workspaces and activity ---
+
+  operation({
+    method: "GET",
+    path: "/admin/workspaces",
+    summary: "Every workspace, also those you're not a member of and the archived ones, with how many members each has",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin workspaces",
+        summary: "Every workspace, with its members and last change",
+        group: GROUP,
+        admin: true,
+        output: {
+          kind: "table",
+          rows: "workspaces",
+          columns: [
+            { header: "WORKSPACE", value: "{slug}" },
+            { header: "MEMBERS", value: "{members}" },
+            { header: "CATEGORY", value: "{category|dash}" },
+            { header: "LAST CHANGE", value: "{updatedAt|datetime|dash}" },
+            { header: "ARCHIVED", value: "{archivedAt|date|dash}" },
+            { header: "NAME", value: "{name}" },
+          ],
+          empty: "(no workspaces yet)",
+        },
+      },
+    },
+    handler: async ({ ctx }): Promise<{ workspaces: AdminWorkspace[] }> => {
+      const out: AdminWorkspace[] = [];
+      for (const w of ctx.workspaces.listAll()) out.push({ ...(await workspaceInfo(ctx.repos, w, "admin")), members: ctx.workspaces.members(w.id).length });
+      return { workspaces: out };
+    },
+  }),
+
+  operation({
+    method: "PUT",
+    path: "/admin/workspaces/{workspace}/archived",
+    summary: "Archive a workspace: it leaves everyone's lists and can be read, not changed, until it is brought back",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin workspaces archive",
+        summary: "Archive a workspace: hidden and read-only, until brought back",
+        group: GROUP,
+        admin: true,
+        args: [WORKSPACE],
+        output: { kind: "message", text: "Workspace {slug} archived: hidden from lists and read-only. Bring it back with fontego admin workspaces unarchive {slug}." },
+      },
+    },
+    handler: async ({ ctx, params }) => {
+      const row = anyWorkspace(ctx, params.workspace);
+      if (!row.archived) ctx.workspaces.setArchived(row.id, true);
+      return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
+    },
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/workspaces/{workspace}/archived",
+    summary: "Bring an archived workspace back, as it was",
+    access: "serverAdmin",
+    cli: {
+      command: {
+        name: "admin workspaces unarchive",
+        summary: "Bring an archived workspace back",
+        group: GROUP,
+        admin: true,
+        args: [WORKSPACE],
+        output: { kind: "message", text: "Workspace {slug} is back." },
+      },
+    },
+    handler: async ({ ctx, params }) => {
+      const row = anyWorkspace(ctx, params.workspace);
+      if (row.archived) ctx.workspaces.setArchived(row.id, false);
+      return workspaceInfo(ctx.repos, ctx.workspaces.get(row.slug)!, "admin");
+    },
+  }),
+
+  operation({
+    method: "DELETE",
+    path: "/admin/workspaces/{workspace}",
+    summary: "Delete an archived workspace for good: its files, its history and its members. Its id, typed again, confirms it",
+    access: "serverAdmin",
+    body: DeleteWorkspaceBody,
+    cli: {
+      command: {
+        name: "admin workspaces delete",
+        summary: "Delete an archived workspace for good, files and history",
+        group: GROUP,
+        admin: true,
+        args: [WORKSPACE],
+        flags: [{ name: "confirm", type: "string", to: "body.confirm", value: "WORKSPACE", description: "Its id again: this can't be undone" }],
+        output: { kind: "message", text: "Workspace {deleted} deleted for good." },
+      },
+    },
+    handler: async ({ ctx, params, body }) => {
+      const row = anyWorkspace(ctx, params.workspace);
+      if (!row.archived) {
+        throw new ApiError(409, "not_archived", `Workspace "${row.slug}" is not archived.`, `Only archived workspaces can be deleted: \`fontego admin workspaces archive ${row.slug}\` first.`);
+      }
+      if (body.confirm !== row.slug) {
+        throw badRequest("confirm", `Deleting "${row.slug}" can't be undone: type its id to confirm.`, `fontego admin workspaces delete ${row.slug} --confirm ${row.slug}`);
+      }
+      // After any write still in flight; the repository goes first, so a failure leaves the workspace archived, to try
+      // again, rather than a name taken by a folder nobody can reach.
+      await ctx.queue.run(row.slug, async () => {
+        await ctx.repos.remove(row.slug);
+        ctx.workspaces.remove(row.id);
+      });
+      return { deleted: row.slug };
+    },
+  }),
+
+  operation({
+    method: "GET",
+    path: "/admin/audit",
+    summary: "The access log, newest first: who called what, how they signed in, from which agent",
+    access: "serverAdmin",
+    query: AuditQuery,
+    cli: {
+      command: {
+        name: "admin audit",
+        summary: "Who did what: the access log, newest first",
+        group: GROUP,
+        admin: true,
+        flags: [
+          USER_FLAG,
+          { name: "workspace", type: "string", to: "query.workspace", value: "WORKSPACE", description: "Only in this workspace" },
+          { name: "since", type: "string", to: "query.since", value: "DATE", description: "From this moment on (2026-11-17, or with the time)" },
+          { name: "limit", type: "number", to: "query.limit", value: "N", default: 50, description: "How many (default 50)" },
+        ],
+        output: {
+          kind: "table",
+          rows: "entries",
+          columns: [
+            { header: "WHEN", value: "{at|datetime}" },
+            { header: "WHO", value: "{user|dash}" },
+            { header: "HOW", value: "{credential|dash}{agent|if: · }{agent}" },
+            { header: "CALL", value: "{method} {route}" },
+            { header: "WORKSPACE", value: "{workspace|dash}" },
+            { header: "STATUS", value: "{status}" },
+          ],
+          empty: "(nothing yet)",
+        },
+      },
+    },
+    handler: ({ ctx, query }) => ({
+      entries: ctx.audit.accesses({ userId: userFilter(ctx, query.user), workspace: query.workspace, since: query.since, limit: limitOf(query.limit, 100) }),
+    }),
+  }),
+
+  operation({
+    method: "GET",
+    path: "/admin/audit/changes",
+    summary: "The change log, newest first: who wrote each commit, how they had signed in, from which agent",
+    access: "serverAdmin",
+    query: AuditQuery,
+    cli: {
+      command: {
+        name: "admin audit changes",
+        summary: "Who wrote each commit, newest first",
+        group: GROUP,
+        admin: true,
+        flags: [
+          USER_FLAG,
+          { name: "workspace", type: "string", to: "query.workspace", value: "WORKSPACE", description: "Only in this workspace" },
+          { name: "limit", type: "number", to: "query.limit", value: "N", default: 50, description: "How many (default 50)" },
+        ],
+        output: {
+          kind: "table",
+          rows: "changes",
+          columns: [
+            { header: "WHEN", value: "{at|datetime}" },
+            { header: "WORKSPACE", value: "{workspace}" },
+            { header: "COMMIT", value: "{commit|short}" },
+            { header: "WHO", value: "{user|dash}" },
+            { header: "HOW", value: "{credential|dash}{agent|if: · }{agent}" },
+            { header: "FILES", value: "{files}" },
+          ],
+          empty: "(no changes yet)",
+        },
+      },
+    },
+    handler: ({ ctx, query }) => ({
+      changes: ctx.audit.changes({ userId: userFilter(ctx, query.user), workspace: query.workspace, limit: limitOf(query.limit, 100) }),
+    }),
+  }),
+];

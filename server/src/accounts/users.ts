@@ -42,6 +42,15 @@ export class Users {
     this.db.query("UPDATE users SET name = ? WHERE id = ?").run(name, id);
   }
 
+  setAdmin(id: number, admin: boolean) {
+    this.db.query("UPDATE users SET is_admin = ? WHERE id = ?").run(admin ? 1 : 0, id);
+  }
+
+  /** Deletes the account: its sessions, tokens, links and memberships go with it. The history keeps the name. */
+  remove(id: number) {
+    this.db.query("DELETE FROM users WHERE id = ?").run(id);
+  }
+
   setDisabled(id: number, disabled: boolean) {
     this.db.query("UPDATE users SET disabled = ? WHERE id = ?").run(disabled ? 1 : 0, id);
   }

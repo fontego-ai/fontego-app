@@ -16,13 +16,12 @@ import { createApi } from "./http/router.ts";
 import { LocalIdentity } from "./identity.ts";
 import { Mailer } from "./mail/mailer.ts";
 import { Outbox } from "./mail/outbox.ts";
-import { ConfigMailSettings } from "./mail/settings.ts";
 import type { TransportFactory } from "./mail/transport.ts";
-import { ROUTES } from "./routes.ts";
+import { OPERATIONS } from "./operations.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
 import { OAuth } from "./sessions/oauth.ts";
-import { ConfigPolicies } from "./sessions/policies.ts";
 import { Sessions } from "./sessions/sessions.ts";
+import { Settings } from "./settings/settings.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
 import { createWeb } from "./web.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
@@ -34,18 +33,20 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const users = new Users(db);
   const tokens = new Tokens(db);
   const outbox = new Outbox(db);
-  const mailer = new Mailer(new ConfigMailSettings(config.smtp), outbox, opts.transport);
-  const policies = new ConfigPolicies(config.sessions);
+  const settings = new Settings(db, config.pinned, users);
+  const mailer = new Mailer(settings.mail, outbox, opts.transport);
+  const policies = settings.policies;
   const sessions = new Sessions(db, policies);
   return {
     config,
+    settings,
     db,
     users,
     tokens,
     sessions,
     policies,
     oauth: new OAuth(db, sessions),
-    accounts: new Accounts(config, users, tokens, sessions, new Links(db), mailer),
+    accounts: new Accounts(config, settings, users, tokens, sessions, new Links(db), mailer),
     loginCodes: new LoginCodes(db),
     workspaces: new Workspaces(db),
     audit: new Audit(db),
@@ -59,8 +60,8 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
 }
 
 export function startServer(ctx: Context) {
-  const api = createApi(ctx, ROUTES);
-  const web = createWeb(ctx.config);
+  const api = createApi(ctx, OPERATIONS);
+  const web = createWeb(() => ctx.settings.displayName());
   return Bun.serve({
     hostname: ctx.config.host,
     port: ctx.config.port,

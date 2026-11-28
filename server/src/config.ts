@@ -1,11 +1,13 @@
-// Settings come from an optional TOML file (FONTEGO_CONFIG) and environment variables, which win.
-// Nothing here names a company or a domain: every deployment brings its own, and its own visible name too.
+// The server's config: an optional TOML file (FONTEGO_CONFIG) and environment variables, which win. It holds what
+// the server needs to start (address, data folder, storage...) and pins any of the settings an admin could otherwise
+// change while it runs (settings/): its visible name, mail, sessions.
+// Nothing here names a company or a domain: every deployment brings its own.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { SmtpSettings } from "./mail/settings.ts";
-import { DEFAULT_POLICIES, type SessionPolicies } from "./sessions/policies.ts";
 import { DEFAULT_POLICY, type Policy } from "./policy.ts";
+import { parseSetting, SETTINGS } from "./settings/definitions.ts";
+import type { Pinned } from "./settings/settings.ts";
 
 export interface Config {
   dataDir: string;
@@ -13,69 +15,57 @@ export interface Config {
   port: number;
   /** Public URL clients use, e.g. https://context.example.org (for messages and links) */
   publicUrl: string;
-  /** Name shown to people in the web app; each organization can put its own */
-  displayName: string;
   storage: { type: "disk" };
   identity: { type: "local" };
   policy: Policy;
-  /** Where mail goes out; null: no SMTP, and messages wait for an admin (mail/settings.ts) */
-  smtp: SmtpSettings | null;
-  /** How long browser and CLI sessions last (sessions/policies.ts) */
-  sessions: SessionPolicies;
+  /** Settings the config sets, which win over what an admin sets (settings/settings.ts) */
+  pinned: Record<string, Pinned>;
 }
 
 export const VERSION = "0.1.0";
-
-/** The project's name, shown when a deployment doesn't set its own displayName. */
-export const DEFAULT_DISPLAY_NAME = "Fontego";
 
 function fromToml(path: string | undefined): Record<string, unknown> {
   if (!path) return {};
   return Bun.TOML.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 }
 
-/**
- * SMTP from the [smtp] table of the config file or FONTEGO_SMTP_HOST, _PORT, _SECURE, _USER, _PASSWORD (or
- * _PASSWORD_FILE, for container secrets) and _FROM. No host means no SMTP.
- */
-function loadSmtp(env: Record<string, string | undefined>, file: Record<string, unknown>): SmtpSettings | null {
-  const table = (file.smtp ?? {}) as Record<string, unknown>;
-  const pick = (key: string, envKey: string): string | undefined => {
-    const v = env[envKey] ?? table[key];
-    return v === undefined || v === null || v === "" ? undefined : String(v);
-  };
-  const host = pick("host", "FONTEGO_SMTP_HOST");
-  if (!host) return null;
-  const port = Number(pick("port", "FONTEGO_SMTP_PORT") ?? 587);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`Invalid SMTP port: ${pick("port", "FONTEGO_SMTP_PORT")}`);
-  const from = pick("from", "FONTEGO_SMTP_FROM");
-  if (!from) throw new Error("An SMTP host needs a sender: set FONTEGO_SMTP_FROM (or from in [smtp]).");
-  const passwordFile = pick("passwordFile", "FONTEGO_SMTP_PASSWORD_FILE");
-  const password = passwordFile ? readFileSync(passwordFile, "utf8").trim() : pick("password", "FONTEGO_SMTP_PASSWORD");
-  const secure = pick("secure", "FONTEGO_SMTP_SECURE");
-  return { host, port, secure: secure === undefined ? port === 465 : secure === "true", user: pick("user", "FONTEGO_SMTP_USER"), password, from };
+/** A value in the config file: ["smtp", "host"] is host in its [smtp] table. */
+function dig(file: Record<string, unknown>, path: string[]): unknown {
+  let v: unknown = file;
+  for (const k of path) v = v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined;
+  return v;
 }
 
 /**
- * Session lifetimes from the [sessions.web] and [sessions.cli] tables of the config file (idleDays, maxDays) or
- * FONTEGO_SESSIONS_WEB_IDLE_DAYS, _WEB_MAX_DAYS, _CLI_IDLE_DAYS and _CLI_MAX_DAYS. Unset: 30 days unused, 90 at most.
+ * The settings the server's config pins (settings/definitions.ts lists them): a FONTEGO_* variable, or the config
+ * file. A pinned value wins over what an admin sets from the web or the CLI. FONTEGO_SMTP_PASSWORD_FILE (or
+ * passwordFile in [smtp]) pins the SMTP password from a file, for container secrets.
  */
-function loadSessions(env: Record<string, string | undefined>, file: Record<string, unknown>): SessionPolicies {
-  const table = (file.sessions ?? {}) as Record<string, Record<string, unknown> | undefined>;
-  const days = (kind: "web" | "cli", key: "idleDays" | "maxDays"): number => {
-    const envKey = `FONTEGO_SESSIONS_${kind.toUpperCase()}_${key === "idleDays" ? "IDLE" : "MAX"}_DAYS`;
-    const raw = env[envKey] ?? table[kind]?.[key];
-    if (raw === undefined || raw === "") return DEFAULT_POLICIES[kind][key];
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid ${envKey}: ${raw} (a number of days)`);
-    return n;
-  };
-  const policy = (kind: "web" | "cli") => {
-    const p = { idleDays: days(kind, "idleDays"), maxDays: days(kind, "maxDays") };
-    if (p.idleDays > p.maxDays) throw new Error(`Sessions (${kind}): idleDays can't be longer than maxDays.`);
-    return p;
-  };
-  return { web: policy("web"), cli: policy("cli") };
+function loadPinned(env: Record<string, string | undefined>, file: Record<string, unknown>): Record<string, Pinned> {
+  const out: Record<string, Pinned> = {};
+  for (const def of SETTINGS) {
+    const fromEnv = env[def.env];
+    const fromFile = dig(file, def.file);
+    const [raw, from, by] =
+      fromEnv !== undefined && fromEnv !== ""
+        ? [fromEnv, "env" as const, def.env]
+        : fromFile !== undefined && fromFile !== null && fromFile !== ""
+          ? [fromFile, "file" as const, def.file.join(".")]
+          : [undefined, "file" as const, ""];
+    if (raw === undefined) continue;
+    try {
+      out[def.key] = { value: parseSetting(def, raw), from, by };
+    } catch (e) {
+      // Never print the value: it may be a password.
+      throw new Error(`Invalid ${from === "env" ? by : `${by} in the config file`}: ${(e as Error).message}.`);
+    }
+  }
+  const passwordFile = env.FONTEGO_SMTP_PASSWORD_FILE || dig(file, ["smtp", "passwordFile"]);
+  if (passwordFile) {
+    const password = readFileSync(String(passwordFile), "utf8").trim();
+    if (password) out["smtp.password"] = { value: password, from: env.FONTEGO_SMTP_PASSWORD_FILE ? "env" : "file", by: env.FONTEGO_SMTP_PASSWORD_FILE ? "FONTEGO_SMTP_PASSWORD_FILE" : "smtp.passwordFile" };
+  }
+  return out;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -101,11 +91,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port,
     // Listening on every interface (0.0.0.0, as in the container) is no address to open: localhost is.
     publicUrl: String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`),
-    displayName: String(pick("displayName", "FONTEGO_DISPLAY_NAME") || DEFAULT_DISPLAY_NAME),
     storage: { type: "disk" },
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },
-    smtp: loadSmtp(env, file),
-    sessions: loadSessions(env, file),
+    pinned: loadPinned(env, file),
   };
 }

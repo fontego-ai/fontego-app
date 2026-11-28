@@ -5,7 +5,7 @@ import { ChangeSetBody, type Credential, FileQuery, HistoryQuery, looksLikeText,
 import type { Context } from "../context.ts";
 import { badRequest, notFound } from "../errors.ts";
 import { json } from "../http/respond.ts";
-import { route } from "../http/route.ts";
+import { operation } from "../http/operation.ts";
 import { applyChangeSet } from "./changes.ts";
 import { sseStream } from "./events.ts";
 
@@ -48,8 +48,8 @@ async function revision(ctx: Context, slug: string, asked: string | undefined): 
   return r;
 }
 
-export const fileRoutes = [
-  route({
+export const fileOperations = [
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/tree",
     summary: "The files and folders in a folder (recursive=1 for everything below it)",
@@ -84,7 +84,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/files/{+path}",
     summary: "A file's content (meta=1 for its hash, mode and size instead; download=1 to save it)",
@@ -124,7 +124,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/history",
     summary: "Commits, newest first, of the workspace or of one path",
@@ -159,7 +159,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/sync",
     summary: "What changed since a commit, for keeping a copy in step (reset=true: take it as the full tree)",
@@ -182,7 +182,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/search",
     summary: "Find text in the workspace's files",
@@ -210,7 +210,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/workspaces/{workspace}/changes",
     summary: "Write: whole files plus the hash each edit started from; text changed on both sides is merged",
@@ -255,7 +255,7 @@ export const fileRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/events",
     summary: "Server-Sent Events: ready, then commit on every change",

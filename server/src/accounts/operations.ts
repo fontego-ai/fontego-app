@@ -2,24 +2,24 @@
 
 import { CreateTokenBody, CreateUserBody, InviteBody, PasswordResetBody, UseLinkBody, type CommandOutput } from "@fontego/core";
 import { ApiError, badRequest, notFound } from "../errors.ts";
-import { route } from "../http/route.ts";
-import { BROWSER_ONLY, openWebSession } from "../sessions/routes.ts";
+import { operation } from "../http/operation.ts";
+import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 
 const EMAIL_ARG = { name: "EMAIL", to: "path.email" } as const;
 
-/** What an admin sees after inviting: sent by mail, or the link to pass on. */
-const invitationOutput: CommandOutput = {
+/** What an admin sees after sending someone a link: sent by mail, or the link to pass on. */
+export const invitationOutput: CommandOutput = {
   kind: "record",
   lines: [
-    "Invitation for {user.email}, valid until {expiresAt|datetime} UTC.",
+    "Link for {user.email}, valid until {expiresAt|datetime} UTC.",
     "{delivery.status|map:sent=Sent by mail.}",
     "Not sent ({delivery.reason}). Pass them this link yourself:",
     "  {delivery.link}",
   ],
 };
 
-export const accountRoutes = [
-  route({
+export const accountOperations = [
+  operation({
     method: "GET",
     path: "/me",
     summary: "Who you are, and with which token",
@@ -38,7 +38,7 @@ export const accountRoutes = [
     handler: ({ me }) => ({ user: me.user, credential: me.credential }),
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/password-reset",
     summary: "Mail a link to set a new password; the answer is the same whether the address has an account or not",
@@ -61,7 +61,7 @@ export const accountRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/links/{token}",
     summary: "What a one-time link is for (set up an account, accept an invitation, reset a password)",
@@ -70,7 +70,7 @@ export const accountRoutes = [
     handler: ({ ctx, params }) => ctx.accounts.linkInfo(params.token),
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/links/{token}",
     summary: "Use a one-time link: set the password, spend the link and sign the browser in",
@@ -83,9 +83,9 @@ export const accountRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
-    path: "/users",
+    path: "/admin/users",
     summary: "Everyone with an account on this server, and whether they can sign in",
     access: "serverAdmin",
     cli: {
@@ -101,18 +101,19 @@ export const accountRoutes = [
             { header: "EMAIL", value: "{email}" },
             { header: "STATUS", value: "{status}" },
             { header: "ADMIN", value: "{isAdmin|map:true=yes}" },
+            { header: "LAST ACTIVE", value: "{lastActiveAt|datetime}" },
             { header: "NAME", value: "{name}" },
           ],
           empty: "(no users)",
         },
       },
     },
-    handler: ({ ctx }) => ({ users: ctx.accounts.list() }),
+    handler: ({ ctx }) => ({ users: ctx.accounts.list(ctx.audit.lastActive()) }),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users/invitations",
+    path: "/admin/users/invitations",
     summary: "Invite someone: creates their account and mails them a link to set their password (valid 7 days)",
     access: "serverAdmin",
     body: InviteBody,
@@ -134,9 +135,9 @@ export const accountRoutes = [
     handler: ({ ctx, me, body }) => ctx.accounts.invite(body.email, { name: body.name, admin: body.admin }, me),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users/{email}/invitation",
+    path: "/admin/users/{email}/invitation",
     summary: "Send a new invitation link to someone who hasn't set a password yet; the earlier one stops working",
     access: "serverAdmin",
     status: 201,
@@ -153,9 +154,9 @@ export const accountRoutes = [
     handler: ({ ctx, me, params }) => ctx.accounts.resend(params.email, me),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users/{email}/disable",
+    path: "/admin/users/{email}/disable",
     summary: "Stop someone from signing in, and close their sessions, CLI logins and agent tokens at once",
     access: "serverAdmin",
     cli: {
@@ -171,9 +172,9 @@ export const accountRoutes = [
     handler: ({ ctx, me, params }) => ctx.accounts.disable(params.email, me),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users/{email}/enable",
+    path: "/admin/users/{email}/enable",
     summary: "Let someone who was disabled sign in again",
     access: "serverAdmin",
     cli: {
@@ -189,9 +190,9 @@ export const accountRoutes = [
     handler: ({ ctx, params }) => ctx.accounts.enable(params.email),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users",
+    path: "/admin/users",
     summary: "Create an account without a password, for tokens only (to invite a person, use /users/invitations)",
     access: "serverAdmin",
     body: CreateUserBody,
@@ -220,9 +221,9 @@ export const accountRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/users/{email}/tokens",
+    path: "/admin/users/{email}/tokens",
     summary: "Create a token for someone, or for their agent",
     access: "serverAdmin",
     body: CreateTokenBody,

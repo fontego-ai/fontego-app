@@ -82,19 +82,22 @@ async function main() {
       checks.push({ check: "data folder", ok: true, detail: config.dataDir });
       const users = ctx.users.count();
       checks.push({ check: "admin", ok: users > 0, detail: users > 0 ? `${users} user(s)` : "no users yet: run fontego-server init EMAIL" });
+      const smtp = ctx.settings.mail.current();
+      const problem = ctx.settings.mail.problem();
+      checks.push({
+        check: "mail",
+        ok: !problem,
+        detail: smtp
+          ? `SMTP ${smtp.host}:${smtp.port}${smtp.secure ? " (TLS)" : ""} as ${smtp.from}, from ${ctx.settings.mail.source()}; try it with fontego admin mail test EMAIL`
+          : problem
+            ? `${problem} (fontego admin settings), or FONTEGO_SMTP_FROM`
+            : "no SMTP: invitations and resets wait in fontego admin mail outbox for an admin to pass on. Set it in the admin settings, or with FONTEGO_SMTP_HOST",
+      });
       ctx.db.close();
     } catch (e) {
       checks.push({ check: "data folder", ok: false, detail: (e as Error).message });
     }
     checks.push({ check: "listen", ok: true, detail: `${config.host}:${config.port} (public URL ${config.publicUrl})` });
-    const smtp = config.smtp;
-    checks.push({
-      check: "mail",
-      ok: true,
-      detail: smtp
-        ? `SMTP ${smtp.host}:${smtp.port}${smtp.secure ? " (TLS)" : ""} as ${smtp.from}; try it with fontego admin mail test EMAIL`
-        : "no SMTP (FONTEGO_SMTP_HOST): invitations and resets wait in fontego admin mail outbox for an admin to pass on",
-    });
     out({ ok: checks.every((c) => c.ok), checks }, checks.map((c) => `${c.ok ? "ok  " : "FAIL"} ${c.check}: ${c.detail}`).join("\n"));
     if (!checks.every((c) => c.ok)) process.exit(1);
     return;
@@ -106,6 +109,8 @@ async function main() {
     const server = startServer(ctx);
     console.log(`fontego-server ${VERSION} listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
     if (ctx.users.count() === 0) console.log("No users yet. Create the admin with: fontego-server init EMAIL");
+    const problem = ctx.settings.mail.problem();
+    if (problem) console.warn(`Mail: ${problem}. Until then, messages wait in fontego admin mail outbox.`);
     return;
   }
 
@@ -175,8 +180,8 @@ async function main() {
     return out({ slug: row.slug, name: row.name, category: row.category }, `Workspace ${row.slug} created.`);
   }
   if (cmd === "workspace" && sub === "list") {
-    const rows = ctx.workspaces.list();
-    return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}`).join("\n") || "(no workspaces)");
+    const rows = ctx.workspaces.listAll();
+    return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}${w.archived ? "  (archived)" : ""}`).join("\n") || "(no workspaces)");
   }
 
   if (cmd === "member" && (sub === "set" || sub === "remove")) {

@@ -1,13 +1,13 @@
 // Mail, for server admins: how it goes out, what is waiting to be passed on by hand, and a test message.
 
 import { MailTestBody } from "@fontego/core";
-import { route } from "../http/route.ts";
+import { operation } from "../http/operation.ts";
 import { testMail } from "./messages.ts";
 
-export const mailRoutes = [
-  route({
+export const mailOperations = [
+  operation({
     method: "GET",
-    path: "/mail",
+    path: "/admin/mail",
     summary: "How this server sends mail: through which SMTP, or not at all",
     access: "serverAdmin",
     cli: {
@@ -30,9 +30,9 @@ export const mailRoutes = [
     handler: ({ ctx }) => ctx.mailer.status(),
   }),
 
-  route({
+  operation({
     method: "GET",
-    path: "/mail/outbox",
+    path: "/admin/mail/outbox",
     summary: "Messages that couldn't go out (no SMTP, or sending failed), with the link to pass on by hand",
     access: "serverAdmin",
     cli: {
@@ -52,9 +52,9 @@ export const mailRoutes = [
     handler: ({ ctx }) => ({ messages: ctx.outbox.held() }),
   }),
 
-  route({
+  operation({
     method: "POST",
-    path: "/mail/test",
+    path: "/admin/mail/test",
     summary: "Send a test message, to check the SMTP settings",
     access: "serverAdmin",
     body: MailTestBody,
@@ -72,7 +72,7 @@ export const mailRoutes = [
       },
     },
     handler: async ({ ctx, body }) => {
-      const { status, reason } = await ctx.mailer.send(testMail({ instance: ctx.config.displayName, to: body.to }));
+      const { status, reason } = await ctx.mailer.send(testMail({ instance: ctx.settings.displayName(), to: body.to }));
       return { status, ...(reason ? { reason } : {}) };
     },
   }),

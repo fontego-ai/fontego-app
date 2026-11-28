@@ -24,7 +24,8 @@ export class Mailer {
 
   status(): MailStatus {
     const s = this.settings.current();
-    return { transport: s ? "smtp" : "none", host: s?.host ?? null, port: s?.port ?? null, from: s?.from ?? null, source: this.settings.kind };
+    const problem = this.settings.problem();
+    return { transport: s ? "smtp" : "none", host: s?.host ?? null, port: s?.port ?? null, from: s?.from ?? null, source: this.settings.source(), ...(problem ? { problem } : {}) };
   }
 
   /**
@@ -33,7 +34,7 @@ export class Mailer {
    */
   async send(message: Message, opts: { hold?: boolean } = {}): Promise<Delivery> {
     const settings = this.settings.current();
-    if (!settings) return this.hold(message, "no SMTP is configured", opts.hold);
+    if (!settings) return this.hold(message, this.settings.problem() ?? "no SMTP is configured", opts.hold);
     try {
       await this.transport(settings).send(message);
       this.outbox.record({ to: message.to, subject: message.subject, kind: message.kind, status: "sent" });

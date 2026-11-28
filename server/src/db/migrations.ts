@@ -160,4 +160,16 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE access_log ADD COLUMN agent TEXT;  -- the agent that ran the client, as the client says (fontego-agent header)
   ALTER TABLE changes ADD COLUMN agent TEXT;
   `,
+  `
+  CREATE TABLE settings (                        -- what server admins set from the web or the CLI; the config wins over it
+    key         TEXT PRIMARY KEY,                -- displayName, smtp.host, sessions.web.idleDays...
+    value       TEXT NOT NULL,                   -- JSON
+    updated_at  TEXT NOT NULL,
+    updated_by  INTEGER REFERENCES users(id) ON DELETE SET NULL
+  );
+  `,
+  `
+  ALTER TABLE workspaces ADD COLUMN archived_at TEXT;  -- when a server admin archived it (archived = 1)
+  UPDATE workspaces SET archived_at = created_at WHERE archived = 1;
+  `,
 ];

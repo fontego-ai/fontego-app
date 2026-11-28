@@ -1,6 +1,27 @@
 // Talks to /v1 with the browser session (an HttpOnly cookie). Changes carry the header the server asks for.
 
-import type { Commit, ErrorBody, InstanceInfo, LinkInfo, Me, Member, SearchHit, TreeResponse, WorkspaceInfo } from "../../core/src/types.ts";
+import type {
+  AccessEntry,
+  AdminSession,
+  AdminToken,
+  AdminWorkspace,
+  ChangeEntry,
+  Commit,
+  ErrorBody,
+  InstanceInfo,
+  InvitationResult,
+  LinkInfo,
+  MailStatus,
+  Me,
+  Member,
+  OutboxMessage,
+  SearchHit,
+  SettingEntry,
+  SettingValue,
+  TreeResponse,
+  UserSummary,
+  WorkspaceInfo,
+} from "../../core/src/types.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -57,6 +78,37 @@ export const api = {
   history: (ws: string, path?: string) =>
     call<{ commits: Commit[] }>("GET", `/v1/workspaces/${enc(ws)}/history?limit=50${path ? `&path=${enc(path)}` : ""}`).then((r) => r.commits),
   search: (ws: string, q: string) => call<{ hits: SearchHit[] }>("GET", `/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`).then((r) => r.hits),
+  /** Server admins only: the same routes `fontego admin ...` calls */
+  admin: {
+    users: () => call<{ users: UserSummary[] }>("GET", "/v1/admin/users").then((r) => r.users),
+    invite: (body: { email: string; name?: string; admin?: boolean }) => call<InvitationResult>("POST", "/v1/admin/users/invitations", body),
+    resend: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/invitation`),
+    sendReset: (email: string) => call<InvitationResult>("POST", `/v1/admin/users/${enc(email)}/password-reset`),
+    disable: (email: string) => call<UserSummary>("POST", `/v1/admin/users/${enc(email)}/disable`),
+    enable: (email: string) => call<UserSummary>("POST", `/v1/admin/users/${enc(email)}/enable`),
+    setAdmin: (email: string, admin: boolean) => call<UserSummary>(admin ? "PUT" : "DELETE", `/v1/admin/users/${enc(email)}/admin`),
+    remove: (email: string) => call<{ removed: string }>("DELETE", `/v1/admin/users/${enc(email)}`, { confirm: true }),
+    sessions: () => call<{ sessions: AdminSession[] }>("GET", "/v1/admin/sessions").then((r) => r.sessions),
+    closeSession: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/sessions/${id}`),
+    tokens: () => call<{ tokens: AdminToken[] }>("GET", "/v1/admin/tokens").then((r) => r.tokens),
+    revokeToken: (id: number) => call<{ ok: true }>("DELETE", `/v1/admin/tokens/${id}`),
+    workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
+    createWorkspace: (body: { slug: string; name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
+    editWorkspace: (slug: string, body: { name?: string; description?: string; category?: string }) => call<WorkspaceInfo>("PATCH", `/v1/workspaces/${enc(slug)}`, body),
+    setMember: (slug: string, email: string, role: string) => call<{ members: Member[] }>("PUT", `/v1/workspaces/${enc(slug)}/members/${enc(email)}`, { role }),
+    removeMember: (slug: string, email: string) => call<{ ok: true }>("DELETE", `/v1/workspaces/${enc(slug)}/members/${enc(email)}`),
+    archive: (slug: string) => call<WorkspaceInfo>("PUT", `/v1/admin/workspaces/${enc(slug)}/archived`),
+    unarchive: (slug: string) => call<WorkspaceInfo>("DELETE", `/v1/admin/workspaces/${enc(slug)}/archived`),
+    deleteWorkspace: (slug: string, confirm: string) => call<{ deleted: string }>("DELETE", `/v1/admin/workspaces/${enc(slug)}`, { confirm }),
+    settings: () => call<{ settings: SettingEntry[] }>("GET", "/v1/admin/settings").then((r) => r.settings),
+    setSetting: (key: string, value: SettingValue) => call<SettingEntry>("PUT", `/v1/admin/settings/${enc(key)}`, { value }),
+    resetSetting: (key: string) => call<SettingEntry>("DELETE", `/v1/admin/settings/${enc(key)}`),
+    mail: () => call<MailStatus>("GET", "/v1/admin/mail"),
+    outbox: () => call<{ messages: OutboxMessage[] }>("GET", "/v1/admin/mail/outbox").then((r) => r.messages),
+    mailTest: (to: string) => call<{ status: string; reason?: string }>("POST", "/v1/admin/mail/test", { to }),
+    audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
+    changes: (q: Record<string, string>) => call<{ changes: ChangeEntry[] }>("GET", `/v1/admin/audit/changes?${new URLSearchParams(q)}`).then((r) => r.changes),
+  },
   async file(ws: string, path: string): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
     const res = await fetch(fileUrl(ws, path), { credentials: "same-origin" });
     if (!res.ok) {

@@ -24,17 +24,27 @@ export function tempDir(prefix = "fontego-test-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+/** SMTP settings pinned through the environment, as an install would. */
+const smtpEnv = (s: SmtpSettings): Record<string, string> => ({
+  FONTEGO_SMTP_HOST: s.host,
+  FONTEGO_SMTP_PORT: String(s.port),
+  FONTEGO_SMTP_SECURE: String(s.secure),
+  FONTEGO_SMTP_FROM: s.from,
+  ...(s.user ? { FONTEGO_SMTP_USER: s.user } : {}),
+  ...(s.password ? { FONTEGO_SMTP_PASSWORD: s.password } : {}),
+});
+
 /**
  * `mail: true` gives the server an SMTP whose messages land in `sent` instead of going out; `smtp` sets real SMTP
- * settings (for a test SMTP server). Without either there is no SMTP, and mail waits in the outbox.
+ * settings (for a test SMTP server). Without either there is no SMTP, and mail waits in the outbox. `env` adds
+ * FONTEGO_* variables, which pin settings.
  */
-export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings } = {}): TestServer {
+export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env?: Record<string, string> } = {}): TestServer {
   const dir = tempDir();
-  const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1" });
+  const smtp = opts.smtp ?? (opts.mail ? { host: "smtp.example.org", port: 587, secure: false, from: "Fontego <no-reply@example.org>" } : null);
+  const config = loadConfig({ FONTEGO_DATA_DIR: dir, FONTEGO_PORT: "1", FONTEGO_HOST: "127.0.0.1", ...(smtp ? smtpEnv(smtp) : {}), ...opts.env });
   config.port = 0;
   const sent: OutgoingMail[] = [];
-  if (opts.mail) config.smtp = { host: "smtp.example.org", port: 587, secure: false, from: "Fontego <no-reply@example.org>" };
-  if (opts.smtp) config.smtp = opts.smtp;
   const ctx = buildContext(config, opts.mail ? { transport: () => ({ send: async (m) => void sent.push(m), close() {} }) } : {});
   const server = startServer(ctx);
   const admin = ctx.users.create("admin@example.org", "Admin", true);

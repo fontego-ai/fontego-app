@@ -1,4 +1,4 @@
-// Everything a route can use. Built once at start (server.ts) and passed to every handler.
+// Everything an operation can use. Built once at start (server.ts) and passed to every handler.
 
 import type { Database } from "bun:sqlite";
 import type { Accounts } from "./accounts/accounts.ts";
@@ -15,11 +15,14 @@ import type { LoginCodes } from "./sessions/login-codes.ts";
 import type { OAuth } from "./sessions/oauth.ts";
 import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
+import type { Settings } from "./settings/settings.ts";
 import type { RepoStore } from "./storage/types.ts";
 import type { Workspaces } from "./workspaces/workspaces.ts";
 
 export interface Context {
   config: Config;
+  /** The visible name, mail and session lifetimes: from the config, or as an admin set them */
+  settings: Settings;
   db: Database;
   users: Users;
   tokens: Tokens;

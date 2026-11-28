@@ -1,6 +1,5 @@
-// Where the server reads its SMTP settings from. The mailer asks on every message, so a source can change them while
-// the server runs. Today there is one: the config (the [smtp] table of the config file, or FONTEGO_SMTP_* variables).
-// Settings that an admin edits from the web or the CLI would be one more implementation of MailSettingsSource.
+// What the mailer reads on every message, so settings changed while the server runs apply to the next one. The
+// instance's settings (settings/settings.ts) provide it: from the server's config, or from what an admin set.
 
 export interface SmtpSettings {
   host: string;
@@ -14,18 +13,10 @@ export interface SmtpSettings {
 }
 
 export interface MailSettingsSource {
-  /** Where the settings come from, shown to admins: "config" */
-  readonly kind: string;
   /** The settings now, or null when there is no SMTP */
   current(): SmtpSettings | null;
-}
-
-export class ConfigMailSettings implements MailSettingsSource {
-  readonly kind = "config";
-
-  constructor(private readonly smtp: SmtpSettings | null) {}
-
-  current(): SmtpSettings | null {
-    return this.smtp;
-  }
+  /** Why there is no SMTP although part of it is set (a server without a sender), or null */
+  problem(): string | null;
+  /** Where the settings come from, for admins: "the environment and the admin settings" */
+  source(): string;
 }

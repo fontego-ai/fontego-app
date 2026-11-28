@@ -1,5 +1,6 @@
 // Workspaces and their members. The files of each workspace live in its repository (storage/); this is who may use
-// it and how it is described.
+// it and how it is described. A server admin can archive a workspace: it leaves everyone's lists and becomes
+// read-only (the router refuses every write), until it is brought back or deleted for good.
 
 import type { Database } from "bun:sqlite";
 import { WORKSPACE_SLUG, type Role, type WorkspaceInfo } from "@fontego/core";
@@ -15,6 +16,7 @@ export interface WorkspaceRow {
   node: string;
   created_at: string;
   archived: number;
+  archived_at: string | null;
 }
 
 export interface WorkspaceFields {
@@ -34,8 +36,9 @@ export class Workspaces {
     return this.get(slug)!;
   }
 
+  /** A workspace, archived or not. */
   get(slug: string): WorkspaceRow | null {
-    return (this.db.query("SELECT * FROM workspaces WHERE slug = ? AND archived = 0").get(slug) as WorkspaceRow | null) ?? null;
+    return (this.db.query("SELECT * FROM workspaces WHERE slug = ?").get(slug) as WorkspaceRow | null) ?? null;
   }
 
   update(slug: string, fields: WorkspaceFields) {
@@ -46,8 +49,23 @@ export class Workspaces {
       .run(fields.name ?? ws.name, fields.description ?? ws.description, fields.category ?? ws.category, ws.id);
   }
 
+  /** The workspaces people see in their lists: not the archived ones. */
   list(): WorkspaceRow[] {
     return this.db.query("SELECT * FROM workspaces WHERE archived = 0 ORDER BY category, slug").all() as WorkspaceRow[];
+  }
+
+  /** Every workspace, archived ones too, for server admins. */
+  listAll(): WorkspaceRow[] {
+    return this.db.query("SELECT * FROM workspaces ORDER BY archived, category, slug").all() as WorkspaceRow[];
+  }
+
+  setArchived(id: number, archived: boolean) {
+    this.db.query("UPDATE workspaces SET archived = ?, archived_at = ? WHERE id = ?").run(archived ? 1 : 0, archived ? now() : null, id);
+  }
+
+  /** Forgets a workspace and its members; its repository goes separately (RepoStore.remove). */
+  remove(id: number) {
+    this.db.query("DELETE FROM workspaces WHERE id = ?").run(id);
   }
 
   roleOf(workspaceId: number, userId: number): Role | null {
@@ -86,5 +104,6 @@ export async function workspaceInfo(repos: RepoStore, row: WorkspaceRow, role: R
     role,
     updatedAt: last?.date ?? null,
     updatedBy: last ? last.author.name || last.author.email : null,
+    ...(row.archived && row.archived_at ? { archivedAt: row.archived_at } : {}),
   };
 }

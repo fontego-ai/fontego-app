@@ -2,7 +2,7 @@
 
 import { CreateWorkspaceBody, SetMemberBody, UpdateWorkspaceBody, WorkspacesQuery, type CommandOutput, type WorkspaceInfo } from "@fontego/core";
 import { ApiError, notFound } from "../errors.ts";
-import { route } from "../http/route.ts";
+import { operation } from "../http/operation.ts";
 import { workspaceInfo } from "./workspaces.ts";
 
 const WORKSPACE = { name: "WORKSPACE", to: "path.workspace" } as const;
@@ -23,8 +23,8 @@ const editFlags = [
   { name: "category", type: "string", to: "body.category", value: "CATEGORY", description: "Category it is listed under" },
 ] as const;
 
-export const workspaceRoutes = [
-  route({
+export const workspaceOperations = [
+  operation({
     method: "GET",
     path: "/workspaces",
     summary: "The workspaces you can see, with your role in each",
@@ -60,7 +60,7 @@ export const workspaceRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/workspaces",
     summary: "Create a workspace; whoever creates it becomes its admin",
@@ -79,7 +79,15 @@ export const workspaceRoutes = [
       },
     },
     handler: async ({ ctx, me, body }) => {
-      if (ctx.workspaces.get(body.slug)) throw new ApiError(409, "exists", `Workspace "${body.slug}" already exists.`);
+      const taken = ctx.workspaces.get(body.slug);
+      if (taken) {
+        throw new ApiError(
+          409,
+          "exists",
+          `Workspace "${body.slug}" already exists${taken.archived ? ", archived" : ""}.`,
+          taken.archived ? `Bring it back with \`fontego admin workspaces unarchive ${body.slug}\`, or delete it for good first.` : undefined,
+        );
+      }
       await ctx.repos.create(body.slug);
       const row = ctx.workspaces.create(body.slug, body);
       ctx.workspaces.setMember(row.id, me.user.id, "admin");
@@ -87,7 +95,7 @@ export const workspaceRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}",
     summary: "A workspace: description, category, your role and its last change",
@@ -113,7 +121,7 @@ export const workspaceRoutes = [
     handler: ({ ctx, workspace }) => workspaceInfo(ctx.repos, workspace.row, workspace.role),
   }),
 
-  route({
+  operation({
     method: "PATCH",
     path: "/workspaces/{workspace}",
     summary: "Change a workspace's name, description or category",
@@ -135,7 +143,7 @@ export const workspaceRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/workspaces/{workspace}/members",
     summary: "Who is in a workspace, with which role",
@@ -152,7 +160,7 @@ export const workspaceRoutes = [
     handler: ({ ctx, workspace }) => ({ members: ctx.workspaces.members(workspace.row.id) }),
   }),
 
-  route({
+  operation({
     method: "PUT",
     path: "/workspaces/{workspace}/members/{email}",
     summary: "Give someone with an account a role in a workspace",
@@ -175,7 +183,7 @@ export const workspaceRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "DELETE",
     path: "/workspaces/{workspace}/members/{email}",
     summary: "Take someone out of a workspace",

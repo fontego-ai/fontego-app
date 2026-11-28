@@ -1,29 +1,29 @@
-// What the routes say about themselves: the CLI commands (GET /v1/commands) and the API index (GET /v1). Both come
-// from the route declarations, so they can't fall behind the code.
+// What the operations say about themselves: the CLI commands (GET /v1/commands) and the API index (GET /v1). Both come
+// from the declarations, so they can't fall behind the code.
 
 import { z, type CommandSpec, type CommandsManifest } from "@fontego/core";
 import { createHash } from "node:crypto";
-import type { Access, Route } from "./route.ts";
+import type { Access, Operation } from "./operation.ts";
 
-const manifests = new WeakMap<Route[], CommandsManifest>();
+const manifests = new WeakMap<Operation[], CommandsManifest>();
 
-export function commandsManifest(routes: Route[]): CommandsManifest {
-  const cached = manifests.get(routes);
+export function commandsManifest(operations: Operation[]): CommandsManifest {
+  const cached = manifests.get(operations);
   if (cached) return cached;
   const commands: CommandSpec[] = [];
   const builtins = new Set<string>();
-  for (const r of routes) {
+  for (const r of operations) {
     if ("command" in r.cli) commands.push({ ...r.cli.command, request: { method: r.method, path: apiPath(r) } });
     if ("builtins" in r.cli) for (const b of r.cli.builtins) builtins.add(b);
   }
   const body = { commands, builtins: [...builtins].sort() };
   const version = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16);
   const manifest = { version, ...body };
-  manifests.set(routes, manifest);
+  manifests.set(operations, manifest);
   return manifest;
 }
 
-export const apiPath = (r: Route) => `/v1${r.path === "/" ? "" : r.path}`;
+export const apiPath = (r: Operation) => `/v1${r.path === "/" ? "" : r.path}`;
 
 export function describeAccess(a: Access): string {
   if (a === "public") return "anyone";
@@ -36,8 +36,8 @@ function jsonSchema(schema: z.ZodType | undefined): unknown {
   return schema ? z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) : undefined;
 }
 
-export function apiIndex(routes: Route[]) {
-  return routes.map((r) => ({
+export function apiIndex(operations: Operation[]) {
+  return operations.map((r) => ({
     method: r.method,
     path: apiPath(r),
     summary: r.summary,

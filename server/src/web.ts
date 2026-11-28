@@ -3,7 +3,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { VERSION, type Config } from "./config.ts";
+import { VERSION } from "./config.ts";
 
 const WEB_ROOT = join(import.meta.dir, "../../web");
 
@@ -35,14 +35,14 @@ interface Assets {
   icon: string;
 }
 
-export function createWeb(config: Config): (req: Request) => Promise<Response> {
+/** `name`: the instance's visible name, read on every page, since an admin can change it while the server runs. */
+export function createWeb(name: () => string): (req: Request) => Promise<Response> {
   let assets: Promise<Assets> | null = null;
 
   const load = async (): Promise<Assets> => {
     const build = await Bun.build({ entrypoints: [join(WEB_ROOT, "src/main.ts")], target: "browser", minify: true });
     if (!build.success) throw new Error(`web build failed: ${build.logs.map((l) => l.message).join("; ")}`);
-    const name = config.displayName;
-    const html = readFileSync(join(WEB_ROOT, "index.html"), "utf8").replaceAll("{{NAME}}", escapeHtml(name)).replaceAll("{{VERSION}}", VERSION);
+    const html = readFileSync(join(WEB_ROOT, "index.html"), "utf8").replaceAll("{{VERSION}}", VERSION);
     return { html, js: await build.outputs[0]!.text(), css: readFileSync(join(WEB_ROOT, "app.css"), "utf8"), icon: favicon() };
   };
 
@@ -59,7 +59,7 @@ export function createWeb(config: Config): (req: Request) => Promise<Response> {
     if (path === "/app.js") return send(a.js, "text/javascript; charset=utf-8");
     if (path === "/app.css") return send(a.css, "text/css; charset=utf-8");
     if (path === "/favicon.svg") return send(a.icon, "image/svg+xml");
-    if (path === "/" || path === "/index.html") return send(a.html, "text/html; charset=utf-8");
+    if (path === "/" || path === "/index.html") return send(a.html.replaceAll("{{NAME}}", escapeHtml(name())), "text/html; charset=utf-8");
     // Addresses the CLI sends people to; the pages themselves live in the app, under #.
     const search = new URL(req.url).search;
     const to = (location: string) => new Response(null, { status: 302, headers: { location, ...SECURITY_HEADERS } });

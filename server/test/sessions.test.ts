@@ -39,7 +39,7 @@ async function approve(v: string, state = "xyz") {
 
 beforeAll(async () => {
   s = startTestServer();
-  const link = (await s.call(s.adminToken, "POST", "/v1/users/invitations", { email: "ana@example.org", name: "Ana" })).data.delivery.link;
+  const link = (await s.call(s.adminToken, "POST", "/v1/admin/users/invitations", { email: "ana@example.org", name: "Ana" })).data.delivery.link;
   const signed = await post(`/v1/links/${/#\/link\/(\S+)/.exec(link)![1]}`, { password: GOOD }, { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0" });
   cookie = cookieOf(signed.res);
 });

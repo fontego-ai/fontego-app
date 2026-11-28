@@ -3,6 +3,7 @@
 
 import type { InstanceInfo, LinkInfo, Me, WorkspaceInfo } from "../../core/src/types.ts";
 import { looksLikeText } from "../../core/src/paths.ts";
+import { ADMIN_TABS, renderAdmin, type AdminTab } from "./admin.ts";
 import { api, ApiError, fileUrl } from "./api.ts";
 import { append, clear, formatSize, h, icon, relativeTime } from "./dom.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -28,6 +29,7 @@ type Route =
   | { name: "link"; token: string }
   | { name: "forgot" }
   | { name: "authorize"; query: URLSearchParams; raw: string }
+  | { name: "admin"; tab: AdminTab }
   | { name: "device"; code: string }
   | { name: "home"; category: string | null }
   | { name: "workspace"; slug: string; view: "files" | "history" | "search"; path: string | null; q: string };
@@ -45,6 +47,7 @@ function parseRoute(): Route {
   if (parts[0] === "forgot") return { name: "forgot" };
   if (parts[0] === "authorize") return { name: "authorize", query: params, raw };
   if (parts[0] === "device") return { name: "device", code: params.get("code") ?? "" };
+  if (parts[0] === "admin") return { name: "admin", tab: ADMIN_TABS.find(([t]) => t === parts[1])?.[0] ?? "people" };
   if (parts[0] === "c" && parts[1] !== undefined) return { name: "home", category: parts[1] };
   if (parts[0] === "w" && parts[1]) {
     const slug = parts[1];
@@ -144,6 +147,9 @@ function renderSidebar(route: Route) {
         ),
       ),
     ),
+    state.me?.user.isAdmin
+      ? h("a", { class: "nav-item admin-link pressable", href: "#/admin", "aria-current": active(route.name === "admin") }, "Admin")
+      : null,
     h(
       "footer",
       { class: "sidebar-footer" },
@@ -225,7 +231,7 @@ function renderHome(category: string | null) {
           { class: "panel empty" },
           h("strong", {}, "No workspaces here yet"),
           state.me?.user.isAdmin
-            ? h("p", {}, "Create one on the server: ", h("code", {}, "fontego-server workspace create SLUG --name NAME --owner EMAIL"))
+            ? h("p", {}, "Create one in ", h("a", { href: "#/admin/workspaces" }, "Admin › Workspaces"), ", or with ", h("code", {}, "fontego workspace create SLUG"), ".")
             : h("p", {}, "Ask an admin to add you to a workspace."),
         ),
   ]);
@@ -816,7 +822,26 @@ async function render() {
   renderSidebar(route);
   try {
     if (route.name === "home") renderHome(route.category);
-    else await renderWorkspace(route);
+    else if (route.name === "admin") {
+      if (!state.me?.user.isAdmin) {
+        clear(main);
+        main.appendChild(h("div", { class: "panel" }, h("strong", {}, "Only server admins see this page.")));
+      } else {
+        open = null;
+        await renderAdmin(
+          {
+            main,
+            appName: APP_NAME,
+            meEmail: state.me.user.email,
+            refreshWorkspaces: async () => {
+              state.workspaces = await api.workspaces();
+              renderSidebar(parseRoute());
+            },
+          },
+          route.tab,
+        );
+      }
+    } else await renderWorkspace(route);
   } catch (e) {
     clear(main);
     main.appendChild(errorPanel(e));

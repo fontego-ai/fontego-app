@@ -62,11 +62,15 @@ export class Sessions {
     private readonly policies: PolicySource,
   ) {}
 
-  /** When a session ends if nothing else happens. */
+  /**
+   * When a session ends if nothing else happens: unused for the policy's idleDays, or at its maximum. The maximum is
+   * the one it opened with, or the policy's now if an admin lowered it since; raising it doesn't stretch open sessions.
+   */
   endsAt(s: SessionRow): Date {
-    const idle = new Date(new Date(s.last_used_at).getTime() + days(this.policies.current()[s.kind].idleDays));
-    const max = new Date(s.expires_at);
-    return idle < max ? idle : max;
+    const policy = this.policies.current()[s.kind];
+    const idle = new Date(s.last_used_at).getTime() + days(policy.idleDays);
+    const max = Math.min(new Date(s.expires_at).getTime(), new Date(s.created_at).getTime() + days(policy.maxDays));
+    return new Date(Math.min(idle, max));
   }
 
   isActive(s: SessionRow, at = new Date()): boolean {

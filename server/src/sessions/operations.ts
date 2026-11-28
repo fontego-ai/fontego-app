@@ -16,7 +16,7 @@ import { VERSION } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError, forbidden } from "../errors.ts";
 import { json, readBody } from "../http/respond.ts";
-import { route, type Call, type ServerHandle } from "../http/route.ts";
+import { operation, type Call, type ServerHandle } from "../http/operation.ts";
 import { cookieToken, SESSION_COOKIE, type Principal } from "../identity.ts";
 import { CLI_CLIENT_ID, OAuthError } from "./oauth.ts";
 import { ACCESS_TOKEN_SECONDS, browserLabel, type TokenPair } from "./sessions.ts";
@@ -67,8 +67,8 @@ function tokenResponse(ctx: Context, sessionId: number, tokens: TokenPair): Toke
 const oauthError = (code: string, description: string, status = 400) =>
   json({ error: code, error_description: description }, status, { "cache-control": "no-store" });
 
-export const sessionRoutes = [
-  route({
+export const sessionOperations = [
+  operation({
     method: "GET",
     path: "/instance",
     summary: "What this server is, how long its sessions last, and where its CLI signs in (OAuth endpoints)",
@@ -78,7 +78,7 @@ export const sessionRoutes = [
     handler: ({ ctx }): InstanceInfo => {
       const base = ctx.config.publicUrl.replace(/\/+$/, "");
       return {
-        name: ctx.config.displayName,
+        name: ctx.settings.displayName(),
         software: "fontego",
         version: VERSION,
         sessions: ctx.policies.current(),
@@ -94,7 +94,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/session",
     summary: "Sign a browser in, with email and password, a token, or a one-time code; the session goes in an HttpOnly cookie",
@@ -113,7 +113,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "DELETE",
     path: "/session",
     summary: "Sign the browser out: its session closes",
@@ -131,7 +131,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/session/code",
     summary: "A one-time link that opens the web app already signed in (valid two minutes)",
@@ -146,7 +146,7 @@ export const sessionRoutes = [
 
   // --- OAuth: the CLI signs in through the browser ---
 
-  route({
+  operation({
     method: "POST",
     path: "/oauth/authorize",
     summary: "From a signed-in browser: connect a CLI (or refuse); answers where to send the browser back",
@@ -171,7 +171,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/oauth/device",
     summary: "A CLI without a browser asks to sign in: a short code for the person to type at /device (RFC 8628)",
@@ -196,7 +196,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "GET",
     path: "/oauth/device/{code}",
     summary: "From a signed-in browser: which machine a device code would connect",
@@ -212,7 +212,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/oauth/device/{code}",
     summary: "From a signed-in browser: connect the machine of a device code, or refuse",
@@ -230,7 +230,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/oauth/token",
     summary: "OAuth token endpoint (form or JSON): an authorization code with PKCE, a device code or a refresh token, for an access token (one hour) and a new refresh token",
@@ -263,7 +263,7 @@ export const sessionRoutes = [
     },
   }),
 
-  route({
+  operation({
     method: "POST",
     path: "/oauth/revoke",
     summary: "Close the session of an access or refresh token (RFC 7009); answers 200 even for unknown tokens",

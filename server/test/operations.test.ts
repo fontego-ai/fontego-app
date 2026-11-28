@@ -1,17 +1,17 @@
-// Anything the web app can do, the CLI can do too. Every route says which CLI command uses it (or why none does), and
+// Anything the web app can do, the CLI can do too. Every operation says which CLI command uses it (or why none does), and
 // every declared command must fit its route: its arguments and flags land on real parameters and fields, and its
 // output templates are valid. The CLI's own tests check the other half: that it can run what the server declares.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { checkTemplate, COMMANDS_HEADER, pathParams, splitTarget, templateVars, type CommandDecl, type CommandsManifest } from "@fontego/core";
 import { apiPath } from "../src/http/manifest.ts";
-import type { Route } from "../src/http/route.ts";
-import { ROUTES } from "../src/routes.ts";
+import type { Operation } from "../src/http/operation.ts";
+import { OPERATIONS } from "../src/operations.ts";
 import { startTestServer, type TestServer } from "./helpers.ts";
 
 const shapeKeys = (schema: unknown): string[] => Object.keys((schema as { shape?: Record<string, unknown> } | undefined)?.shape ?? {});
 
-function problems(r: Route, c: CommandDecl): string[] {
+function problems(r: Operation, c: CommandDecl): string[] {
   const out: string[] = [];
   const where = `${r.method} ${apiPath(r)} → fontego ${c.name}`;
   const params = pathParams(r.path);
@@ -26,6 +26,7 @@ function problems(r: Route, c: CommandDecl): string[] {
   }
   const args = c.args ?? [];
   if (args.some((a, i) => !a.optional && args.slice(0, i).some((b) => b.optional))) out.push(`${where}: a required argument after an optional one`);
+  if (args.some((a) => a.secret && !a.optional)) out.push(`${where}: a secret argument must be optional, so the CLI can ask for it`);
   if (r.access === "serverAdmin" && !c.admin) out.push(`${where}: only server admins can call it, so the command needs admin: true`);
   const templates =
     c.output.kind === "table"
@@ -37,7 +38,8 @@ function problems(r: Route, c: CommandDecl): string[] {
           : c.output.kind === "message"
             ? [c.output.text]
             : [];
-  const vars = new Set(["url", ...args.map((a) => a.name), ...(c.flags ?? []).map((f) => f.name)]);
+  // A secret never goes into what is printed.
+  const vars = new Set(["url", ...args.filter((a) => !a.secret).map((a) => a.name), ...(c.flags ?? []).map((f) => f.name)]);
   for (const t of templates) {
     for (const p of checkTemplate(t)) out.push(`${where}: ${p}`);
     for (const v of templateVars(t)) if (!vars.has(v)) out.push(`${where}: {$${v}} is neither an argument, a flag nor $url`);
@@ -47,9 +49,9 @@ function problems(r: Route, c: CommandDecl): string[] {
   return out;
 }
 
-describe("every route is reachable from the CLI", () => {
-  test("each route declares a command, the built-in commands that use it, or why it has none", () => {
-    for (const r of ROUTES) {
+describe("every operation is reachable from the CLI", () => {
+  test("each operation declares a command, the built-in commands that use it, or why it has none", () => {
+    for (const r of OPERATIONS) {
       const where = `${r.method} ${apiPath(r)}`;
       if ("exempt" in r.cli) expect(r.cli.exempt.length, where).toBeGreaterThan(10);
       if ("builtins" in r.cli) expect(r.cli.builtins.length, where).toBeGreaterThan(0);
@@ -57,19 +59,19 @@ describe("every route is reachable from the CLI", () => {
     }
   });
 
-  test("declared commands fit their routes", () => {
-    const found = ROUTES.flatMap((r) => ("command" in r.cli ? problems(r, r.cli.command) : []));
+  test("declared commands fit their operations", () => {
+    const found = OPERATIONS.flatMap((r) => ("command" in r.cli ? problems(r, r.cli.command) : []));
     expect(found).toEqual([]);
   });
 
   test("command names and aliases are unique", () => {
-    const names = ROUTES.flatMap((r) => ("command" in r.cli ? [r.cli.command.name, ...(r.cli.command.aliases ?? [])] : []));
+    const names = OPERATIONS.flatMap((r) => ("command" in r.cli ? [r.cli.command.name, ...(r.cli.command.aliases ?? [])] : []));
     expect(names.length).toBeGreaterThan(5);
     expect(new Set(names).size).toBe(names.length);
   });
 
   test("method and path are unique", () => {
-    const keys = ROUTES.map((r) => `${r.method} ${r.path}`);
+    const keys = OPERATIONS.map((r) => `${r.method} ${r.path}`);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });
@@ -97,7 +99,7 @@ describe("the API describes itself", () => {
   test("the index lists every endpoint with its access, its command and what it takes", async () => {
     const index = (await fetch(`${s.url}/v1`).then((r) => r.json())) as { endpoints: any[]; name: string };
     expect(index.name).toBe("Fontego");
-    expect(index.endpoints.length).toBe(ROUTES.length);
+    expect(index.endpoints.length).toBe(OPERATIONS.length);
     const create = index.endpoints.find((e) => e.method === "POST" && e.path === "/v1/workspaces");
     expect(create).toMatchObject({ access: "server admins", cli: "fontego workspace create" });
     expect(create.body.properties.slug.type).toBe("string");

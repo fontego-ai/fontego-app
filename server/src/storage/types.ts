@@ -34,6 +34,8 @@ export class StaleHeadError extends Error {
 export interface RepoStore {
   readonly kind: string;
   create(ws: string): Promise<void>;
+  /** Deletes a workspace's repository for good, files and history */
+  remove(ws: string): Promise<void>;
   exists(ws: string): Promise<boolean>;
   head(ws: string): Promise<string | null>;
   /** Resolves a commit id or ref to a full commit id, or null */

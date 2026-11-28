@@ -1,6 +1,6 @@
-// The router: finds the route for a request and does what every route needs, in this order — authentication, the
+// The router: finds the operation for a request and does what every operation needs, in this order — authentication, the
 // browser-session check, access, validation — then runs the handler and turns errors into JSON. Every call ends up
-// in the access log (unless the route opts out), and every answer carries the version of the CLI commands.
+// in the access log (unless the operation opts out), and every answer carries the version of the CLI commands.
 
 import { COMMANDS_HEADER, roleAtLeast, type Role, type z } from "@fontego/core";
 import type { Context } from "../context.ts";
@@ -9,24 +9,24 @@ import { bearerToken, cookieToken, type Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
 import { json, readJson } from "./respond.ts";
-import type { Route, ServerHandle } from "./route.ts";
+import type { Operation, ServerHandle } from "./operation.ts";
 
 type Segment = { literal: string } | { param: string; rest: boolean };
 
 interface Compiled {
-  route: Route;
+  op: Operation;
   segments: Segment[];
 }
 
-function compile(route: Route): Compiled {
-  const segments = route.path
+function compile(op: Operation): Compiled {
+  const segments = op.path
     .split("/")
     .filter(Boolean)
     .map((s): Segment => {
       const m = /^\{(\+?)([A-Za-z0-9_]+)\}$/.exec(s);
       return m ? { param: m[2]!, rest: m[1] === "+" } : { literal: s };
     });
-  return { route, segments };
+  return { op, segments };
 }
 
 function decode(segment: string): string {
@@ -78,15 +78,15 @@ function validate(schema: z.ZodType, value: unknown, code: string, where: string
   throw badRequest(code, `${first.path ? `${where} ${first.path}` : where}: ${first.message}.`, "GET /v1 shows what each endpoint takes.", { issues });
 }
 
-export function createApi(ctx: Context, routes: Route[]) {
-  const compiled = routes.map(compile);
-  const version = commandsManifest(routes).version;
+export function createApi(ctx: Context, operations: Operation[]) {
+  const compiled = operations.map(compile);
+  const version = commandsManifest(operations).version;
 
   return async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter(Boolean);
     const rest = parts.slice(1); // drop "v1"
-    let found: { route: Route; params: Record<string, string> } | null = null;
+    let found: { op: Operation; params: Record<string, string> } | null = null;
     let me: Principal | null = null;
     const logAs: { userId?: number; by?: { type: "session" | "token"; id: number } } = {};
     let status = 500;
@@ -97,11 +97,11 @@ export function createApi(ctx: Context, routes: Route[]) {
       for (const c of compiled) {
         const params = match(c, rest);
         if (!params) continue;
-        if (c.route.method === req.method) {
-          found = { route: c.route, params };
+        if (c.op.method === req.method) {
+          found = { op: c.op, params };
           break;
         }
-        allowed.add(c.route.method);
+        allowed.add(c.op.method);
       }
       if (!found) {
         if (allowed.size) {
@@ -109,7 +109,7 @@ export function createApi(ctx: Context, routes: Route[]) {
         }
         throw notFound(`No route ${req.method} ${url.pathname}.`, "GET /v1 lists every endpoint.");
       }
-      const { route: r, params } = found;
+      const { op: r, params } = found;
 
       if (r.access !== "public") {
         me = await ctx.identity.authenticate(req);
@@ -121,6 +121,15 @@ export function createApi(ctx: Context, routes: Route[]) {
         if (r.access === "serverAdmin" && !me.user.isAdmin) throw forbidden("Only a server admin can do this.");
       }
       const workspace = typeof r.access === "object" ? workspaceAccess(ctx, me!, params.workspace!, r.access.workspace) : undefined;
+      // An archived workspace is read-only: its files, its description and its members stay as they were.
+      if (workspace?.row.archived && !["GET", "HEAD"].includes(r.method)) {
+        throw new ApiError(
+          409,
+          "archived",
+          `Workspace "${workspace.row.slug}" is archived: it can be read, not changed.`,
+          `A server admin can bring it back: \`fontego admin workspaces unarchive ${workspace.row.slug}\`.`,
+        );
+      }
       const query = r.query ? validate(r.query, Object.fromEntries(url.searchParams), "invalid_query", "query") : undefined;
       const body = r.body ? validate(r.body, await readJson(req), "invalid_body", "body") : undefined;
 
@@ -138,13 +147,13 @@ export function createApi(ctx: Context, routes: Route[]) {
       status = 500;
       return json(new ApiError(500, "internal", "Unexpected server error.").body(), 500, { [COMMANDS_HEADER]: version });
     } finally {
-      if (found?.route.log !== false) {
+      if (found?.op.log !== false) {
         ctx.audit.logAccess({
           userId: me?.user.id ?? logAs.userId,
           by: me?.credential ?? logAs.by,
           agent,
           method: req.method,
-          route: found ? found.route.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
+          route: found ? found.op.path.replace(/^\//, "") || "/" : rest.slice(0, 3).join("/"),
           workspace: found?.params.workspace ?? (rest[0] === "workspaces" ? rest[1] : undefined),
           status,
         });
