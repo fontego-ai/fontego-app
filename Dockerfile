@@ -2,8 +2,10 @@
 # @fontego/core comes from the fontego-cli repo, passed as a second build context named "fontego-cli":
 #   docker build --build-context fontego-cli=../fontego-cli -t fontego-server .
 # (compose.yaml does it for you.) Inside the image the two sit side by side, as in a checkout.
-FROM oven/bun:1.3.14-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+
+# The dependencies are plain JavaScript, so they are installed once, on the machine that builds, whatever the image's
+# architecture: building for arm64 on x64 emulates only the last stage's apt-get, never Bun.
+FROM --platform=$BUILDPLATFORM oven/bun:1.3.14-slim AS deps
 WORKDIR /src/fontego-app
 # core's own dependencies (zod) resolve from where its files are, in fontego-cli, so they are installed there first.
 COPY --from=fontego-cli package.json bun.lock /src/fontego-cli/
@@ -15,6 +17,15 @@ COPY package.json bun.lock ./
 COPY server/package.json server/
 COPY web/package.json web/
 RUN bun install --production --frozen-lockfile
+# A native addon would be built for this machine, not the image's: install those in the last stage instead.
+RUN if find /src -path '*/node_modules/*' -name '*.node' | grep .; then \
+      echo "error: a dependency has a native addon (above); it can't be installed in the deps stage" >&2; exit 1; \
+    fi
+
+FROM oven/bun:1.3.14-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/fontego-app
+COPY --from=deps /src /src
 COPY --from=fontego-cli core /src/fontego-cli/core
 COPY server server
 COPY web web
