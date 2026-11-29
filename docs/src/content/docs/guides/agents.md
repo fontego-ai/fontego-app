@@ -57,8 +57,8 @@ rules as the ones working in a synced folder.
 - **Errors say what to do.** As text, an `error:` line and a `hint:` line; with `--json`,
   `{"error": {"code", "message", "hint"}}` on stdout.
 - **Exit codes:** 0 ok, 1 error, 2 not signed in or token rejected, 3 not found, 4 conflict, 5 not allowed (a
-  role, a token's reach, a protected or rejected path, a secret), 6 the server can't be reached or is busy, 7 a sync
-  that left something new undone ([CLI](/guides/cli/#commands)).
+  role, a token's reach, a protected or rejected path, a secret), 6 the server can't be reached or is busy (or the
+  keychain isn't open yet), 7 a sync that left something new undone ([CLI](/guides/cli/#commands)).
 - **Nothing waits for a question.** Without a terminal, or with `--json`, a command that misses an option fails and
   says which one. Only signing in waits, for a person in the browser.
 - **Running a command twice has no surprises.**

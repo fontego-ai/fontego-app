@@ -143,7 +143,7 @@ error as `{"error": {"code", "message", "hint"}}`. An option that reads a file o
 | 3 | Not found |
 | 4 | A conflict: the file changed since you read it, the name is taken, the text to edit isn't there exactly once... |
 | 5 | Not allowed: your role, a token's reach, or the rules (a protected or rejected path, a secret, a file too big, an archived workspace) |
-| 6 | The server can't be reached, or is too busy to answer now: try again later |
+| 6 | The server can't be reached, or is too busy to answer now, or the system keychain with your sign-in isn't open yet: try again later |
 | 7 | A sync that left something new undone: a file refused for the first time, something that couldn't be read, or changes that still wait. The report says what (`"complete": false`), and the next sync tries again. A file refused before, unchanged, is listed in `setAside` and doesn't make it 7 ([Sync](/guides/sync/#skipped-files)) |
 
 Dates and times are written in your computer's time zone, the same way whatever its language: `2026-11-22 17:55`

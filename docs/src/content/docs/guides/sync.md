@@ -27,7 +27,10 @@ fontego sync      # send your changes up and bring everyone else's down
 fontego watch     # keep syncing: seconds after you edit, and as soon as someone else commits
 ```
 
-`watch` waits while you are offline and carries on when you are back. Only one `fontego` works on a folder at a
+`watch` waits while you are offline and carries on when you are back. It waits the same way for the system keychain
+that holds your sign-in, when it isn't open yet: a `watch` that starts with the computer, before you sign in to the
+desktop, says `waiting for the keychain` once, and syncs as soon as it opens (any other `fontego` command then leaves
+with exit code 6, try again later, and says to unlock it). Only one `fontego` works on a folder at a
 time: a `fontego sync` while a `watch` runs there is refused (the watch keeps it in sync anyway), and of two `link`s
 or `clone`s into one folder, the second finds it taken. A lock left by a process that crashed is taken over by the
 next one.
