@@ -62,8 +62,9 @@ pattern it matches when it is a protected or rejected path, and after that as se
 
 ## Ignore rules
 
-Each synced copy can keep files out of sync with `.fontegoignore` files, in the same syntax as `.gitignore`. As in Git,
-a rule only keeps new files from going up: it never deletes anything. See [Synced folders](/guides/sync/#ignore-rules).
+Each synced copy can keep files out of sync with `.fontegoignore` files, in the same syntax as `.gitignore`. A rule
+leaves out, both ways, the files a copy doesn't have: it never deletes anything. See
+[Synced folders](/guides/sync/#ignore-rules).
 
 ## One API
 

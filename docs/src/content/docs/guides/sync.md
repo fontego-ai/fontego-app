@@ -1,6 +1,6 @@
 ---
 title: Synced folders
-description: Keep a local copy of a workspace in sync, resolve conflict copies, and keep files out with ignore rules.
+description: Keep a local copy of a workspace in sync, resolve conflict copies, and keep files out, both ways, with ignore rules.
 ---
 
 A synced folder is an ordinary folder on your machine that holds a workspace. You and your agent edit it with any
@@ -27,7 +27,10 @@ fontego sync      # send your changes up and bring everyone else's down
 fontego watch     # keep syncing: seconds after you edit, and as soon as someone else commits
 ```
 
-`watch` waits while you are offline and carries on when you are back. Only one `fontego` works on a folder at a
+`watch` waits while you are offline and carries on when you are back. It waits the same way for the system keychain
+that holds your sign-in, when it isn't open yet: a `watch` that starts with the computer, before you sign in to the
+desktop, says `waiting for the keychain` once, and syncs as soon as it opens (any other `fontego` command then leaves
+with exit code 6, try again later, and says to unlock it). Only one `fontego` works on a folder at a
 time: a `fontego sync` while a `watch` runs there is refused (the watch keeps it in sync anyway), and of two `link`s
 or `clone`s into one folder, the second finds it taken. A lock left by a process that crashed is taken over by the
 next one.
@@ -78,6 +81,9 @@ To keep a file here without sending it, list it in .fontegoignore (every copy) o
 
 Nothing needs touching for a skipped file to go up later. It goes again as soon as you change it, and, the same
 content, after a while (5 minutes, then twice as long after each refusal, up to 6 hours), in case the rules changed.
+A protected path refused to someone goes again as soon as someone else sends it: after a `fontego link` with a token
+(which never writes a protected path), the first `fontego sync` signed in as yourself, an admin, sends it at once; and
+once you are made an admin, a running `fontego watch` notices within minutes.
 Refused again as it was, it isn't news: `fontego sync` names it in one line, `Set aside as before: .env (fontego
 status says why).`, and in `setAside` with `--json`, and it leaves with 0. Only something new makes a sync leave with
 7 (`"complete": false`): a file refused for the first time or for another reason, or changed and refused again,
@@ -100,8 +106,9 @@ nothing in it is sent, nothing in it counts as deleted, and what others change t
 
 ## Ignore rules
 
-Ignore rules keep files that belong to one machine (dependencies, caches, build output, local `.env` files) from going
-up. They use the same syntax as `.gitignore`, with case ignored, in three levels:
+Ignore rules keep files that belong to one machine (dependencies, caches, build output, local `.env` files) out of
+sync, both ways: what they ignore doesn't go up, and what they ignore in the workspace doesn't come down to a copy
+that doesn't have it. They use the same syntax as `.gitignore`, with case ignored, in three levels:
 
 | Where | Applies to |
 |---|---|
@@ -112,13 +119,30 @@ up. They use the same syntax as `.gitignore`, with case ignored, in three levels
 Your copy's own rules win: `.fontego/ignore` is applied last, so a `!` in a shared `.fontegoignore` can't send up a
 file you keep to yourself.
 
-As in Git, **a rule never deletes anything**: it only keeps new files from going up. A file that is already in the
-workspace keeps syncing both ways even if a rule matches it; `fontego status` says so, with the `fontego rm` that
-takes it out of the workspace (your copy stays).
+**A rule never deletes anything**: it only leaves out files your copy doesn't have. A file your copy already has
+keeps syncing both ways even if a rule matches it; `fontego status` says so, with the `fontego rm` that takes it out
+of the workspace (your copy stays).
+
+A file of the workspace that your rules ignore, and that your copy doesn't have, stays on the server. Unlike Git, this
+keeps a copy that lives in a folder of code safe: a file someone else writes in `webapp/` never lands in your
+repository if your copy ignores `webapp/`. `fontego sync` (and `watch`) names it the first time, with the rule, and
+`fontego status` keeps naming it; neither counts as a failure:
+
+```text
+left on the server webapp/notes.md: ignored here by .fontego/ignore:3 (webapp/), through the folder webapp/
+```
+
+If your copy has a file of its own at that path, which the rules ignore too, both stay as they are, and the line says
+so. Once the rules no longer ignore the file (you change `.fontego/ignore`, or someone a `.fontegoignore`), the next
+sync brings it down; if a file of yours is there by then, they meet as two new files of one name do: the workspace's
+in place, yours as a conflict copy.
+
+A new copy (`fontego clone`) takes the workspace's `.fontegoignore` files first, so what they ignore doesn't come down
+to it either, even if older copies have it.
 
 ```sh
-fontego status --ignored        # what the rules keep in this folder
-fontego check-ignore build/a.js # which rule matches a path, if any
+fontego status --ignored        # what the rules keep in this folder, and each file they leave on the server
+fontego check-ignore build/a.js # which rule matches a path, if any, and whether the workspace has it
 ```
 
 Ignore rules are each copy's convenience. What a workspace protects or rejects is the server's policy, and separate.
