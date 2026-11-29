@@ -43,6 +43,7 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 - **The invitation says both ways to work**: from a computer with the `fontego` command, and from claude.ai, Claude
   Desktop or another app, with a custom connector at this server's MCP address.
+- **A Markdown file shows its images** when they are files of the same workspace; nothing from elsewhere is loaded.
 
 ## 0.1.0
 

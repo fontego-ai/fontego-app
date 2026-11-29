@@ -1,12 +1,17 @@
 // A small Markdown renderer that builds DOM nodes. No HTML from the file is ever interpreted: raw tags show as text.
-// Covers what workspaces use: front matter, headings, paragraphs, lists, quotes, code, tables, rules and links.
+// Covers what workspaces use: front matter, headings, paragraphs, lists, quotes, code, tables, rules, links and images.
+// An image shows only from the same workspace (LinkResolver.image); one from anywhere else is never fetched: a link to
+// it, or its text.
 
 import { codeSpan, runAt } from "./code-spans.ts";
 import { h } from "./dom.ts";
+import { Spans } from "./link-spans.ts";
 
 export interface LinkResolver {
   /** Returns an in-app href for a link relative to the current file, or null to leave it as text */
   relative(target: string): string | null;
+  /** The address of an image of the same workspace, relative to the current file or from its top; null for any other */
+  image?(target: string): string | null;
 }
 
 const SAFE_EXTERNAL = /^(https?:|mailto:)/i;
@@ -15,6 +20,9 @@ const SAFE_EXTERNAL = /^(https?:|mailto:)/i;
 
 function inline(text: string, links: LinkResolver): Node[] {
   const misses = new Set<number>();
+  // Where links and images are, worked out once for the whole text, and only if it has one to look at
+  let spans: Spans | null = null;
+  const at = () => (spans ??= new Spans(text));
   const out: Node[] = [];
   let buf = "";
   const flush = () => {
@@ -62,12 +70,22 @@ function inline(text: string, links: LinkResolver): Node[] {
         continue;
       }
     }
-    if (ch === "[") {
-      const m = /^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
+    if (ch === "!" && text[i + 1] === "[") {
+      const m = at().image(i);
       if (m) {
         flush();
-        out.push(link(m[1]!, m[2]!, links));
-        i += m[0].length;
+        out.push(image(m.text, m.target, links));
+        i = m.end;
+        continue;
+      }
+    }
+    if (ch === "[") {
+      // Its text may hold images: [![screenshot](a.png)](a.png)
+      const m = at().link(i);
+      if (m) {
+        flush();
+        out.push(link(m.text, m.target, links));
+        i = m.end;
         continue;
       }
     }
@@ -85,6 +103,17 @@ function inline(text: string, links: LinkResolver): Node[] {
   }
   flush();
   return out;
+}
+
+/**
+ * An image of the workspace, with its text for whoever can't see it. Any other is never fetched (the page's CSP
+ * wouldn't let it load either): a web address becomes a link to it, anything else its text.
+ */
+function image(alt: string, target: string, links: LinkResolver): Node {
+  const src = links.image?.(target) ?? null;
+  if (src) return h("img", { src, alt, loading: "lazy", class: "md-image" });
+  if (SAFE_EXTERNAL.test(target)) return h("a", { href: target, target: "_blank", rel: "noopener noreferrer" }, alt || target);
+  return h("span", { class: "md-link-text" }, alt || target);
 }
 
 function link(label: string, target: string, links: LinkResolver): Node {

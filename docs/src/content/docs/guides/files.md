@@ -34,6 +34,11 @@ Through a [token](/guides/tokens/) or a [connected app](/guides/connected-apps/)
 `workspaces` and `info` give your role there as what that credential can do, followed by your own when it is more:
 `editor (your own: admin)`. With `--json`, that is `role` and `personRole`.
 
+In the web app, a Markdown file shows as a page. Its links to files of the workspace open them, and its images show
+when they are files of the same workspace, by a path from the file (`![Sign in](captures/sign-in.png)`) or from its
+top (`/guide/captures/sign-in.png`). Nothing else is loaded: an image at a web address becomes a link to it, and one
+that points outside the workspace shows its text.
+
 ## Write
 
 ```sh

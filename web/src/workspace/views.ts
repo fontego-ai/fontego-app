@@ -107,6 +107,12 @@ export function markdownBody(c: WorkspaceContext, path: string, text: string): H
       const p = resolveRelative(path, target);
       return p === null ? null : c.href({ path: p, search: null });
     },
+    // Only this workspace's images, by a path that stays inside it; never a web address, nor data: (scheme-less only)
+    image: (target) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return null;
+      const p = resolveRelative(path, target);
+      return p && isImage(p) ? fileUrl(c.w.slug, p) : null;
+    },
   });
 }
 
