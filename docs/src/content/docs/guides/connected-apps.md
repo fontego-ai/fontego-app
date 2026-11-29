@@ -12,8 +12,9 @@ which `fontego login` opens ([The MCP](/guides/mcp/) says how each one connects)
 
 ## Connect claude.ai or Claude Desktop
 
-1. In Claude, add a custom connector with your Fontego's MCP address: its public URL followed by `/mcp`, such as
-   `https://fontego.example.org/mcp`. A connector belongs to your Claude account, so claude.ai, Claude Desktop and the
+1. In Claude, add a custom connector (in claude.ai, **Plugins › Add › Add custom connector**) with your Fontego's
+   MCP address: its public URL followed by `/mcp`, such as `https://fontego.example.org/mcp`. The invitation mail
+   gives it. A connector belongs to your Claude account, so claude.ai, Claude Desktop and the
    mobile app all get it.
 2. Claude sends you to your Fontego. Sign in if you aren't already, and read what it asks (below).
 3. Choose what it reaches and press **Allow**. The browser goes back to Claude, which is connected.

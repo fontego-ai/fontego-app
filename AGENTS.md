@@ -358,9 +358,10 @@ back; `FONTEGO_SMTP_PASSWORD_FILE` keeps it out of the database. A bad value in 
 without printing it. Settings that need a restart (address, port, data folder, public URL, storage, identity, file
 policy, templates, backups) stay in `config.ts`.
 
-**Mail:** the invitation ends with the three steps to work from a computer: install the CLI (`npm i -g fontego`, or
-the install script without npm, as the web app's "Use on your computer" says it), `fontego login` with this
-instance's public URL, and `fontego setup` for the agents there. Without SMTP nothing breaks: messages wait in
+**Mail:** the invitation gives both ways to work, always (2026-11-29): from a computer, the three steps (install the
+CLI with `npm i -g fontego`, or the install script without npm, as the web app's "Use on your computer" says it;
+`fontego login` with this instance's public URL; `fontego setup` for the agents there), and from claude.ai, Claude
+Desktop or another app, a custom connector with this instance's MCP address (`mcpResource`). Without SMTP nothing breaks: messages wait in
 `fontego admin mail outbox`, with their links, for a server admin to pass on. The mailer reads the settings on every
 message, so a change applies to the next one.
 

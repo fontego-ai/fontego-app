@@ -39,6 +39,11 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   still take `--base HASH`, a folder's hash too. `DELETE /v1/workspaces/{workspace}/files/{path}` still deletes one
   file, as before. A change set may delete a folder by its hash.
 
+### Mail and the web app
+
+- **The invitation says both ways to work**: from a computer with the `fontego` command, and from claude.ai, Claude
+  Desktop or another app, with a custom connector at this server's MCP address.
+
 ## 0.1.0
 
 The first public version. Made and tested with `fontego` 0.2.0.

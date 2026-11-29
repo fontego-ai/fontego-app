@@ -1,11 +1,16 @@
 // What the server writes. Plain text, signed with the server's visible name and no one else's brand.
 
 import type { TokenScope } from "@fontego/core";
+import { mcpResource } from "../mcp/resource.ts";
 import type { Message } from "./mailer.ts";
 
 const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
-/** `url`: the instance's public address, for signing in from the CLI. */
+/**
+ * `url`: the instance's public address. The invitation says both ways to work with it, always (2026-11-29): from a
+ * computer, with the CLI (and the agents there), and from an app that takes connectors (claude.ai, Claude Desktop),
+ * with this instance's MCP address. Whoever only uses an app needs nothing else.
+ */
 export function invitationMail(o: { instance: string; url: string; to: string; link: string; inviter: string; expiresAt: string }): Message {
   return {
     kind: "invitation",
@@ -18,13 +23,20 @@ export function invitationMail(o: { instance: string; url: string; to: string; l
       `Choose your password here. The link works once, until ${when(o.expiresAt)}:`,
       o.link,
       "",
-      "To work from your computer, or with your AI agent, install the fontego command and sign in:",
+      "Then work with it in either of two ways, or both:",
+      "",
+      "From your computer, or with your AI agent there: install the fontego command and sign in.",
       "",
       "  npm i -g fontego",
       `  fontego login ${o.url.replace(/\/+$/, "")}`,
       "  fontego setup     (teaches the AI agents on your computer to use it)",
       "",
-      "Without npm, on Linux or macOS: curl -fsSL https://fontego.ai/install.sh | sh",
+      "  Without npm, on Linux or macOS: curl -fsSL https://fontego.ai/install.sh | sh",
+      "",
+      "From claude.ai, Claude Desktop or another app: add a custom connector with this address (in claude.ai,",
+      `Plugins › Add › Add custom connector). It takes you to ${o.instance} to sign in and choose which workspaces it reaches.`,
+      "",
+      `  ${mcpResource({ publicUrl: o.url })}`,
       "",
       "If you weren't expecting this, you can ignore it.",
       "",

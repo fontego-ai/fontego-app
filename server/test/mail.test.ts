@@ -123,13 +123,23 @@ describe("without SMTP", () => {
 });
 
 describe("the invitation", () => {
+  const m = invitationMail({ instance: "Acme", url: "https://files.acme.example/", to: "ana@example.org", link: "https://files.acme.example/#/link/x", inviter: "Joel", expiresAt: "2026-12-01T10:00:00.000Z" });
+
   test("says how to work from the computer: install the CLI, sign in to this instance, teach the agents", () => {
-    const m = invitationMail({ instance: "Acme", url: "https://files.acme.example/", to: "ana@example.org", link: "https://files.acme.example/#/link/x", inviter: "Joel", expiresAt: "2026-12-01T10:00:00.000Z" });
     expect(m.text).toContain("Joel invited you to Acme.");
     expect(m.text).toContain("npm i -g fontego");
     expect(m.text).toContain("fontego login https://files.acme.example\n");
     expect(m.text).toContain("fontego setup");
     // As the web app says it, for whoever has no npm
     expect(m.text).toContain("Without npm, on Linux or macOS: curl -fsSL https://fontego.ai/install.sh | sh");
+  });
+
+  test("and, always, how to work from an app: a custom connector with this instance's MCP address (2026-11-29)", () => {
+    expect(m.text).toContain("From claude.ai, Claude Desktop or another app: add a custom connector with this address");
+    expect(m.text).toContain("Plugins › Add › Add custom connector");
+    expect(m.text).toContain("\n  https://files.acme.example/mcp\n");
+    // Both ways after the password, which either one needs
+    expect(m.text.indexOf(m.link!)).toBeLessThan(m.text.indexOf("From your computer"));
+    expect(m.text.indexOf("From your computer")).toBeLessThan(m.text.indexOf("From claude.ai"));
   });
 });
