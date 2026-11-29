@@ -2,7 +2,7 @@
 // Adapters: "disk" (bare repos on the node's disk). Planned: "s3" (disk as cache + bucket as truth),
 // "forge" (an existing GitLab/Gitea/GitHub used as storage or mirror).
 
-import type { Commit, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+import type { Commit, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 
 export interface Entry {
   path: string;
@@ -102,7 +102,10 @@ export interface RepoStore {
   walk(ws: string, opts: WalkOptions): AsyncIterable<Commit>;
   /** What changed between two commits; from=null means the full tree of "to" */
   diff(ws: string, from: string | null, to: string): Promise<SyncChange[]>;
-  grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]>;
+  /** Lines that hold the text (case ignored), at most `limit`, and whether that was all */
+  grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<{ hits: SearchHit[]; complete: boolean }>;
+  /** The files that hold the text and how many of their lines do, at most `limit`, with the totals of all */
+  grepFiles(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<{ files: SearchFile[]; total: { files: number; lines: number } }>;
   /** Writes one commit on main with compare-and-swap; returns its id, or null if nothing changed */
   commit(ws: string, input: CommitInput): Promise<string | null>;
   /**

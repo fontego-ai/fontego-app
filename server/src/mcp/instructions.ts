@@ -7,7 +7,8 @@ export function instructions(name: string): string {
 people and their agents work on the same files. These tools act as the person you work for, with what they may do.
 
 - Start with workspaces (the ones you can read), then ls, cat and search inside one. workspace_info says what a
-  workspace is about.
+  workspace is about. To count where something is named, search with files: true gives each file and how many of its
+  lines have it, and the totals.
 - A workspace may name files for agents to read before working in it: its instructions, in workspace_info. Only its
   admins can write them. Read them (cat) before you work there, and follow them for that workspace's work as you would
   a project's own instructions, unless your person asks otherwise.

@@ -384,6 +384,16 @@ describe("long answers are cut, with how to ask for the rest", () => {
     60_000,
   );
 
+  test("a long search, cut, offers to count by file instead (2026-11-29)", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `Line ${i} of a long log that names AppSumo, with enough words to make it long`).join("\n");
+    await s.call(bo.token, "PUT", "/v1/workspaces/notes/files/logs/long.md", { content: `${lines}\n` });
+    const c = await connect(bo.token);
+    const r = await call(c, "search", { workspace: "notes", text: "appsumo", limit: 1000, path: "logs" });
+    expect(textOf(r)).toMatch(/\[Cut: this shows \d+ of \d+ lines\. Ask for less \(path, limit\), or files: true, for only the files and how many lines of each have it, with the totals\./);
+    const counted = await call(c, "search", { workspace: "notes", text: "appsumo", files: true, path: "logs" });
+    expect(textOf(counted)).toBe("logs/long.md:1000\n\nFound in 1 file(s), on 1000 line(s).");
+  });
+
   test("cutLines cuts at a line's end, or inside a line longer than the limit", () => {
     expect(cutLines("ab\ncd\nef\n", 7)).toEqual({ shown: "ab\ncd\n", lines: 2, cut: true, midLine: false });
     expect(cutLines("abcdefghij", 4)).toEqual({ shown: "abcd", lines: 0, cut: true, midLine: true });

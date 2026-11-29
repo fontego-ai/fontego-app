@@ -38,9 +38,11 @@ export type CliBinding = { command: CommandDecl } | { builtins: string[] } | { e
  * - `description`: a description of its own instead of the command's summary;
  * - `destructive`: whether it may change or remove what is there, when its method says otherwise (a POST that moves a
  *   file does; a DELETE that only unpins doesn't). By its method: POST only adds; PUT, PATCH and DELETE may change.
+ * - `less`: another way to ask for less, which the notice of a cut answer offers after the fields that narrow it
+ *   ("files: true, for only the files...").
  * One without a command has no tool, and says why: with `exempt` here, or with the CLI's own exemption.
  */
-export type McpBinding = { exempt: string } | { description?: string; destructive?: boolean };
+export type McpBinding = { exempt: string } | { description?: string; destructive?: boolean; less?: string };
 
 type ParamNames<P extends string> = P extends `${string}{${infer Name}}${infer Rest}`
   ? (Name extends `+${infer N}` ? N : Name) | ParamNames<Rest>

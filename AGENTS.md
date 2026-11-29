@@ -144,7 +144,8 @@ whoever has that role in none they reach (`Workspaces.topRole`, one query). **A 
 reachable over HTTP), with the client `mcp` and the agent (the `fontego-agent` header, or the 2026 envelope's
 `clientInfo.name`), so access, validation, errors and the log are the same. A tool it doesn't list still runs, and
 the router says why not. **Answers:** the API's data in `structuredContent` and the CLI's text (core's `renderOutput`),
-cut at 40,000 characters at a line's end with what is left and which fields ask for less; data over 64 KiB doesn't
+cut at 40,000 characters at a line's end with what is left and which fields ask for less (and what else does, when the
+operation says it in `mcp.less`: a search offers `files`); data over 64 KiB doesn't
 come. A file (`cat`) is its text, cut by lines with how to ask for the next ones (`GET /files/{path}?lines=A-B`,
 `files/lines.ts`, which says `x-lines` and `x-total-lines`; the hash stays the whole file's), and a binary only its
 data. An error is the tool's (`isError`), with `error:` and `hint:`. **Signing in:** only `Authorization: Bearer`
@@ -433,6 +434,12 @@ refused before the text is looked for; a result over `maxFileBytes` is refused b
 with our own Knuth–Morris–Pratt (`Needle`), never the engine's `indexOf` or `replaceAll`: those are quadratic for a
 long text that almost matches all along a repetitive file (33 s for 800 KB), which any editor could send. The web app
 doesn't use it: its editor sends the whole draft with its base, which merges the same way.
+
+**Searching** (2026-11-29, after an agent spent five minutes counting the files that named a word): `fontego search`
+(`GET /search`) gives each line that has the text, or with `--files` each file and how many of its lines have it (`git
+grep --count`, `RepoStore.grepFiles`, one short record per file) with the totals of all, past the limit too; every
+answer says whether there was more (`complete`: git gives each file one line more than the limit, so one file alone
+past it shows) and the commit it searched (`rev`).
 
 **The change log** (`changes`, `fontego admin audit changes`) says who wrote each commit and with which session or
 token, whatever the commit's author says. Labels can repeat, so every commit the gate writes also carries the ids in

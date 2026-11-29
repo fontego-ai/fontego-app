@@ -15,6 +15,13 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   Naming a file protects it: only the workspace's admins write it.
 - The database goes to schema version 21: a 0.1.0 server won't open it again.
 
+### Files
+
+- **Count what a search finds.** `fontego search WS TEXT --files` (`files` in the MCP's `search`) gives each file
+  that has the text and how many of its lines do, with how many files and lines in all, past the limit too. Every
+  search says when it stopped before the end (`complete`), and the commit it searched (`rev`). A long search cut
+  short, in the CLI or the MCP, offers `--files`.
+
 ## 0.1.0
 
 The first public version. Made and tested with `fontego` 0.2.0.
