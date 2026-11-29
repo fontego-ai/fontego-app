@@ -72,6 +72,7 @@ export function commandNames(): Set<string> {
 function argNote(a: UsageArg & { secret?: boolean; stdin?: boolean }): string {
   if (a.secret) return "Left out, it is asked for without showing what you type";
   if (a.stdin) return "Left out, it is read from stdin";
+  if (a.list) return a.optional ? "Optional; several may follow" : "One or more";
   return a.optional ? "Optional" : "";
 }
 

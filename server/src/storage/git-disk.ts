@@ -4,7 +4,7 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Commit, CommitFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+import type { Commit, CommitFile, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 import { git, GitError, gitStream, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
 import {
   StaleHeadError,
@@ -324,13 +324,14 @@ export class GitDiskStore implements RepoStore {
   }
 
   /**
-   * Lines that hold the text, at most `limit`. Git's output is read as it comes and git stopped once there are enough:
-   * a hit keeps the first SEARCH_LINE_BYTES of its line, shown around the match (SEARCH_CONTEXT characters each side),
-   * and an answer at most SEARCH_BYTES of text. Before (2026-11-28) each hit was its whole line: three one-line files
-   * of 19.5 MB made one search a 58.5 MB answer, and five at once took the server to 1.75 GB.
+   * Lines that hold the text, at most `limit`, and whether there are more. Git's output is read as it comes and git
+   * stopped once there are enough: a hit keeps the first SEARCH_LINE_BYTES of its line, shown around the match
+   * (SEARCH_CONTEXT characters each side), and an answer at most SEARCH_BYTES of text. Before (2026-11-28) each hit was
+   * its whole line: three one-line files of 19.5 MB made one search a 58.5 MB answer, and five at once took the server
+   * to 1.75 GB. Git gives each file one line more than the limit, so one file that alone has more says so too.
    */
-  async grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<SearchHit[]> {
-    const args = ["grep", "-z", "-n", "-I", "-F", "-i", `--max-count=${limit}`, "-e", query, rev];
+  async grep(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<{ hits: SearchHit[]; complete: boolean }> {
+    const args = ["grep", "-z", "-n", "-I", "-F", "-i", `--max-count=${limit + 1}`, "-e", query, rev];
     if (prefix) args.push("--", prefix);
     const hits: SearchHit[] = [];
     const lead = `${rev}:`;
@@ -355,18 +356,64 @@ export class GitDiskStore implements RepoStore {
       hits.push({ path: where.startsWith(lead) ? where.slice(lead.length) : where, line: Number(num), text });
       budget -= text.length + where.length;
     };
+    // Full: as many hits as asked, or as much text as an answer carries. Anything git says after that is one more.
+    const full = () => hits.length >= limit || budget <= 0;
     for await (const chunk of gitStream(args, { gitDir: this.dir(ws), ok: [0, 1] })) {
       let from = 0;
       for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, from)) {
+        if (full()) return { hits, complete: false };
         take(chunk.subarray(from, at));
         finish();
         from = at + 1;
-        if (hits.length >= limit || budget <= 0) return hits;
       }
-      take(chunk.subarray(from));
+      if (from < chunk.length) {
+        if (full()) return { hits, complete: false };
+        take(chunk.subarray(from));
+      }
     }
-    if (size) finish();
-    return hits.slice(0, limit);
+    if (size) {
+      if (full()) return { hits, complete: false };
+      finish();
+    }
+    return { hits, complete: true };
+  }
+
+  /**
+   * The files that hold the text, and how many of their lines do: at most `limit` of them, in the order of their paths,
+   * and the totals of all, past the limit too. Git counts them (`--count`), one short line per file, so the whole
+   * answer is read whatever its number, and only `limit` files are kept.
+   */
+  async grepFiles(ws: string, rev: string, query: string, prefix: string, limit: number): Promise<{ files: SearchFile[]; total: { files: number; lines: number } }> {
+    const args = ["grep", "-z", "-c", "-I", "-F", "-i", "-e", query, rev];
+    if (prefix) args.push("--", prefix);
+    const files: SearchFile[] = [];
+    const total = { files: 0, lines: 0 };
+    const lead = `${rev}:`;
+    const decoder = new TextDecoder();
+    // One record per file: "<rev>:<path>\0<lines>\n" (a workspace's paths hold no NUL nor line break)
+    const record = (bytes: Uint8Array) => {
+      const text = decoder.decode(bytes);
+      const nul = text.lastIndexOf("\0");
+      const lines = Number(text.slice(nul + 1));
+      if (nul < 0 || !Number.isInteger(lines)) return;
+      total.files++;
+      total.lines += lines;
+      const where = text.slice(0, nul);
+      if (files.length < limit) files.push({ path: where.startsWith(lead) ? where.slice(lead.length) : where, lines });
+    };
+    let parts: Uint8Array[] = [];
+    for await (const chunk of gitStream(args, { gitDir: this.dir(ws), ok: [0, 1] })) {
+      let from = 0;
+      for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, from)) {
+        parts.push(chunk.subarray(from, at));
+        record(Buffer.concat(parts));
+        parts = [];
+        from = at + 1;
+      }
+      if (from < chunk.length) parts.push(chunk.subarray(from));
+    }
+    if (parts.length) record(Buffer.concat(parts));
+    return { files, total };
   }
 
   async importHistory(ws: string, source: HistorySource, keep: KeepFile): Promise<ImportedHistory> {

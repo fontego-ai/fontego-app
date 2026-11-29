@@ -17,6 +17,7 @@ import {
   type Commit,
   type HistoryResponse,
   type LastChange,
+  type SearchResponse,
   type SyncResponse,
   type TreeResponse,
 } from "@fontego/core";
@@ -31,6 +32,9 @@ import { lineSlice, parseLines } from "./lines.ts";
 import { writeChanges } from "./write.ts";
 
 const SYNC_COMMANDS = ["clone", "link", "sync", "watch"];
+
+/** How many lines (or files) a search gives: by default, and at most */
+const SEARCH_LIMIT = { default: 100, max: 1000 } as const;
 
 function asPath(raw: string): string {
   try {
@@ -259,7 +263,7 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/search",
-    summary: "Find text in the workspace's files",
+    summary: "Find text in the workspace's files, case ignored: each line that has it, or (files=1) each file and how many of its lines have it, with the totals",
     access: { workspace: "reader" },
     query: SearchQuery,
     cli: {
@@ -270,18 +274,41 @@ export const fileOperations = [
         args: [WORKSPACE, { name: "TEXT", to: "query.q", description: "What to look for" }],
         flags: [
           { name: "path", type: "string", to: "query.path", value: "FOLDER", description: "Only inside this folder" },
-          { name: "limit", type: "number", to: "query.limit", value: "N", description: "At most this many lines (default 100)" },
+          { name: "files", type: "boolean", to: "query.files", description: "Only the files that have it, each with how many of its lines do, and how many files and lines in all" },
+          { name: "limit", type: "number", to: "query.limit", value: "N", description: `At most this many lines, or files with --files (default ${SEARCH_LIMIT.default}, at most ${SEARCH_LIMIT.max})` },
         ],
-        output: { kind: "lines", rows: "hits", line: "{path}:{line}: {text}", empty: "(nothing found)" },
+        output: {
+          kind: "lines",
+          rows: "hits",
+          // A line: path:12: text. A file (--files): path:3, as grep -c writes it.
+          line: "{path}{line|if::}{line}{text|if:: }{text}{lines|if::}{lines}",
+          footer: [
+            "{total.files|if:Found in }{total.files}{total.files|if: file(s), on }{total.lines}{total.files|if: line(s).}",
+            `{complete|map:false=There is more: --limit N for more (at most ${SEARCH_LIMIT.max}) or --path FOLDER for one folder. --files counts every file that has it and its lines.}`,
+          ],
+          empty: "(nothing found)",
+        },
       },
     },
+    // A cut answer says how to ask for less; for a search, counting is often what was wanted (2026-11-29: an agent
+    // counting the files that named a word spent five minutes searching folder by folder)
+    mcp: { less: "files: true, for only the files and how many lines of each have it, with the totals" },
+    answers: answer<SearchResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
       if (query.q.trim().length < 2) throw badRequest("invalid_query", "Search for at least 2 characters.");
       if (query.q.length > 1000) throw badRequest("invalid_query", "Search for at most 1,000 characters.");
+      const files = isOn(query.files);
       const head = await ctx.repos.head(slug);
-      if (!head) return { hits: [] };
-      return { hits: await ctx.repos.grep(slug, head, query.q, asPrefix(query.path), limit(query.limit, 100, 1000)) };
+      if (!head) return files ? { rev: null, hits: [], complete: true, total: { files: 0, lines: 0 } } : { rev: null, hits: [], complete: true };
+      const prefix = asPrefix(query.path);
+      const n = limit(query.limit, SEARCH_LIMIT.default, SEARCH_LIMIT.max);
+      if (files) {
+        const found = await ctx.repos.grepFiles(slug, head, query.q, prefix, n);
+        return { rev: head, hits: found.files, complete: found.files.length === found.total.files, total: found.total };
+      }
+      const found = await ctx.repos.grep(slug, head, query.q, prefix, n);
+      return { rev: head, hits: found.hits, complete: found.complete };
     },
   }),
 

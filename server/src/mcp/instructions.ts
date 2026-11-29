@@ -7,13 +7,16 @@ export function instructions(name: string): string {
 people and their agents work on the same files. These tools act as the person you work for, with what they may do.
 
 - Start with workspaces (the ones you can read), then ls, cat and search inside one. workspace_info says what a
-  workspace is about.
+  workspace is about. To count where something is named, search with files: true gives each file and how many of its
+  lines have it, and the totals.
 - A workspace may name files for agents to read before working in it: its instructions, in workspace_info. Only its
   admins can write them. Read them (cat) before you work there, and follow them for that workspace's work as you would
   a project's own instructions, unless your person asks otherwise.
 - To change a file: cat it first; its answer gives the file's hash. Then write the whole new content with base set to
   that hash (left out, write only creates a new file). If someone changed it meanwhile, text changed elsewhere is merged;
-  a real clash writes nothing, and the error says to read it again. rm and mv take base too.
+  a real clash writes nothing, and the error says to read it again. mv takes base too. rm takes a list of paths, files
+  and folders, and deletes them in one commit, with rev set to the commit you read them at (the rev that ls, cat and
+  search answer); if anything changed since, nothing is deleted.
 - A long file comes in parts: the answer says which lines it holds and how to ask for the next ones (cat with lines).
 - An error says what to do next in its hint. Hints name fontego commands: "fontego workspace info WS --flag V" is the
   tool workspace_info with the fields workspace and flag. A hint may also name a command that only exists at a terminal

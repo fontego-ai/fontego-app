@@ -153,7 +153,8 @@ function dataResult(tool: Tool, data: unknown, vars: TemplateVars): ToolResult {
   const json = JSON.stringify(data);
   const fits = json.length <= MAX_DATA;
   const ask = narrowers(tool);
-  const less = ask.length ? `Ask for less (${ask.join(", ")}).` : "Ask for less.";
+  const other = tool.op.mcp && "less" in tool.op.mcp ? tool.op.mcp.less : undefined;
+  const less = `Ask for less${ask.length ? ` (${ask.join(", ")})` : ""}${other ? `, or ${other}` : ""}.`;
   const notes = [
     ...(c.cut ? [`Cut: ${c.midLine ? "this shows the start of a long line" : `this shows ${c.lines} of ${countLines(full)} lines`}. ${less}`] : []),
     ...(!fits ? [`The data behind it (${kb(json.length)}) is too long to come with it. ${c.cut ? "" : less}`.trim()] : []),

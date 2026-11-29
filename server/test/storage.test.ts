@@ -92,9 +92,14 @@ describe("GitDiskStore", () => {
     expect(await store.isAncestor("demo", first, second!)).toBe(true);
     expect(await store.isAncestor("demo", second!, first)).toBe(false);
 
-    const hits = await store.grep("demo", second!, "mundo", "", 10);
+    const { hits, complete } = await store.grep("demo", second!, "mundo", "", 10);
     expect(hits.map((h) => h.path).sort()).toEqual(["notes/a b.md", "notes/c.md"]);
     expect(hits[0]!.line).toBe(1);
+    expect(complete).toBe(true);
+    expect(await store.grep("demo", second!, "mundo", "", 1)).toMatchObject({ hits: [{ line: 1 }], complete: false });
+    const files = await store.grepFiles("demo", second!, "mundo", "", 1);
+    expect(files.files).toHaveLength(1);
+    expect(files.total.files).toBe(2);
   });
 
   test("resolve rejects option-looking revisions", async () => {
