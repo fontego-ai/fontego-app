@@ -292,7 +292,7 @@ const KIND_VERB: Record<PathRule["kind"], string> = { protected: "protect", reje
 const KIND_TEXT: Record<PathRule["kind"], string> = {
   protected: "Only the admins of this workspace write these: the instructions, skills and settings that everyone’s agents follow.",
   rejected:
-    "Nobody writes these, and synced folders don’t get them: they could run code on the machines of everyone who syncs. Only a server admin changes this list.",
+    "Nobody writes these, and synced folders don’t get them: by default, what could run code on the machines of everyone who syncs. Only a server admin changes this list.",
   union:
     "When two people add lines at the same place of one of these files at once, both additions stay, the one already here first, with no conflict copy. A line someone took out or changed still clashes, as anywhere else. For notes and logs that everyone adds to.",
 };

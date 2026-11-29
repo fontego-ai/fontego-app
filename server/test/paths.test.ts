@@ -242,3 +242,35 @@ describe("the union list: both additions kept (2026-11-29)", () => {
     expect([r.status, r.data.error.code]).toEqual([409, "conflict"]);
   });
 });
+
+describe("what a refusal says to whom (2026-11-29)", () => {
+  let t: TestServer;
+  let ed: { token: string; id: number };
+  let ad: { token: string; id: number };
+  beforeAll(async () => {
+    t = startTestServer();
+    ed = t.person("ed@example.org", "Ed");
+    ad = t.person("ad@example.org", "Ad");
+    await t.call(t.adminToken, "POST", "/v1/workspaces", { slug: "w" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ed@example.org", { role: "editor" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ad@example.org", { role: "admin" });
+  });
+  afterAll(() => t.stop());
+  const write = (token: string, path: string) => t.call(token, "PUT", `/v1/workspaces/w/files/${path}`, { content: "x\n" });
+
+  test("an editor, through a token or not, is told to ask an admin; an admin's token, to sign in as themselves", async () => {
+    for (const token of [ed.token, t.token(ed.id, { access: "write" })]) {
+      const r = await write(token, "AGENTS.md");
+      expect([r.data.error.code, r.data.error.hint]).toEqual(["path_protected", `It matches "**/AGENTS.md" (fontego workspace paths w). Ask an admin of the workspace to make this change.`]);
+    }
+    const r = await write(t.token(ad.id, { access: "write" }), "AGENTS.md");
+    expect(r.data.error.hint).toContain("A token never writes a protected path, not even an admin's: make this change signed in as yourself");
+  });
+
+  test("a rejected path says it is rejected, not why the instance's default rejects its own", async () => {
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/paths/rejected/webapp/**");
+    const r = await write(ad.token, "webapp/page.tsx");
+    expect([r.data.error.code, r.data.error.message]).toEqual(["path_rejected", `webapp/page.tsx can't be written in "w": nobody writes the paths it rejects, and nobody who syncs it gets them.`]);
+    expect(r.data.error.message).not.toContain("run code");
+  });
+});

@@ -10,6 +10,16 @@ import type { Principal } from "../identity.ts";
 import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import type { Reply } from "./respond.ts";
 
+/**
+ * A workspace and what a caller may do in it: `role`, what this credential may do (a token or a connected app is held
+ * to editor at most, and to reader if it only reads); `person`, the role of its person, the same for a session.
+ */
+export interface WorkspaceAccess {
+  row: WorkspaceRow;
+  role: Role;
+  person: Role;
+}
+
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
@@ -64,7 +74,7 @@ export interface Call<P extends string, Q, B, A extends Access> {
   query: Parsed<Q>;
   body: Parsed<B>;
   /** The workspace in the path and the caller's role in it, for operations with `{ workspace: role }` access */
-  workspace: A extends { workspace: Role } ? { row: WorkspaceRow; role: Role } : undefined;
+  workspace: A extends { workspace: Role } ? WorkspaceAccess : undefined;
   /** Lets a long-lived answer (an event stream) lift the idle timeout */
   server?: ServerHandle;
   /** The agent the client says it runs under ("claude-code"), from the fontego-agent header. For the log, not trust. */

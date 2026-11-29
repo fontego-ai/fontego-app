@@ -13,6 +13,11 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   Settings › Instructions for agents). They come with the workspace (`fontego info`, `workspace_info`), and the MCP
   tells every agent that connects, claude.ai's too, to read them first and follow them for that workspace's work.
   Naming a file protects it: only the workspace's admins write it.
+- **What an app or a token can do, and your own role.** Through a connected app or a token, which never manage a
+  workspace, `workspaces` and `workspace info` give both: `role`, what that credential can do, and `personRole`, the
+  person's own role when it is more (`editor (your own: admin)`), so an agent doesn't tell an admin they are an editor.
+- Clearer refusals: a protected path tells whoever isn't an admin to ask one, and an admin's token or app to make the
+  change signed in as themselves; a rejected path no longer says why the instance's default rejects its own files.
 - The database goes to schema version 22: a 0.1.0 server won't open it again.
 
 ### Sync

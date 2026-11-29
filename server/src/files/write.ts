@@ -8,14 +8,14 @@
 // when the server starts. Labels can repeat; ids can't. Commits that didn't come through here (an imported history)
 // carry no ids, and are never counted as anyone's change.
 
-import type { ChangeSet, ChangeSetResult, Commit, Credential, Role } from "@fontego/core";
+import type { ChangeSet, ChangeSetResult, Commit, Credential } from "@fontego/core";
 import type { AuditCredential } from "../audit/audit.ts";
 import type { Context } from "../context.ts";
 import { ApiError } from "../errors.ts";
 import { scopedAs, type Principal } from "../identity.ts";
-import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { notifyLive } from "../live/live.ts";
 import { archivedError, workspaceAccess } from "../http/router.ts";
+import type { WorkspaceAccess } from "../http/operation.ts";
 import { applyChangeSet, commitSubject } from "./changes.ts";
 
 /** The commit trailer that says how the writer signed in: "Session: cli joel-laptop", "Token: CI of the website", "App: Claude". */
@@ -69,7 +69,7 @@ export function writerOf(c: Commit): { userId: number; by: AuditCredential | nul
 export async function writeChanges(
   ctx: Context,
   me: Principal,
-  workspace: { row: WorkspaceRow; role: Role },
+  workspace: WorkspaceAccess,
   changeSet: ChangeSet,
   from: { client: string; agent: string | null },
 ): Promise<ChangeSetResult> {
@@ -98,7 +98,7 @@ export async function writeChanges(
       const now = workspaceAccess(ctx, me, slug, "editor");
       if (now.row.archived) throw archivedError(slug);
       return {
-        guard: ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me) }),
+        guard: ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me), person: now.person }),
         union: ctx.pathRules.union(now.row),
       };
     },

@@ -42,7 +42,8 @@ to send your answer to an address it doesn't declare), the page says why and sen
 What a [token](/guides/tokens/) can, and only through the MCP endpoint:
 
 - In each workspace you gave it, what you can do there, up to reading or writing files. Never more than you: lose a
-  workspace, and it loses it too.
+  workspace, and it loses it too. What it lists says both: `role` is what the app can do, and `personRole` your own
+  role, when it is more, so your agent tells you what you are.
 - Never manage a workspace (members, paths, its name), never write its protected paths (`AGENTS.md`, skills, agent
   rules), never touch your account, and never act as a server admin, even if you are one.
 - Its access works only at your Fontego's MCP address: sent to the API directly, it gets 401 `mcp_only`.

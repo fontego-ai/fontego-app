@@ -6,6 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
+import { renderOutput, type CommandOutput } from "@fontego/core";
 import { createApi } from "../src/http/router.ts";
 import type { Principal } from "../src/identity.ts";
 import { MAX_LIVE_APPS } from "../src/oauth/apps.ts";
@@ -590,6 +591,21 @@ describe("what an app reaches, checked for every operation", () => {
     // A server admin's app reaches the workspaces its person is a member of, as a token would: not every one
     expect((await call(adminsApp, "GET", "/v1/workspaces")).data.workspaces.map((w: any) => w.slug).sort()).toEqual(["other", "solo", "team"]);
     expect((await call(read, "GET", "/v1/me")).data.credential).toMatchObject({ type: "app", label: "Helper", scope: { workspaces: ["team"], access: "read" } });
+  });
+
+  test("lists and one workspace say what the app can do, and its person's own role when that is more (2026-11-29)", async () => {
+    const listed = (await call(write, "GET", "/v1/workspaces")).data;
+    expect(listed.workspaces.map((w: any) => [w.slug, w.role, w.personRole])).toEqual([["team", "editor", "admin"]]);
+    const one = (await call(read, "GET", "/v1/workspaces/team")).data;
+    expect([one.role, one.personRole]).toEqual(["reader", "admin"]);
+    // In words, as the MCP gives them to the agent and the CLI prints them
+    const command = (name: string) => OPERATIONS.find((o) => o.cli && "command" in o.cli && o.cli.command?.name === name)!.cli as { command: { output: CommandOutput } };
+    expect(renderOutput(command("workspaces").command.output, listed, {})).toContain("editor (your own: admin)");
+    expect(renderOutput(command("workspace info").command.output, one, {})).toContain("role: reader (your own: admin)");
+    // A session's answer says one role, its person's
+    const own = (await s.call(ana.token, "GET", "/v1/workspaces/team")).data;
+    expect([own.role, "personRole" in own]).toEqual(["admin", false]);
+    expect(renderOutput(command("workspace info").command.output, own, {})).toContain("role: admin · head");
   });
 
   test("it writes where it may, the commit and the logs say which app, and never a protected path", async () => {

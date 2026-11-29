@@ -13,7 +13,8 @@ patterns to keep that safe, and a third for files that everyone adds to:
   live), MCP server lists (also Roo Code's, Kiro's and Amazon Q's), OpenCode's config and plugins, Codex's and Gemini
   CLI's project settings, Cursor's and Copilot's hooks, and what makes a package manager run code from the folder:
   `bunfig.toml` (its preload), `.npmrc` (its `node-options` reach every script) and `.yarnrc.yml` (its `yarnPath`).
-  A rejected file already in a workspace is never handed to anyone's sync.
+  A rejected file already in a workspace is never handed to anyone's sync. A workspace may also reject anything else
+  it keeps out, such as the code folders of a project that lives next to its notes.
 - **Union paths** are where two people adding lines at the same place of a file at once both keep theirs, instead of
   a [conflict copy](/guides/sync/#conflict-copies) (below). Empty unless the workspace's admins list some.
 
@@ -40,7 +41,9 @@ A workspace's admins change its protected and union lists; its rejected list tak
 they are in the workspace's **Security** tab.
 
 A refused write fails with 422, naming the path and the pattern (`fontego write` leaves with 5, not allowed). A sync
-sets that file aside, says the path and the pattern too, and sends the rest.
+sets that file aside, says the path and the pattern too, and sends the rest. Someone who isn't an admin of the
+workspace is told to ask one. Through a [token](/guides/tokens/) or a [connected app](/guides/connected-apps/), which
+never write a protected path, an admin is told to make that change signed in as themselves.
 
 ## Both additions kept
 

@@ -312,7 +312,8 @@ that still work per person. Only its SHA-256 and its first characters (`hint`) a
 a workspace is one rule, in SQL, in `workspaces/workspaces.ts` (`reach`, for every list, the directory, and `roleIn`
 for one workspace, which the live streams and presence ask for a token): its person's role, and for a token only
 within its scope and up to reader or editor, so it never manages a workspace nor writes a protected path. A token's
-event stream gets nothing of a workspace it doesn't reach, and "your workspaces changed" only without the name. A token's `Principal` has `isAdmin` false and a
+event stream gets nothing of a workspace it doesn't reach, and "your workspaces changed" only without the name. A list or one workspace gives a token or an app what it may
+do (`role`) and, when its person may do more, their own (`personRole`), so an agent tells its person what they are. A token's `Principal` has `isAdmin` false and a
 `scope`, so everything that asks treats it as someone who isn't a server admin; the access level `session` keeps it
 out of the account's routes, `fontego open` and the web app (`POST /session` takes no token). Out of scope is the
 router's 404, a write with a read token 403 `token_scope`, anything else 403 `token_not_allowed` with how to sign in;
@@ -370,7 +371,9 @@ own lists or else the instance's (`paths.protected` and `paths.rejected` in the 
 instructions, skills and rules, and hook, MCP and plugin configs). Every write goes through the check, in
 `files/changes.ts`, only for what would really change; a refusal is a 422 naming the path and the pattern, so sync
 sets that file aside and sends the rest. A symlink also counts for what it would bring in below it. Rejected files are
-never handed to sync, so one already in a workspace reaches nobody. A third list, **union** (2026-11-29, the
+never handed to sync, so one already in a workspace reaches nobody. A refusal says what its writer can do: whoever
+isn't an admin, ask one; an admin through a token or an app, make the change signed in as themselves (the router's
+`WorkspaceAccess` carries the person's role beside the credential's). A third list, **union** (2026-11-29, the
 workspace's own only, empty by default, column `union_paths`), keeps both additions: where `git merge-file` clashes
 and both sides only added lines at the same place, neither taking out or changing a line of the base,
 `unionOfAdditions` (`files/union.ts`) keeps both, the workspace's first, as Git's `merge=union` held to the case that

@@ -4,9 +4,9 @@
 //
 // - Protected: only the workspace's admins create, change, move or delete them. By default, what instructs
 //   everyone's agents.
-// - Rejected: nobody writes them, admins included, because such files would run code on the machines of everyone
-//   who syncs. They are never handed to sync either, so one already in a workspace reaches nobody; an admin can
-//   delete it.
+// - Rejected: nobody writes them, admins included. By default, files that would run code on the machines of
+//   everyone who syncs; a workspace may reject anything else it keeps out (a code folder of one of its people). They
+//   are never handed to sync either, so one already in a workspace reaches nobody; an admin can delete it.
 // - Union: where two people add lines at the same place of a file at once, both additions stay, the workspace's
 //   first, instead of a conflict, as long as neither took out or changed a line (files/union.ts). Notes, logs.
 //
@@ -81,23 +81,32 @@ export class PathRules {
   /**
    * The check every write to this workspace goes through, for someone with this role in it. `scoped`: the write comes
    * with a token or a connected app, which never writes a protected path, whoever its person is (its role is capped
-   * below admin). The files the workspace names as its instructions for agents are protected as well, whatever the
-   * lists say: what every agent there is told to read is written by its admins only.
+   * below admin); `person`, then, is its person's own role, so a refusal says what that person can do. The files the
+   * workspace names as its instructions for agents are protected as well, whatever the lists say: what every agent
+   * there is told to read is written by its admins only.
    */
-  guard(row: WorkspaceRow, role: Role, opts: { scoped?: "token" | "app" } = {}): PathGuard {
+  guard(row: WorkspaceRow, role: Role, opts: { scoped?: "token" | "app"; person?: Role } = {}): PathGuard {
     const rejected = this.of(row, "rejected").patterns;
     const protectedPaths = this.of(row, "protected").patterns;
     const instructions = instructionsOf(row);
     // A symlink also stands for every path below it on the machines that sync it.
     const hit = (patterns: string[], path: string, symlink: boolean) => patterns.find((p) => matchPath(p, path) || (symlink && patternReachesBelow(p, path)));
     const where = `fontego workspace paths ${row.slug}`;
+    // What the person can do about it: an admin, through a token or an app, makes the change signed in as themselves
+    const credential = opts.scoped === "app" ? "A connected app" : "A token";
+    const instead =
+      opts.scoped && opts.person === "admin"
+        ? `${credential} never writes a protected path, not even an admin's: make this change signed in as yourself, in the web app or with fontego.`
+        : "Ask an admin of the workspace to make this change.";
     return (path, how, symlink) => {
       const reject = hit(rejected, path, symlink);
       if (reject && how === "write") {
+        // Why it is rejected is the workspace's: its own list may keep out anything (someone's code folder), not only
+        // the instance's default of what would run code
         throw new ApiError(
           422,
           "path_rejected",
-          `${path} can't be written in "${row.slug}": files there could run code on the machine of everyone who syncs it.`,
+          `${path} can't be written in "${row.slug}": nobody writes the paths it rejects, and nobody who syncs it gets them.`,
           `It matches "${reject}" in the workspace's rejected paths (${where}). Keep it out of the workspace; to stop sync sending it, list it in .fontegoignore.`,
           { path, pattern: reject },
         );
@@ -111,9 +120,7 @@ export class PathRules {
           422,
           "path_protected",
           `Only an admin of "${row.slug}" can ${how === "write" ? "write" : "delete or move"} ${path}: it is a protected path.`,
-          opts.scoped
-            ? `${why} ${opts.scoped === "app" ? "A connected app" : "A token"} never writes a protected path: sign in as yourself to make this change, if you are an admin of "${row.slug}".`
-            : `${why} Ask an admin of the workspace to make this change.`,
+          `${why} ${instead}`,
           { path, pattern: (guarded ?? told)! },
         );
       }

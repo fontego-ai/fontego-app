@@ -70,7 +70,7 @@ export const workspaceOperations = [
           rows: "workspaces",
           columns: [
             { header: "WORKSPACE", value: "{slug}" },
-            { header: "ROLE", value: "{role}" },
+            { header: "ROLE", value: "{role}{personRole|if: (your own: }{personRole}{personRole|if:)}" },
             { header: "CATEGORY", value: "{category|dash}" },
             { header: "NAME", value: "{name}" },
             { header: "TAGS", value: "{tags|join}", optional: true },
@@ -83,7 +83,7 @@ export const workspaceOperations = [
     handler: async ({ ctx, me, query }) => {
       const tags = query.tag ?? [];
       const rows = ctx.workspaces.visibleTo(me).filter((w) => (!query.category || w.category === query.category) && hasTags(w, tags));
-      return { workspaces: await workspaceInfos(ctx, rows.map((row) => ({ row, role: row.role }))) };
+      return { workspaces: await workspaceInfos(ctx, rows.map((row) => ({ row, role: row.role, person: row.person }))) };
     },
   }),
 
@@ -181,7 +181,7 @@ export const workspaceOperations = [
           lines: [
             "{name} ({slug})",
             "{description}",
-            "category: {category|dash} · your role: {role} · head: {head|short|dash}",
+            "category: {category|dash} · role: {role}{personRole|if: (your own: }{personRole}{personRole|if:)} · head: {head|short|dash}",
             "icon: {icon|dash} · tags: {tags|join|dash}",
             "last change: {updatedAt|datetime} by {updatedBy}",
             "instructions for agents: {instructions|join|dash}",
@@ -192,7 +192,7 @@ export const workspaceOperations = [
     },
     answers: answer<WorkspaceDetails>(),
     handler: async ({ ctx, workspace }) => {
-      const info = await workspaceInfo(ctx, workspace.row, workspace.role);
+      const info = await workspaceInfo(ctx, workspace.row, workspace.role, workspace.person);
       return { ...info, folders: await ctx.folders.list(workspace.row, info.head) };
     },
   }),
