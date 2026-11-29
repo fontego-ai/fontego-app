@@ -4,6 +4,7 @@
 import { WORKSPACE_ICONS, type WorkspaceIcon } from "../../../core/src/icons.ts";
 import type { Role } from "../../../core/src/schemas.ts";
 import { MAX_TAGS, normalizeTag } from "../../../core/src/tags.ts";
+import { MAX_INSTRUCTIONS, normalizeInstructions } from "../../../core/src/instructions.ts";
 import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { clear, h, relativeTime, workspaceIcon } from "../dom.ts";
@@ -80,6 +81,18 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
           "dd",
           {},
           c.w.tags.length ? h("span", { class: "tag-list" }, c.w.tags.map((t) => h("a", { class: "tag", href: hrefs.tag(t), title: `Workspaces with ${t}` }, t))) : "—",
+        ),
+        h("dt", {}, "for agents"),
+        h(
+          "dd",
+          { title: "Its instructions for agents: every agent reads them before working here. Only its admins write them." },
+          c.w.instructions.length
+            ? h(
+                "span",
+                { class: "instruction-list" },
+                c.w.instructions.map((p, i) => [i ? ", " : "", c.tree.files.some((n) => n.path === p) ? h("a", { href: c.href({ path: p, search: null }) }, h("code", {}, p)) : h("code", {}, p)]),
+              )
+            : "—",
         ),
         h("dt", {}, "id"),
         h("dd", {}, h("code", {}, c.w.slug)),
@@ -452,6 +465,51 @@ function topFolders(c: WorkspaceContext, d: PanelData): HTMLElement | null {
   );
 }
 
+// --- Settings › Instructions for agents: the files every agent reads before working here (core's instructions.ts) ---
+
+function instructionsSection(c: WorkspaceContext): Node {
+  const slug = c.w.slug;
+  const box = h("textarea", { id: "s-instructions", name: "instructions", rows: "3", placeholder: "AGENTS.md", "aria-describedby": "s-instructions-hint" });
+  box.value = c.w.instructions.join("\n");
+  const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+  const form = h(
+    "form",
+    { class: "settings-form" },
+    h(
+      "div",
+      { class: "setting" },
+      h("label", { for: "s-instructions" }, "Files"),
+      box,
+      h("div", { class: "setting-actions" }),
+      h(
+        "p",
+        { class: "muted small setting-hint", id: "s-instructions-hint" },
+        `One path per line, in the order to read them; up to ${MAX_INSTRUCTIONS}. Each becomes protected: only admins write it. Read a file before you name it.`,
+      ),
+    ),
+    h("div", { class: "setting-save" }, submit),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = normalizeInstructions(box.value);
+    if ("problem" in r) return c.done({ ok: false, content: r.problem });
+    if (r.paths.join("\n") === c.w.instructions.join("\n")) return c.done({ ok: true, content: "Nothing changed." });
+    submit.disabled = true;
+    try {
+      await api.admin.editWorkspace(slug, { instructions: r.paths });
+      c.done({ ok: true, content: `Updated ${slug}.` }, { changed: true });
+    } catch (err) {
+      c.done({ ok: false, content: messageOf(err) });
+    }
+  });
+  return section(
+    "Instructions for agents",
+    h("p", { class: "muted small" }, "Files every agent reads before working here, from a synced folder or an app such as claude.ai: the rules of this workspace."),
+    form,
+    cliLine(`fontego workspace edit ${slug} --instructions "AGENTS.md, GUIDE.md"`),
+  );
+}
+
 // --- Settings: its name, category and description; archiving and deleting it (server admins) ---
 
 let deleting: string | null = null;
@@ -507,6 +565,7 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
       }
     });
     parts.push(section("General", form, cliLine(`fontego workspace edit ${slug} --name NAME --category CATEGORY --description TEXT --icon ICON --tags "TAG, TAG"`)));
+    parts.push(instructionsSection(c));
     const folders = topFolders(c, d);
     if (folders) parts.push(folders);
   }

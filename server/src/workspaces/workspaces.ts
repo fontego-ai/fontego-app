@@ -16,6 +16,7 @@ import { now } from "../db/database.ts";
 import { nextId } from "../db/ids.ts";
 import { ApiError, notFound } from "../errors.ts";
 import { iconOf } from "./icons.ts";
+import { instructionsOf } from "./instructions.ts";
 import { tagsOf } from "./tags.ts";
 
 export interface WorkspaceRow {
@@ -37,6 +38,8 @@ export interface WorkspaceRow {
   icon: string | null;
   /** JSON list of its tags, as kept; read it with tagsOf */
   tags: string;
+  /** JSON list of the files it names for agents to read first (core's instructions.ts); read it with instructionsOf */
+  instructions: string;
 }
 
 /** A new workspace's id, reserved for one creation. */
@@ -107,6 +110,8 @@ export interface WorkspaceFields {
   icon?: WorkspaceIcon | null;
   /** As they are kept (TagList in core); left out: as they are */
   tags?: string[];
+  /** As they are kept (InstructionList in core); left out: as they are */
+  instructions?: string[];
 }
 
 /** What adding a tag did: added it at the end, found it there already, or found the workspace full. */
@@ -209,13 +214,14 @@ export class Workspaces {
     const ws = this.get(slug);
     if (!ws) return;
     this.db
-      .query("UPDATE workspaces SET name = ?, description = ?, category = ?, icon = ?, tags = ? WHERE id = ?")
+      .query("UPDATE workspaces SET name = ?, description = ?, category = ?, icon = ?, tags = ?, instructions = ? WHERE id = ?")
       .run(
         fields.name ?? ws.name,
         fields.description ?? ws.description,
         fields.category ?? ws.category,
         fields.icon === undefined ? ws.icon : fields.icon,
         fields.tags === undefined ? ws.tags : JSON.stringify(fields.tags),
+        fields.instructions === undefined ? ws.instructions : JSON.stringify(fields.instructions),
         ws.id,
       );
   }
@@ -450,6 +456,7 @@ export async function workspaceInfos(ctx: Context, items: Array<{ row: Workspace
       ...(row.archived && row.archived_at ? { archivedAt: row.archived_at } : {}),
       icon: iconOf(row),
       tags: tagsOf(row),
+      instructions: instructionsOf(row),
     };
   });
 }

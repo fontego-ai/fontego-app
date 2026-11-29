@@ -167,7 +167,7 @@ export const workspaceOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}",
-    summary: "A workspace: description, category, icon, tags, your role, its last change, and what goes in each top-level folder",
+    summary: "A workspace: description, category, icon, tags, your role, its last change, the files agents read before working in it, and what goes in each top-level folder",
     access: { workspace: "reader" },
     cli: {
       command: {
@@ -184,6 +184,7 @@ export const workspaceOperations = [
             "category: {category|dash} · your role: {role} · head: {head|short|dash}",
             "icon: {icon|dash} · tags: {tags|join|dash}",
             "last change: {updatedAt|datetime} by {updatedBy}",
+            "instructions for agents: {instructions|join|dash}",
           ],
           list: { title: "Top-level folders:", rows: "folders", line: "{path}/{exists|map:false= (gone)}  {description}" },
         },
@@ -199,16 +200,25 @@ export const workspaceOperations = [
   operation({
     method: "PATCH",
     path: "/workspaces/{workspace}",
-    summary: "Change a workspace's name, description, category, icon or tags",
+    summary: "Change a workspace's name, description, category, icon, tags or instructions for agents",
     access: { workspace: "admin" },
     body: UpdateWorkspaceBody,
     cli: {
       command: {
         name: "workspace edit",
-        summary: "Change a workspace's name, description, category, icon or tags",
+        summary: "Change a workspace's name, description, category, icon, tags or instructions for agents",
         group: "Workspaces",
         args: [WORKSPACE],
-        flags: [...editFlags],
+        flags: [
+          ...editFlags,
+          {
+            name: "instructions",
+            type: "string",
+            to: "body.instructions",
+            value: "PATHS",
+            description: "Files every agent reads before working in it, split by commas: the whole list, in order (empty for none). Each becomes protected",
+          },
+        ],
         output: { kind: "message", text: "Updated {slug}." },
       },
     },

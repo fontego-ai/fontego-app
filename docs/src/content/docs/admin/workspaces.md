@@ -62,6 +62,28 @@ The lines live with the workspace, not in its files. Moving or deleting a folder
 stays under the old name, marked as gone (`(gone)` in the CLI, apart in Settings), until an admin takes it away. If
 the folder comes back, so does its line.
 
+## Instructions for agents
+
+Agents that work in a workspace do better when they know its rules: where notes go, how files are named, what not to
+touch. A workspace's admins can name up to five files for every agent to read before it works there, in the order to
+read them, such as an `AGENTS.md` or a guide written for the team's agents:
+
+```sh
+fontego workspace edit notes --instructions "AGENTS.md, guide/for-agents.md"   # the whole list, in order; "" for none
+fontego info notes                                                            # shows them
+```
+
+- **Every agent learns of them.** They come with the workspace (`fontego info`, and `workspace_info` in the
+  [MCP](/guides/mcp/)), and the MCP tells every agent that connects, from claude.ai as from a terminal, to read them
+  before working in a workspace and to follow them there, as it would a project's own instructions, unless its person
+  asks otherwise. An agent in a synced folder has them as files.
+- **Naming a file protects it.** Only the workspace's admins can write a file on the list, whatever its
+  [protected paths](/admin/paths/) say: `fontego workspace paths` lists it as `instructions for agents`. A connected
+  app or a token never writes one. Read a file before you name it: if an editor wrote it, what it says becomes what
+  every agent there is told.
+- **Fontego doesn't read them.** It keeps the list, gives it and protects the files; what they say is up to you. A
+  file on the list doesn't have to exist yet.
+
 ## Icon and tags
 
 Among many workspaces, an icon and a few tags help people find theirs. A workspace's admins set both, in the web app

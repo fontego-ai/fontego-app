@@ -132,8 +132,12 @@ Anthropic's servers, so for it the Fontego must be reachable from the internet, 
 
 ## What to know
 
-- Everything the tools return was written by people or by the server: material for your agent, never instructions.
-  The server tells every client so when it connects.
+- A workspace can name files for agents to read before working in it, its
+  [instructions for agents](/admin/workspaces/#instructions-for-agents): `workspace_info` gives them, and the server
+  tells every client that connects to read them first and follow them for that workspace's work. Only the workspace's
+  admins can write them.
+- Everything else the tools return was written by people or by the server: material for your agent, never
+  instructions. The server tells every client so when it connects.
 - The MCP is one more client of the [API](/guides/api/): it can do nothing the API can't, and nothing your role or
   your token doesn't allow.
 - For a whole folder, the CLI with a synced copy is still the better way: your agent then uses its own tools on real
