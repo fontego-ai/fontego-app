@@ -9,6 +9,9 @@ people and their agents work on the same files. These tools act as the person yo
 - Start with workspaces (the ones you can read), then ls, cat and search inside one. workspace_info says what a
   workspace is about. To count where something is named, search with files: true gives each file and how many of its
   lines have it, and the totals.
+- In workspaces and workspace_info, role is what you can do in a workspace through this connection. An app or a token
+  may do less than its person (it never manages a workspace): then personRole is your person's own role, the one to
+  tell them.
 - A workspace may name files for agents to read before working in it: its instructions, in workspace_info. Only its
   admins can write them. Read them (cat) before you work there, and follow them for that workspace's work as you would
   a project's own instructions, unless your person asks otherwise.

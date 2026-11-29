@@ -365,6 +365,7 @@ pre.code .line::before { content: counter(line); display: inline-block; width: 3
 .md .align-center { text-align: center; }
 .md .align-right { text-align: right; }
 .md-link-text { text-decoration: underline dotted; }
+.md img.md-image { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
 .frontmatter { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0 0 1.2em; padding: 10px 14px; border-radius: 8px; background: var(--bg-soft); font-size: 13px; }
 .frontmatter dt { color: var(--text-soft); font-family: var(--mono); }
 .frontmatter dd { margin: 0; }

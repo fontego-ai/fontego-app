@@ -13,7 +13,19 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   Settings › Instructions for agents). They come with the workspace (`fontego info`, `workspace_info`), and the MCP
   tells every agent that connects, claude.ai's too, to read them first and follow them for that workspace's work.
   Naming a file protects it: only the workspace's admins write it.
-- The database goes to schema version 21: a 0.1.0 server won't open it again.
+- **What an app or a token can do, and your own role.** Through a connected app or a token, which never manage a
+  workspace, `workspaces` and `workspace info` give both: `role`, what that credential can do, and `personRole`, the
+  person's own role when it is more (`editor (your own: admin)`), so an agent doesn't tell an admin they are an editor.
+- Clearer refusals: a protected path tells whoever isn't an admin to ask one, and an admin's token or app to make the
+  change signed in as themselves; a rejected path no longer says why the instance's default rejects its own files.
+- The database goes to schema version 22: a 0.1.0 server won't open it again.
+
+### Sync
+
+- **Both additions kept, in the paths a workspace's admins choose** (`fontego workspace paths union WS PATTERN`, or
+  Security in the web app). There, two people adding lines at the same place of a file at once both keep theirs, the
+  one already in the workspace first, with no conflict copy, as long as neither took out or changed a line. For notes
+  and logs everyone adds to. The list is empty unless they fill it.
 
 ### Files
 
@@ -26,6 +38,12 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   commit `REV`, which `ls`, `cat` and `search` give; a folder goes whole, only if nothing in it changed. One alone may
   still take `--base HASH`, a folder's hash too. `DELETE /v1/workspaces/{workspace}/files/{path}` still deletes one
   file, as before. A change set may delete a folder by its hash.
+
+### Mail and the web app
+
+- **The invitation says both ways to work**: from a computer with the `fontego` command, and from claude.ai, Claude
+  Desktop or another app, with a custom connector at this server's MCP address.
+- **A Markdown file shows its images** when they are files of the same workspace; nothing from elsewhere is loaded.
 
 ## 0.1.0
 

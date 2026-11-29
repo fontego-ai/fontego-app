@@ -26,8 +26,15 @@ everyone.
 fontego admin users invite ana@example.org --name "Ana"
 ```
 
-Ana gets a mail with a one-time link to choose her password (at least 8 characters). Without SMTP, the message waits
-in `fontego admin mail outbox` for you to pass the link on. `fontego admin users resend` sends a new link and the
+Ana gets a mail with a one-time link to choose her password (at least 8 characters), and the two ways to work with
+it, so she can use either or both:
+
+- **From her computer**, or with her AI agent there: install the `fontego` command, `fontego login` with this
+  server's address and `fontego setup` ([The CLI](/guides/cli/)).
+- **From claude.ai, Claude Desktop or another app**: add a custom connector with this server's MCP address, its public
+  URL followed by `/mcp` ([Connected apps](/guides/connected-apps/)).
+
+Without SMTP, the message waits in `fontego admin mail outbox` for you to pass the link on. `fontego admin users resend` sends a new link and the
 earlier one stops working.
 
 Links carry their secret after `#`, so it never reaches a server log, and the server keeps only a hash of it.

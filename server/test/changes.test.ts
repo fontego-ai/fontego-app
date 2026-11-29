@@ -209,3 +209,42 @@ describe("a file inside a file (2026-11-28)", () => {
     expect(performance.now() - t0).toBeLessThan(3000);
   }, 20_000);
 });
+
+describe("both additions kept, in the paths a workspace lists as union (2026-11-29)", () => {
+  const NOTES = "notes-union";
+  const rules = { guard: () => {}, union: (path: string) => path.startsWith("notes/") };
+  const send = (ops: ChangeSet["ops"]) => applyChangeSet(store, queue, NOTES, { message: "test", baseCommit: null, ops }, author, { Client: "test" }, DEFAULT_POLICY, () => rules);
+  const text = async (path: string) => {
+    const e = (await store.entry(NOTES, (await store.head(NOTES))!, path))!;
+    return new TextDecoder().decode(await store.readBlob(NOTES, e.hash));
+  };
+  const LOG = "# Log\n\n## 2026-11-28\nFirst entry.\n";
+  const DANIEL = "\n## 2026-11-29 Daniel\nAppSumo call.\n";
+  const JOEL = "\n## 2026-11-29 Joel\nPricing page.\n";
+  beforeAll(async () => {
+    await store.create(NOTES);
+    await send(["notes/log.md", "notes/edited.md", "other/log.md"].map((path) => ({ op: "put" as const, path, content: LOG, baseHash: null })));
+  });
+
+  test("two who add at the end at once both keep theirs, the workspace's first, as a merge", async () => {
+    await send([{ op: "put", path: "notes/log.md", content: LOG + DANIEL, baseHash: h(LOG) }]);
+    const r = await send([{ op: "put", path: "notes/log.md", content: LOG + JOEL, baseHash: h(LOG) }]);
+    expect(r.changes).toEqual([{ status: "put", path: "notes/log.md", hash: h(LOG + DANIEL + JOEL), merged: true }]);
+    expect(await text("notes/log.md")).toBe(LOG + DANIEL + JOEL);
+  });
+
+  test("if one of them took out or changed a line, it is a conflict as anywhere, and nothing is written", async () => {
+    await send([{ op: "put", path: "notes/edited.md", content: LOG.replace("First entry.\n", "") + DANIEL, baseHash: h(LOG) }]);
+    const now = await text("notes/edited.md");
+    const e = await expectError(send([{ op: "put", path: "notes/edited.md", content: LOG + JOEL, baseHash: h(LOG) }]), "conflict");
+    expect((e.details as any).conflicts[0]).toMatchObject({ path: "notes/edited.md", reason: "merge" });
+    expect(await text("notes/edited.md")).toBe(now);
+  });
+
+  test("outside the list, two additions at the same place are a conflict, as before", async () => {
+    await send([{ op: "put", path: "other/log.md", content: LOG + DANIEL, baseHash: h(LOG) }]);
+    const e = await expectError(send([{ op: "put", path: "other/log.md", content: LOG + JOEL, baseHash: h(LOG) }]), "conflict");
+    expect((e.details as any).conflicts[0]).toMatchObject({ path: "other/log.md", reason: "merge" });
+    expect(await text("other/log.md")).toBe(LOG + DANIEL);
+  });
+});

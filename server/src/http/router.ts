@@ -8,11 +8,11 @@ import { ApiError, badRequest, forbidden, notFound } from "../errors.ts";
 import { AttemptLimiter } from "../accounts/limiter.ts";
 import { bearerToken, cookieToken, type Principal } from "../identity.ts";
 import { addressKey, clientIp } from "./client-ip.ts";
-import { noWorkspace, type WorkspaceRow } from "../workspaces/workspaces.ts";
+import { noWorkspace } from "../workspaces/workspaces.ts";
 import { commandsManifest } from "./manifest.ts";
 import { API_HEADERS, BODY_BYTES, filesBodyBytes, json, readJson, Reply } from "./respond.ts";
 import { WorkGate } from "../work-gate.ts";
-import type { LogAs, Operation, ServerHandle } from "./operation.ts";
+import type { LogAs, Operation, ServerHandle, WorkspaceAccess } from "./operation.ts";
 
 type Segment = { literal: string } | { param: string; rest: boolean };
 
@@ -74,7 +74,7 @@ export const tokenNotAllowed = (ctx: Context, me: Principal, what: string) => ne
  * a token out of its scope. Also for operations that take a workspace as an option (in the query) rather than in
  * their path.
  */
-export function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): { row: WorkspaceRow; role: Role } {
+export function workspaceAccess(ctx: Context, me: Principal, slug: string, needed: Role): WorkspaceAccess {
   const row = ctx.workspaces.get(slug);
   const found = row ? ctx.workspaces.roleIn(me, row) : null;
   if (!row || !found) throw noWorkspace(slug);
@@ -96,7 +96,7 @@ export function workspaceAccess(ctx: Context, me: Principal, slug: string, neede
     }
     throw tokenNotAllowed(ctx, me, `manage a workspace ("${slug}"): it only reads and writes files`);
   }
-  return { row, role: found.role };
+  return { row, role: found.role, person: found.person };
 }
 
 /** What a change to an archived workspace gets: it can be read, not changed. */

@@ -285,12 +285,22 @@ async function access(c: WorkspaceContext, d: PanelData, signal: AbortSignal): P
   ].filter((x): x is HTMLElement => !!x);
 }
 
-// --- Security: the paths it protects and rejects ---
+// --- Security: the paths it protects and rejects, and the ones where both additions stay ---
+
+const KIND_TITLE: Record<PathRule["kind"], string> = { protected: "Protected", rejected: "Rejected", union: "Both additions kept" };
+const KIND_VERB: Record<PathRule["kind"], string> = { protected: "protect", rejected: "reject", union: "union" };
+const KIND_TEXT: Record<PathRule["kind"], string> = {
+  protected: "Only the admins of this workspace write these: the instructions, skills and settings that everyone’s agents follow.",
+  rejected:
+    "Nobody writes these, and synced folders don’t get them: by default, what could run code on the machines of everyone who syncs. Only a server admin changes this list.",
+  union:
+    "When two people add lines at the same place of one of these files at once, both additions stay, the one already here first, with no conflict copy. A line someone took out or changed still clashes, as anywhere else. For notes and logs that everyone adds to.",
+};
 
 function security(c: WorkspaceContext): Node[] {
   const slug = c.w.slug;
   const rules = c.rules.rules;
-  const editable = (kind: PathRule["kind"]) => manages(c) && (kind === "protected" || c.serverAdmin);
+  const editable = (kind: PathRule["kind"]) => manages(c) && (kind !== "rejected" || c.serverAdmin);
   const own = (kind: PathRule["kind"]) => rules.some((r) => r.kind === kind && r.from === "workspace");
   const change = async (b: HTMLButtonElement | null, run: () => Promise<unknown>, said: string) => {
     if (b) b.disabled = true;
@@ -303,15 +313,9 @@ function security(c: WorkspaceContext): Node[] {
   };
   const block = (kind: PathRule["kind"]) =>
     section(
-      kind === "protected" ? "Protected" : "Rejected",
-      h(
-        "p",
-        { class: "muted small" },
-        kind === "protected"
-          ? "Only the admins of this workspace write these: the instructions, skills and settings that everyone’s agents follow."
-          : "Nobody writes these, and synced folders don’t get them: they could run code on the machines of everyone who syncs. Only a server admin changes this list.",
-      ),
-      h("p", { class: "muted small" }, own(kind) ? "This workspace’s own list." : "The instance’s default list."),
+      KIND_TITLE[kind],
+      h("p", { class: "muted small" }, KIND_TEXT[kind]),
+      kind === "union" ? null : h("p", { class: "muted small" }, own(kind) ? "This workspace’s own list." : "The instance’s default list."),
       rules.some((r) => r.kind === kind)
         ? h(
             "ul",
@@ -340,8 +344,9 @@ function security(c: WorkspaceContext): Node[] {
     const kind = h(
       "select",
       { id: "p-kind", name: "kind" },
-      h("option", { value: "protected" }, "Protected"),
-      c.serverAdmin ? h("option", { value: "rejected" }, "Rejected") : null,
+      h("option", { value: "protected" }, KIND_TITLE.protected),
+      c.serverAdmin ? h("option", { value: "rejected" }, KIND_TITLE.rejected) : null,
+      h("option", { value: "union" }, KIND_TITLE.union),
     );
     const pattern = h("input", { id: "p-pattern", name: "pattern", placeholder: "**/AGENTS.md", autocomplete: "off", spellcheck: "false", required: true });
     const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Add");
@@ -352,6 +357,8 @@ function security(c: WorkspaceContext): Node[] {
       const g = pattern.value.trim();
       void change(submit, () => api.admin.setPath(slug, k, g, true), `${g} is ${k} in ${slug}.`);
     });
+    const commandFor = (k: PathRule["kind"]) => cliLine(`fontego workspace paths ${KIND_VERB[k]} ${slug} PATTERN`);
+    let command = commandFor("protected");
     const back = own("protected") || (c.serverAdmin && own("rejected"));
     add = section(
       "Add a path",
@@ -366,13 +373,15 @@ function security(c: WorkspaceContext): Node[] {
             ),
           )
         : null,
-      cliLine(`fontego workspace paths protect ${slug} PATTERN`),
+      command,
     );
+    kind.addEventListener("change", () => command.replaceWith((command = commandFor(kind.value as PathRule["kind"]))));
   }
   return [
-    h("p", { class: "muted small" }, "Every member reads every file; what someone shouldn’t see goes in another workspace. Editors and admins change every file except these."),
+    h("p", { class: "muted small" }, "Every member reads every file; what someone shouldn’t see goes in another workspace. Editors and admins change every file except the protected and rejected ones."),
     block("protected"),
     block("rejected"),
+    block("union"),
     ...(add ? [add] : []),
   ];
 }

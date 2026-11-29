@@ -32,6 +32,8 @@ export interface WorkspaceRow {
   /** JSON lists of path patterns (paths.ts); null while the workspace uses the instance's default */
   protected_paths: string | null;
   rejected_paths: string | null;
+  /** JSON list of the paths where both additions are kept (paths.ts); its own always, empty unless its admins say */
+  union_paths: string;
   /** While it is being created, the creation that reserved its id ("<pid>:<random>"); null once it is ready */
   creating: string | null;
   /** Its icon's name (core's icons.ts), or null; read it with iconOf */
@@ -266,16 +268,16 @@ export class Workspaces {
    * of, or every one for a server admin (as admin), and for a token only those in its scope. Archived ones only with
    * `archived` and only for a server admin, the one who still lists them. `slugs` keeps only those.
    */
-  visibleTo(viewer: Viewer, opts: { archived?: boolean; slugs?: string[] } = {}): Array<WorkspaceRow & { role: Role }> {
+  visibleTo(viewer: Viewer, opts: { archived?: boolean; slugs?: string[] } = {}): Array<WorkspaceRow & { role: Role; person: Role }> {
     const r = reach(viewer);
     return this.db
       .query(
-        `SELECT w.*, ${r.role} AS role FROM workspaces w ${r.join}
+        `SELECT w.*, ${r.role} AS role, ${r.person} AS person FROM workspaces w ${r.join}
           WHERE w.creating IS NULL AND ${r.reaches} AND (w.archived = 0 OR ($reach_admin AND $archived))
             AND ($slugs IS NULL OR w.slug IN (SELECT value FROM json_each($slugs)))
           ORDER BY w.archived, w.category, w.slug`,
       )
-      .all({ ...r.args, $archived: opts.archived ? 1 : 0, $slugs: opts.slugs ? JSON.stringify(opts.slugs) : null }) as Array<WorkspaceRow & { role: Role }>;
+      .all({ ...r.args, $archived: opts.archived ? 1 : 0, $slugs: opts.slugs ? JSON.stringify(opts.slugs) : null }) as Array<WorkspaceRow & { role: Role; person: Role }>;
   }
 
   /**
@@ -421,7 +423,12 @@ export class Workspaces {
  * Workspaces as the API shows them, with their head and last change: from the commit index, in a few queries for the
  * whole list, and from Git only for one the index hasn't caught up with yet (activity/history.ts).
  */
-export async function workspaceInfos(ctx: Context, items: Array<{ row: WorkspaceRow; role: Role | null }>): Promise<WorkspaceInfo[]> {
+/**
+ * What lists and one workspace say of each. `role` is what the credential asking may do there; `person`, its person's
+ * own role, which the answer gives too (`personRole`) when a token or a connected app may do less, so an agent tells
+ * its person what they are, not what it is.
+ */
+export async function workspaceInfos(ctx: Context, items: Array<{ row: WorkspaceRow; role: Role | null; person?: Role }>): Promise<WorkspaceInfo[]> {
   const indexed = ctx.history.heads(items.map((i) => i.row));
   const ends: Array<{ head: string | null; last: Commit | null; writer: GateWriter | null }> = [];
   for (const { row } of items) {
@@ -438,7 +445,7 @@ export async function workspaceInfos(ctx: Context, items: Array<{ row: Workspace
   const changed = ends.filter((e) => e.last);
   const by = whoMade(ctx.db, changed.map((e) => ({ writer: e.writer, authorEmail: e.last!.author.email })));
   const byCommit = new Map(changed.map((e, i) => [e, by[i]!]));
-  return items.map(({ row, role }, i) => {
+  return items.map(({ row, role, person }, i) => {
     const { head, last } = ends[i]!;
     const lastChange = last ? lastChangeOf(last, byCommit.get(ends[i]!)!) : null;
     const who = lastChange?.by.user;
@@ -450,6 +457,7 @@ export async function workspaceInfos(ctx: Context, items: Array<{ row: Workspace
       createdAt: row.created_at,
       head,
       role,
+      ...(person && person !== role ? { personRole: person } : {}),
       updatedAt: last?.date ?? null,
       updatedBy: last ? (who ? who.name || who.email : last.author.name || last.author.email) : null,
       lastChange,
@@ -462,6 +470,6 @@ export async function workspaceInfos(ctx: Context, items: Array<{ row: Workspace
 }
 
 /** One workspace as the API shows it, with its head and last change. */
-export async function workspaceInfo(ctx: Context, row: WorkspaceRow, role: Role | null): Promise<WorkspaceInfo> {
-  return (await workspaceInfos(ctx, [{ row, role }]))[0]!;
+export async function workspaceInfo(ctx: Context, row: WorkspaceRow, role: Role | null, person?: Role): Promise<WorkspaceInfo> {
+  return (await workspaceInfos(ctx, [{ row, role, person }]))[0]!;
 }

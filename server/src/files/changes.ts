@@ -20,6 +20,7 @@ import { mergeText } from "../git.ts";
 import { checkFile, type Policy } from "../policy.ts";
 import { StaleHeadError, type Entry, type RepoStore, type WriteChange } from "../storage/types.ts";
 import type { PathGuard } from "../workspaces/paths.ts";
+import { unionOfAdditions } from "./union.ts";
 
 const MODES: readonly string[] = FILE_MODES;
 
@@ -93,13 +94,21 @@ function asPath(value: unknown, what: string): string {
   }
 }
 
+/** What a change set is checked against when its turn comes: who may write what, and where both additions are kept. */
+export interface WriteRules {
+  guard: PathGuard;
+  /** Whether a path is in the workspace's union list (workspaces/paths.ts): there, two additions at one place both stay */
+  union?: (path: string) => boolean;
+}
+
 interface Plan {
   changes: Map<string, WriteChange>;
   conflicts: Conflict[];
   merged: Set<string>;
 }
 
-async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy, guard: PathGuard): Promise<Plan> {
+async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy, rules: WriteRules): Promise<Plan> {
+  const { guard, union = () => false } = rules;
   const changes = new Map<string, WriteChange>();
   const conflicts: Conflict[] = [];
   const merged = new Set<string>();
@@ -165,12 +174,15 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
         continue;
       }
       const result = await mergeText(base, theirs, bytes);
-      if (!result.clean) {
+      // In the union list, two additions at the same place both stay, the workspace's first, if neither side took out
+      // or changed a line of the base (union.ts)
+      const joined = result.clean || !union(path) ? null : unionOfAdditions(base, theirs, bytes);
+      if (!result.clean && !joined) {
         conflicts.push({ path, reason: "merge", currentHash: current.hash, message: `${path} changed on both sides in the same lines.` });
         continue;
       }
       merged.add(path);
-      await preparePut(path, result.bytes, mode);
+      await preparePut(path, joined ?? result.bytes, mode);
     } else if (op.op === "delete") {
       const path = asPath(op.path, "delete");
       claim(path);
@@ -284,15 +296,15 @@ export async function applyChangeSet(
   author: Author,
   trailers: Record<string, string>,
   policy: Policy,
-  guard: PathGuard = () => {},
   /**
-   * Asked once the write's turn in the queue comes, and what it gives is the guard: whether the writer may still
-   * write there then (still a member, the workspace not archived meanwhile), and with which role. It throws when not.
+   * Asked once the write's turn in the queue comes, and what it gives are the rules: whether the writer may still
+   * write there then (still a member, the workspace not archived meanwhile), with which role, and the workspace's
+   * union list as it is then. It throws when not.
    */
-  admit?: () => PathGuard,
+  admit: () => WriteRules = () => ({ guard: () => {} }),
 ): Promise<ChangeSetResult> {
   return queue.run(ws, async () => {
-    const check = admit ? admit() : guard;
+    const rules = admit();
     for (let attempt = 0; ; attempt++) {
       const head = await store.head(ws);
       if (req.baseCommit) {
@@ -301,7 +313,7 @@ export async function applyChangeSet(
           throw new ApiError(409, "unknown_base", `baseCommit ${req.baseCommit} is not in this workspace.`, "Sync again and resend your changes.");
         }
       }
-      const p = await plan(store, ws, head, req, policy, check);
+      const p = await plan(store, ws, head, req, policy, rules);
       if (p.conflicts.length) {
         throw new ApiError(409, "conflict", `${p.conflicts.length} file(s) conflict; nothing was written.`, "Read the current versions, merge, and send again.", {
           head,

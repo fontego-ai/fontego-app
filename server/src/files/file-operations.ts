@@ -20,17 +20,15 @@ import {
   type Conflict,
   type FileEdit,
   type FileEditResult,
-  type Role,
   type z,
 } from "@fontego/core";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { applyEdits, EditMismatch, EditTooLarge, wellFormed } from "./edits.ts";
-import { answer, operation } from "../http/operation.ts";
+import { answer, operation, type WorkspaceAccess } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
 import { reply, type Reply } from "../http/respond.ts";
 import { scopedAs, type Principal } from "../identity.ts";
-import type { WorkspaceRow } from "../workspaces/workspaces.ts";
 import { writeChanges } from "./write.ts";
 
 const GROUP = "Write";
@@ -74,7 +72,7 @@ function hintFor(c: Conflict, slug: string, op: ChangeOp): string {
 async function commitOne(
   ctx: Context,
   me: Principal,
-  workspace: { row: WorkspaceRow; role: Role },
+  workspace: WorkspaceAccess,
   op: ChangeOp,
   message: string,
   from: { client: string; agent: string | null },
@@ -99,7 +97,7 @@ const statusOf = (r: ChangeSetResult) => (r.status === "committed" ? 201 : 200);
 async function writeOne(
   ctx: Context,
   me: Principal,
-  workspace: { row: WorkspaceRow; role: Role },
+  workspace: WorkspaceAccess,
   op: ChangeOp,
   message: string,
   from: { client: string; agent: string | null },
@@ -217,7 +215,7 @@ async function insideFolders(ctx: Context, slug: string, rev: string, head: stri
 async function deleteMany(
   ctx: Context,
   me: Principal,
-  workspace: { row: WorkspaceRow; role: Role },
+  workspace: WorkspaceAccess,
   body: z.output<typeof DeleteFilesBody>,
   from: { client: string; agent: string | null },
 ): Promise<Reply<ChangeSetResult>> {
@@ -433,7 +431,7 @@ export const fileWriteOperations = [
       const current = head ? await ctx.repos.entry(slug, head, path) : null;
       if (current?.type === "tree") throw badRequest("is_folder", `${path} is a folder.`, `Edit one of its files: fontego ls ${slug} ${path}`);
       // A path this caller may not write says so first, before the old text is looked for: then nothing else matters
-      ctx.pathRules.guard(workspace.row, workspace.role, { scoped: scopedAs(me) })(path, "write", current?.mode === "120000");
+      ctx.pathRules.guard(workspace.row, workspace.role, { scoped: scopedAs(me), person: workspace.person })(path, "write", current?.mode === "120000");
       if (current?.mode === "120000") throw notText(path, "is a symbolic link");
       // The version the edits apply to: the one named, or the latest. The write that follows names it as its base, so
       // whatever changed since (another write while this one was being made, too) is merged, or is a conflict.
