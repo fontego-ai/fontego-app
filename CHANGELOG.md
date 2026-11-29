@@ -13,7 +13,14 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   Settings › Instructions for agents). They come with the workspace (`fontego info`, `workspace_info`), and the MCP
   tells every agent that connects, claude.ai's too, to read them first and follow them for that workspace's work.
   Naming a file protects it: only the workspace's admins write it.
-- The database goes to schema version 21: a 0.1.0 server won't open it again.
+- The database goes to schema version 22: a 0.1.0 server won't open it again.
+
+### Sync
+
+- **Both additions kept, in the paths a workspace's admins choose** (`fontego workspace paths union WS PATTERN`, or
+  Security in the web app). There, two people adding lines at the same place of a file at once both keep theirs, the
+  one already in the workspace first, with no conflict copy, as long as neither took out or changed a line. For notes
+  and logs everyone adds to. The list is empty unless they fill it.
 
 ### Files
 

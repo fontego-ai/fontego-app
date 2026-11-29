@@ -38,11 +38,15 @@ the watches each person's programs share (`fs.inotify.max_user_watches`), it wat
 
 Each sync sends whole files together with the version each one started from, so nothing is overwritten by accident.
 If someone changed the same file meanwhile, the server merges the text when the edits don't touch the same lines.
+In the paths a workspace lists as [union](/admin/paths/#both-additions-kept), such as its notes, two people adding
+lines at the same place both keep theirs, one after the other, as long as neither took out or changed a line.
 
 ## Conflict copies
 
-When two edits change the same lines, the file keeps the server's version and yours is saved next to it, with your
-name (as your account had it when you cloned, or the part of your email before the `@` if it has none) and the time:
+When two edits change the same lines (or add lines at the same place, outside a
+[union path](/admin/paths/#both-additions-kept)), the file keeps the server's version and yours is saved next to it,
+with your name (as your account had it when you cloned, or the part of your email before the `@` if it has none) and
+the time:
 
 ```text
 plan.md

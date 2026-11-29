@@ -1,10 +1,10 @@
 ---
-title: Protected and rejected paths
-description: Keep the files that instruct everyone's agents to a workspace's admins, and keep out files that would run code on everyone's machines.
+title: Protected, rejected and union paths
+description: Keep the files that instruct everyone's agents to a workspace's admins, keep out files that would run code on everyone's machines, and keep both additions in notes everyone adds to.
 ---
 
 When everyone's agent reads the same workspace, its files instruct those agents. Fontego has two lists of path
-patterns to keep that safe:
+patterns to keep that safe, and a third for files that everyone adds to:
 
 - **Protected paths** can only be written (created, changed, moved or deleted) by the workspace's admins. By default:
   agent instructions, skills and rules, such as `**/AGENTS.md`, `**/CLAUDE.md`, `**/.claude/**` and `**/.agents/**`.
@@ -14,6 +14,8 @@ patterns to keep that safe:
   CLI's project settings, Cursor's and Copilot's hooks, and what makes a package manager run code from the folder:
   `bunfig.toml` (its preload), `.npmrc` (its `node-options` reach every script) and `.yarnrc.yml` (its `yarnPath`).
   A rejected file already in a workspace is never handed to anyone's sync.
+- **Union paths** are where two people adding lines at the same place of a file at once both keep theirs, instead of
+  a [conflict copy](/guides/sync/#conflict-copies) (below). Empty unless the workspace's admins list some.
 
 The full default lists are in the [settings reference](/reference/server/#settings). The server doesn't know what
 these files are: they are only patterns, which a server admin can change for the whole instance (`paths.protected`
@@ -28,13 +30,27 @@ fontego workspace paths protect notes "playbooks/**"   # workspace admins
 fontego workspace paths unprotect notes "playbooks/**"
 fontego workspace paths reject notes "**/.husky/**"    # server admins only
 fontego workspace paths unreject notes "**/.husky/**"
-fontego workspace paths reset notes                    # back to the instance's defaults
+fontego workspace paths union notes "journal/**"      # workspace admins
+fontego workspace paths ununion notes "journal/**"
+fontego workspace paths reset notes                    # protected and rejected, back to the instance's defaults
+fontego workspace paths reset notes --kind union       # empties the union list
 ```
 
-A workspace's admins change its protected list; its rejected list takes a server admin.
+A workspace's admins change its protected and union lists; its rejected list takes a server admin. In the web app,
+they are in the workspace's **Security** tab.
 
 A refused write fails with 422, naming the path and the pattern (`fontego write` leaves with 5, not allowed). A sync
 sets that file aside, says the path and the pattern too, and sends the rest.
+
+## Both additions kept
+
+In a union path, when two people change a file from the same version and both only add lines, at the same place, the
+file keeps both additions: the one already in the workspace first, then the other. Nobody gets a conflict copy. It is
+Git's `merge=union`, held to the case where nothing can be lost: if either took out or changed a line, the file gets a
+conflict copy, as anywhere else. Additions at different places merge everywhere, union path or not.
+
+It suits notes and logs where people add entries at the end, such as a dated journal. Two entries added at once both
+stay, one after the other.
 
 ## Patterns
 

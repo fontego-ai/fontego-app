@@ -32,6 +32,8 @@ export interface WorkspaceRow {
   /** JSON lists of path patterns (paths.ts); null while the workspace uses the instance's default */
   protected_paths: string | null;
   rejected_paths: string | null;
+  /** JSON list of the paths where both additions are kept (paths.ts); its own always, empty unless its admins say */
+  union_paths: string;
   /** While it is being created, the creation that reserved its id ("<pid>:<random>"); null once it is ready */
   creating: string | null;
   /** Its icon's name (core's icons.ts), or null; read it with iconOf */

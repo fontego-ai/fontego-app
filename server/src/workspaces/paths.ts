@@ -1,14 +1,16 @@
-// The paths a workspace protects and the ones it rejects. The server knows nothing of what is in them: they are
-// lists of patterns, each workspace's own or else the instance's default (settings `paths.protected` and
-// `paths.rejected`), and every write is checked against them.
+// The paths a workspace protects, the ones it rejects and the ones where both additions are kept. The server knows
+// nothing of what is in them: they are lists of patterns, each workspace's own or else the instance's default (settings
+// `paths.protected` and `paths.rejected`; the union list has none), and every write is checked against them.
 //
 // - Protected: only the workspace's admins create, change, move or delete them. By default, what instructs
 //   everyone's agents.
 // - Rejected: nobody writes them, admins included, because such files would run code on the machines of everyone
 //   who syncs. They are never handed to sync either, so one already in a workspace reaches nobody; an admin can
 //   delete it.
+// - Union: where two people add lines at the same place of a file at once, both additions stay, the workspace's
+//   first, instead of a conflict, as long as neither took out or changed a line (files/union.ts). Notes, logs.
 //
-// Changing a workspace's protected list takes one of its admins; its rejected list, a server admin.
+// Changing a workspace's protected and union lists takes one of its admins; its rejected list, a server admin.
 
 import type { Database } from "bun:sqlite";
 import { MAX_PATH_PATTERNS, matchPath, pathPatternError, patternReachesBelow, type PathRule, type Role } from "@fontego/core";
@@ -19,7 +21,7 @@ import type { WorkspaceRow } from "./workspaces.ts";
 
 export type PathKind = PathRule["kind"];
 
-const COLUMN = { protected: "protected_paths", rejected: "rejected_paths" } as const;
+const COLUMN = { protected: "protected_paths", rejected: "rejected_paths", union: "union_paths" } as const;
 
 /** Checks one path a change set touches; throws a 422 that names the path, so sync can set that file aside. */
 export type PathGuard = (path: string, how: "write" | "remove", symlink: boolean) => void;
@@ -30,16 +32,16 @@ export class PathRules {
     private readonly settings: Settings,
   ) {}
 
-  /** The patterns in effect for one kind, and whether they are the workspace's own. */
+  /** The patterns in effect for one kind, and whether they are the workspace's own (the union list always is). */
   of(row: WorkspaceRow, kind: PathKind): { patterns: string[]; from: PathRule["from"] } {
     const own = row[COLUMN[kind]];
     if (own !== null) return { patterns: JSON.parse(own) as string[], from: "workspace" };
-    return { patterns: (this.settings.get(`paths.${kind}`) as string[] | null) ?? [], from: "instance" };
+    return { patterns: (this.settings.get(`paths.${kind as "protected" | "rejected"}`) as string[] | null) ?? [], from: "instance" };
   }
 
-  /** Both lists, and then the files the workspace names as its instructions for agents, which are protected too. */
+  /** The three lists, and then the files the workspace names as its instructions for agents, which are protected too. */
   list(row: WorkspaceRow): PathRule[] {
-    const lists = (["protected", "rejected"] as const).flatMap((kind) => {
+    const lists = (["protected", "rejected", "union"] as const).flatMap((kind) => {
       const { patterns, from } = this.of(row, kind);
       return patterns.map((pattern) => ({ kind, pattern, from }));
     });
@@ -63,9 +65,17 @@ export class PathRules {
     this.save(row, kind, patterns.filter((p) => p !== pattern));
   }
 
-  /** Back to the instance's default, for one kind or both. */
+  /** Back to the instance's default, for one kind or for protected and rejected; the union list's is empty. */
   reset(row: WorkspaceRow, kind?: PathKind) {
-    for (const k of kind ? [kind] : (["protected", "rejected"] as const)) this.db.query(`UPDATE workspaces SET ${COLUMN[k]} = NULL WHERE id = ?`).run(row.id);
+    for (const k of kind ? [kind] : (["protected", "rejected"] as const)) {
+      this.db.query(`UPDATE workspaces SET ${COLUMN[k]} = ${k === "union" ? "'[]'" : "NULL"} WHERE id = ?`).run(row.id);
+    }
+  }
+
+  /** Whether a path is in the workspace's union list: there, two additions at the same place both stay. */
+  union(row: WorkspaceRow): (path: string) => boolean {
+    const patterns = this.of(row, "union").patterns;
+    return (path) => patterns.some((p) => matchPath(p, path));
   }
 
   /**

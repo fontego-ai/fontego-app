@@ -192,3 +192,53 @@ describe("names another file system opens otherwise, and patterns that would tak
     expect([more.status, more.data.error.code]).toEqual([409, "too_many_patterns"]);
   }, 30_000);
 });
+
+describe("the union list: both additions kept (2026-11-29)", () => {
+  let t: TestServer;
+  let ed: { token: string; id: number };
+  let ad: { token: string; id: number };
+  const LOG = "# Notes\n\n- first\n";
+  beforeAll(async () => {
+    t = startTestServer();
+    ed = t.person("ed@example.org", "Ed");
+    ad = t.person("ad@example.org", "Ad");
+    await t.call(t.adminToken, "POST", "/v1/workspaces", { slug: "w" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ed@example.org", { role: "editor" });
+    await t.call(t.adminToken, "PUT", "/v1/workspaces/w/members/ad@example.org", { role: "admin" });
+    await t.call(ad.token, "PUT", "/v1/workspaces/w/files/notas/log.md", { content: LOG });
+  });
+  afterAll(() => t.stop());
+  const rules = async () => (await t.call(ed.token, "GET", "/v1/workspaces/w/paths")).data.rules.filter((r: any) => r.kind === "union");
+  const append = (token: string, text: string, baseHash: string) =>
+    t.call(token, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path: "notas/log.md", content: LOG + text, baseHash }] });
+
+  test("empty by default; the workspace's admins change it, not its editors", async () => {
+    expect(await rules()).toEqual([]);
+    expect((await t.call(ed.token, "PUT", "/v1/workspaces/w/paths/union/notas/**")).status).toBe(403);
+    const r = await t.call(ad.token, "PUT", "/v1/workspaces/w/paths/union/notas/**");
+    expect(r.status).toBe(200);
+    expect(r.data.rules).toContainEqual({ kind: "union", pattern: "notas/**", from: "workspace" });
+    // Adding it changes nothing of the other lists: they still follow the instance's
+    expect(r.data.rules).toContainEqual({ kind: "protected", pattern: "**/AGENTS.md", from: "instance" });
+  });
+
+  test("there, two people adding at the end at once both keep theirs, the one already there first", async () => {
+    const base = (await t.call(ed.token, "GET", "/v1/workspaces/w/files/notas/log.md?meta=1")).data.hash as string;
+    expect((await append(ad.token, "- Daniel's\n", base)).status).toBe(201);
+    const r = await append(ed.token, "- Joel's\n", base);
+    expect([r.status, r.data.changes[0].merged]).toEqual([201, true]);
+    expect((await t.call(ed.token, "GET", "/v1/workspaces/w/files/notas/log.md")).data).toBe(`${LOG}- Daniel's\n- Joel's\n`);
+  });
+
+  test("resetting the protected and rejected lists leaves it; resetting it empties it, and it clashes again", async () => {
+    await t.call(t.adminToken, "DELETE", "/v1/workspaces/w/paths");
+    expect(await rules()).toHaveLength(1);
+    expect((await t.call(ad.token, "DELETE", "/v1/workspaces/w/paths?kind=union")).status).toBe(200);
+    expect(await rules()).toEqual([]);
+    const now = (await t.call(ed.token, "GET", "/v1/workspaces/w/files/notas/log.md?meta=1")).data.hash as string;
+    const text = (await t.call(ed.token, "GET", "/v1/workspaces/w/files/notas/log.md")).data as string;
+    await t.call(ad.token, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path: "notas/log.md", content: `${text}- one\n`, baseHash: now }] });
+    const r = await t.call(ed.token, "POST", "/v1/workspaces/w/changes", { baseCommit: null, ops: [{ op: "put", path: "notas/log.md", content: `${text}- two\n`, baseHash: now }] });
+    expect([r.status, r.data.error.code]).toEqual([409, "conflict"]);
+  });
+});

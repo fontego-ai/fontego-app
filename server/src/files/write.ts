@@ -92,13 +92,15 @@ export async function writeChanges(
     { name: me.user.name || me.user.email, email: me.user.email },
     writerTrailers(who),
     ctx.config.policy,
-    undefined,
     // A write that waited its turn is checked again when it comes: its writer may have been taken out, or the
     // workspace archived, meanwhile (before 2026-11-28 it went through all the same)
     () => {
       const now = workspaceAccess(ctx, me, slug, "editor");
       if (now.row.archived) throw archivedError(slug);
-      return ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me) });
+      return {
+        guard: ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me) }),
+        union: ctx.pathRules.union(now.row),
+      };
     },
   );
   if (result.status === "committed") {

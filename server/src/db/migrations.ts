@@ -392,4 +392,9 @@ export const MIGRATIONS: string[] = [
   -- JSON list of paths; each is protected for that alone (workspaces/paths.ts).
   ALTER TABLE workspaces ADD COLUMN instructions TEXT NOT NULL DEFAULT '[]';
   `,
+  `
+  -- The paths where two people adding lines at the same place both keep theirs (2026-11-29, files/union.ts), as a
+  -- JSON list of patterns its admins change; empty for every workspace, with no default of the instance's.
+  ALTER TABLE workspaces ADD COLUMN union_paths TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
