@@ -42,6 +42,24 @@ fontego rm notes docs/old.md --base HASH
 Every change names the version it starts from with `--base`: the file's `hash`, which `fontego cat ... --json` gives
 along with its content. Without `--base`, `write` only creates new files, so it never overwrites one by accident.
 
+## Delete several at once
+
+`rm` takes several files and folders, and deletes them all in one commit. A folder goes with everything in it, and may
+be written with its slash at the end. Instead of each one's hash, name the commit you read them at with `--rev`: the
+`rev` that `ls`, `cat` and `search` give with `--json`.
+
+```sh
+fontego ls notes drafts --json                                   # what is there, and its rev
+fontego rm notes drafts/old/ drafts/a.md drafts/b.md --rev REV   # one commit
+fontego search notes AppSumo --files --json                      # the files that name it, and the rev searched
+```
+
+Each file goes only if it is still as it was in that commit, and a folder only if nothing in it changed and nothing
+new came in since. Otherwise nothing is deleted, and the command fails with a conflict (exit code 4) that says what
+changed: list it again and decide. One file or folder alone can still go by its `--base HASH` (`ls --json` gives a
+folder's hash too). Protected paths and roles hold for each file, as in any write: an editor can't delete a folder
+that holds a protected file.
+
 If the file changed meanwhile, the server merges the text when the edits don't touch the same lines. When they clash,
 it writes nothing and fails with a conflict (exit code 4); read the file again and redo the change.
 

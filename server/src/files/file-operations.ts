@@ -5,6 +5,7 @@
 // elsewhere meanwhile is merged; a stale change that can't be merged fails, and nothing is overwritten.
 
 import {
+  DeleteFilesBody,
   EDITS_MAX_BYTES,
   FileDeleteBody,
   FileEditBody,
@@ -161,6 +162,132 @@ function editHint(c: Conflict, slug: string): string {
   return `Read it again (fontego cat ${slug} ${c.path} --json gives its content and hash) and make your edits on that version, with its hash as --base.`;
 }
 
+// --- Deleting files and folders, several in one commit ---
+
+/** A path to delete: a folder may be written with its slash at the end (notes/old/), never the top. */
+function deletePath(raw: string): string {
+  return asPath(raw.replace(/\/+$/, "") || raw, "rm");
+}
+
+/** Each path once, and none inside a folder also named: that folder takes it with it. */
+function outermost(paths: string[]): string[] {
+  const named = new Set(paths);
+  const inside = (p: string) => p.split("/").some((_, i, parts) => i > 0 && named.has(parts.slice(0, i).join("/")));
+  return [...named].filter((p) => !inside(p));
+}
+
+/** Some paths, for a sentence: a, b and c; or a, b and 5 more. */
+function someOf(paths: string[]): string {
+  if (paths.length === 1) return paths[0]!;
+  if (paths.length <= 3) return `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)}`;
+  return `${paths.slice(0, 2).join(", ")} and ${paths.length - 2} more`;
+}
+
+/** How to name the version deleted: for one path, its hash or the commit it was read at; for several, the commit. */
+function versionForms(slug: string, paths: string[]): string {
+  if (paths.length === 1) {
+    return `Its hash with --base HASH (fontego cat ${slug} ${paths[0]} --json gives it; ls the folder above, for a folder), or the commit you read it at with --rev REV (the same answer gives it as rev).`;
+  }
+  return `The commit you read them at, with --rev REV: fontego ls ${slug} FOLDER --json gives it as rev (cat and search too).`;
+}
+
+/**
+ * What changed in each folder that conflicts, since the commit they were read at: the files new there, changed or gone,
+ * from one diff, so whoever deletes knows what someone else put there before trying again.
+ */
+async function insideFolders(ctx: Context, slug: string, rev: string, head: string, folders: string[]): Promise<Conflict[]> {
+  const diff = await ctx.repos.diff(slug, rev, head);
+  const under = diff.filter((c) => folders.some((f) => c.path.startsWith(`${f}/`)));
+  const puts = under.filter((c) => c.status === "put").map((c) => c.path);
+  const before = await ctx.repos.kinds(slug, rev, puts);
+  const existed = new Set(puts.filter((_, i) => before[i]));
+  return under.map((c): Conflict => {
+    if (c.status === "delete") return { path: c.path, reason: "missing", currentHash: null, message: `${c.path} was deleted since.` };
+    return existed.has(c.path)
+      ? { path: c.path, reason: "changed", currentHash: c.hash ?? null, message: `${c.path} changed since.` }
+      : { path: c.path, reason: "exists", currentHash: c.hash ?? null, message: `${c.path} is new since.` };
+  });
+}
+
+/**
+ * Deletes in one commit, each path only if it is still the version named: by `rev` for all of them (each its version in
+ * that commit, a folder's tree with it), or by `baseHash` for one alone. A conflict anywhere deletes nothing, and says
+ * what changed, inside the folders too.
+ */
+async function deleteMany(
+  ctx: Context,
+  me: Principal,
+  workspace: { row: WorkspaceRow; role: Role },
+  body: z.output<typeof DeleteFilesBody>,
+  from: { client: string; agent: string | null },
+): Promise<Reply<ChangeSetResult>> {
+  const slug = workspace.row.slug;
+  const paths = outermost((typeof body.paths === "string" ? [body.paths] : body.paths).map(deletePath));
+  if (body.rev !== undefined && body.baseHash !== undefined) {
+    throw badRequest("base_and_rev", "Say which version you delete with --rev or with --base, not both.", versionForms(slug, paths));
+  }
+  if (body.rev === undefined && body.baseHash === undefined) {
+    throw badRequest("base_required", `Say which version of ${someOf(paths)} you delete.`, versionForms(slug, paths));
+  }
+  let ops: ChangeOp[];
+  let rev: string | null = null;
+  if (body.baseHash !== undefined) {
+    if (paths.length > 1) {
+      throw badRequest("base_for_one", "--base is the hash of one file or folder; to delete several, name the commit you read them at with --rev.", `fontego ls ${slug} FOLDER --json gives it as rev.`);
+    }
+    ops = [{ op: "delete", path: paths[0]!, baseHash: body.baseHash }];
+  } else {
+    rev = await ctx.repos.resolve(slug, body.rev!);
+    if (!rev) {
+      throw new ApiError(409, "unknown_rev", `The commit --rev names isn't one "${slug}" has. Nothing was deleted.`, `Read them again: fontego ls ${slug} FOLDER --json gives the latest as rev.`);
+    }
+    // Each one's version in that commit, in one read: a file's hash, or a folder's (which covers everything in it)
+    const kinds = await ctx.repos.kinds(slug, rev, paths);
+    const absent = paths.filter((_, i) => !kinds[i] || kinds[i]!.type === "commit");
+    if (absent.length) {
+      throw new ApiError(
+        409,
+        "not_in_rev",
+        `${someOf(absent)} ${absent.length === 1 ? "isn't" : "aren't"} in ${rev.slice(0, 10)}, the commit --rev names. Nothing was deleted.`,
+        `Check the paths, or read them again: fontego ls ${slug} FOLDER --json lists what there is now, with its rev.`,
+        { paths: absent },
+      );
+    }
+    ops = paths.map((path, i) => ({ op: "delete", path, baseHash: kinds[i]!.hash }));
+  }
+  const message = body.message || `Delete ${someOf(paths)}`;
+  try {
+    const result = await writeChanges(ctx, me, workspace, { baseCommit: null, message, ops }, from);
+    return reply(result, statusOf(result));
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === "conflict")) throw e;
+    const details = e.details as { head: string | null; conflicts: Conflict[] };
+    const named = details.conflicts.map((c) => c.path);
+    if (!rev) {
+      const c = details.conflicts[0]!;
+      throw new ApiError(409, "conflict", `${c.message} Nothing was deleted.`, `Read it again (fontego cat ${slug} ${c.path} --json gives its hash, or ls for a folder) and delete that version with --base, or with --rev.`, details);
+    }
+    // A folder that isn't as it was: what changed in it, named file by file
+    const folders = named.filter((p) => ops.some((o) => o.op === "delete" && o.path === p) && details.conflicts.find((c) => c.path === p)?.currentHash === null);
+    const inside = folders.length && details.head ? await insideFolders(ctx, slug, rev, details.head, folders) : [];
+    const files = details.conflicts.filter((c) => !folders.includes(c.path));
+    const said = [
+      ...files.map((c) => c.path),
+      ...folders.map((f) => {
+        const own = inside.filter((c) => c.path.startsWith(`${f}/`));
+        return own.length ? `${f}/ (${someOf(own.map((c) => `${c.path} is ${c.reason === "exists" ? "new" : c.reason === "missing" ? "gone" : "changed"}`))})` : `${f}/`;
+      }),
+    ];
+    throw new ApiError(
+      409,
+      "conflict",
+      `Since ${rev.slice(0, 10)}, ${someOf(said)} changed. Nothing was deleted.`,
+      `Read them again (fontego ls ${slug} FOLDER -r --json lists what there is now, with its rev) and delete what should still go with that --rev.`,
+      { ...details, conflicts: [...files, ...folders.map((f) => details.conflicts.find((c) => c.path === f)!), ...inside] },
+    );
+  }
+}
+
 export const fileWriteOperations = [
   operation({
     method: "PUT",
@@ -189,20 +316,42 @@ export const fileWriteOperations = [
 
   operation({
     method: "DELETE",
+    path: "/workspaces/{workspace}/files",
+    summary:
+      "Delete files and folders in one commit, each only if it is still the version read: rev, the commit they were read at, for any number; or baseHash for one alone. A folder goes whole",
+    access: { workspace: "editor" },
+    body: DeleteFilesBody,
+    cli: {
+      command: {
+        name: "rm",
+        summary: "Delete files or folders in one commit, if they are still as at the commit --rev names",
+        group: GROUP,
+        args: [WORKSPACE, { name: "PATH", to: "body.paths", list: true, description: "A file or a folder (with all it holds), by its path in the workspace: notes/plan.md" }],
+        flags: [
+          {
+            name: "rev",
+            type: "string",
+            to: "body.rev",
+            value: "REV",
+            description: "The commit you read them at (fontego ls WORKSPACE FOLDER --json gives it as rev; cat and search too): each goes only if it is still as it was there",
+          },
+          { ...BASE, description: "Instead of --rev, for one alone: its hash (fontego cat WORKSPACE PATH --json, or ls for a folder)" },
+          MESSAGE,
+        ],
+        output: written,
+      },
+    },
+    answers: answer<ChangeSetResult>(),
+    handler: ({ ctx, me, workspace, body, agent, client }) => deleteMany(ctx, me, workspace, body, { client, agent }),
+  }),
+
+  operation({
+    method: "DELETE",
     path: "/workspaces/{workspace}/files/{+path}",
     summary: "Delete one file, naming the version you delete (baseHash): if it changed since, nothing is deleted",
     access: { workspace: "editor" },
     body: FileDeleteBody,
-    cli: {
-      command: {
-        name: "rm",
-        summary: "Delete a file, if it is still the version --base names",
-        group: GROUP,
-        args: [WORKSPACE, { name: "PATH", to: "path.path", description: "The file, by its path in the workspace: notes/plan.md" }],
-        flags: [BASE, MESSAGE],
-        output: written,
-      },
-    },
+    cli: { exempt: "the first way to delete, one file at a time, kept for the clients that use it: fontego rm deletes through DELETE /workspaces/{workspace}/files, one or many" },
     answers: answer<ChangeSetResult>(),
     handler: ({ ctx, me, workspace, params, body, agent, client }) => {
       const path = asPath(params.path, "rm");

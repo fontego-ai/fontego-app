@@ -21,6 +21,11 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   that has the text and how many of its lines do, with how many files and lines in all, past the limit too. Every
   search says when it stopped before the end (`complete`), and the commit it searched (`rev`). A long search cut
   short, in the CLI or the MCP, offers `--files`.
+- **Delete several files and folders in one commit.** `fontego rm WS PATH... --rev REV` (`DELETE
+  /v1/workspaces/{workspace}/files`, and `paths` in the MCP's `rm`): each goes only if it is still as it was in the
+  commit `REV`, which `ls`, `cat` and `search` give; a folder goes whole, only if nothing in it changed. One alone may
+  still take `--base HASH`, a folder's hash too. `DELETE /v1/workspaces/{workspace}/files/{path}` still deletes one
+  file, as before. A change set may delete a folder by its hash.
 
 ## 0.1.0
 

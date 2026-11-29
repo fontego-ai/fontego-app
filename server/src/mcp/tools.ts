@@ -45,7 +45,7 @@ export interface Tool {
 /** The tool's name for a command: its words joined by "_", hyphens too (`admin users grant-admin` → admin_users_grant_admin). */
 export const toolName = (command: string) => command.replace(/[ -]/g, "_");
 
-/** A field's name for an argument or a flag: lowercase, "_" for "-". */
+/** A field's name for an argument or a flag: lowercase, "_" for "-"; a list takes the name of where it goes. */
 export const fieldKey = (name: string) => name.toLowerCase().replace(/-/g, "_");
 
 /** Who may run an operation, in a sentence for its description. */
@@ -60,7 +60,10 @@ function whoMay(op: Operation): string {
 
 /** The command line it stands for, so the hints of its errors, which speak of commands, read right. */
 function usage(spec: CommandSpec): string {
-  const args = (spec.args ?? []).map((a) => (a.optional ? `[${a.name}]` : a.name));
+  const args = (spec.args ?? []).map((a) => {
+    const name = a.list ? `${a.name}...` : a.name;
+    return a.optional ? `[${name}]` : name;
+  });
   const flags = (spec.flags ?? []).map((f) => `[--${f.name}${f.type === "boolean" ? "" : ` ${f.value ?? "VALUE"}`}]`);
   return ["fontego", spec.name, ...args, ...flags].join(" ");
 }
@@ -133,7 +136,8 @@ function fieldsOf(op: Operation, spec: CommandSpec, lists: Lists): { fields: Too
     const key = item.to.slice(dot + 1);
     const zod = where === "body" ? body.properties[key] : where === "query" ? query.properties[key] : undefined;
     fields.push({
-      key: fieldKey(item.name),
+      // A list is named by where it goes, which says it holds several (PATH... → paths)
+      key: kind === "arg" && (item as CommandArg).list ? fieldKey(key) : fieldKey(item.name),
       kind,
       name: item.name,
       required: kind === "arg" && !(item as CommandArg).optional,

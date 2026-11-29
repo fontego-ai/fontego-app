@@ -176,9 +176,20 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
       claim(path);
       const current = await entryAtHead(path);
       if (!current) continue; // already gone
-      if (current.type === "tree") throw badRequest("invalid_op", `delete ${path}: it's a folder; delete its files.`);
       if (current.hash !== op.baseHash) {
-        conflicts.push({ path, reason: "changed", currentHash: current.hash, message: `${path} changed since you read it.` });
+        // A folder has no version of its own to send back: its hash only says it isn't the one that was read
+        const folder = current.type === "tree";
+        conflicts.push({ path, reason: "changed", currentHash: folder ? null : current.hash, message: folder ? `${path} is a folder that isn't as you read it.` : `${path} changed since you read it.` });
+        continue;
+      }
+      if (current.type === "tree") {
+        // The folder exactly as it was read (its hash): it goes whole, each file checked as if deleted alone
+        for (const f of await store.tree(ws, head!, path, true)) {
+          if (touched.has(f.path)) throw badRequest("duplicate_path", `${f.path} is in ${path}, which this change set deletes, and in another operation.`);
+          touched.add(f.path);
+          guard(f.path, "remove", f.mode === "120000");
+          changes.set(f.path, { kind: "delete", path: f.path });
+        }
         continue;
       }
       guard(path, "remove", current.mode === "120000");

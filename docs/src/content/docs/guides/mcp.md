@@ -121,7 +121,8 @@ Anthropic's servers, so for it the Fontego must be reachable from the internet, 
 - **The data**, as the API gives it (the tool's structured content), **and the text** the CLI prints for it, which
   is shorter to read.
 - **A file** (`cat`) comes as its text, and its data (path, hash, lines) separately. Its `hash` is what `write`,
-  `edit`, `rm` and `mv` take as `base`, as on the command line.
+  `edit`, `rm` and `mv` take as `base`, as on the command line. `rm` takes a list in `paths`, files and folders, and
+  deletes them in one commit, with the `rev` that `ls`, `cat` or `search` gave.
 - **Long answers are cut**, at about 10,000 tokens, saying what was left out. A long file comes by lines, with the
   ones to ask for next: `cat` with `lines: "1201-"`, which the CLI does too (`fontego cat notes big.log --lines 1201-2400`).
   A long list says which fields ask for less, such as a folder or a smaller `limit`; a long `search` also offers

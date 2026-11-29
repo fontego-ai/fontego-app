@@ -113,3 +113,103 @@ describe("deleting and moving one file", () => {
     await s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/notes/archived");
   });
 });
+
+describe("deleting several files and folders in one commit (2026-11-29)", () => {
+  // Taking 27 stray files out of a workspace was 27 commits, one rm each, every one with its own hash.
+  const del = (token: string, body: object) => s.call(token, "DELETE", "/v1/workspaces/tidy/files", body);
+  const put = (path: string, content: string) => s.call(ana.token, "PUT", `/v1/workspaces/tidy/files/${path}`, { content });
+  const headOf = async () => (await s.call(ana.token, "GET", "/v1/workspaces/tidy/tree")).data.rev as string;
+  const there = async (path: string) => (await s.call(ana.token, "GET", `/v1/workspaces/tidy/files/${path}?meta=1`)).status === 200;
+  const commits = async () => (await s.call(ana.token, "GET", "/v1/workspaces/tidy/history?limit=100")).data.commits.length as number;
+
+  beforeAll(async () => {
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "tidy" });
+    await s.call(s.adminToken, "PUT", "/v1/workspaces/tidy/members/ana@example.org", { role: "editor" });
+    await s.call(s.adminToken, "PUT", "/v1/workspaces/tidy/members/carl@example.org", { role: "reader" });
+    const ops = ["work-a/1.md", "work-a/2.md", "work-a/deep/3.md", "work-b/4.md", "keep.md", "loose-1.md", "loose-2.md", "loose-3.md"].map((path) => ({ op: "put", path, content: `${path}\n`, baseHash: null }));
+    expect((await s.call(ana.token, "POST", "/v1/workspaces/tidy/changes", { baseCommit: null, ops })).status).toBe(201);
+  });
+
+  test("several files, by the commit they were read at: one commit, each only as it was there", async () => {
+    const rev = await headOf();
+    const before = await commits();
+    const r = await del(ana.token, { paths: ["loose-1.md", "loose-2.md", "loose-3.md"], rev });
+    expect(r.status).toBe(201);
+    expect(r.data.changes.map((c: any) => c.path).sort()).toEqual(["loose-1.md", "loose-2.md", "loose-3.md"]);
+    expect(await commits()).toBe(before + 1);
+    const log = (await s.call(ana.token, "GET", "/v1/workspaces/tidy/history?limit=1")).data.commits[0];
+    expect(log.message).toStartWith("Delete loose-1.md, loose-2.md and loose-3.md");
+    // The same again is nothing to do: they are gone
+    expect((await del(ana.token, { paths: ["loose-1.md", "loose-2.md"], rev })).data.status).toBe("unchanged");
+  });
+
+  test("a folder goes whole, with its slash or without; a file named inside it too goes once", async () => {
+    const rev = await headOf();
+    const r = await del(ana.token, { paths: ["work-a/", "work-a/deep/3.md", "work-b"], rev, message: "Out with the work folders" });
+    expect(r.status).toBe(201);
+    expect(r.data.changes.map((c: any) => c.path).sort()).toEqual(["work-a/1.md", "work-a/2.md", "work-a/deep/3.md", "work-b/4.md"]);
+    expect((await s.call(ana.token, "GET", "/v1/workspaces/tidy/tree")).data.entries.map((e: any) => e.path)).toEqual(["keep.md"]);
+    expect((await s.call(ana.token, "GET", "/v1/workspaces/tidy/history?limit=1")).data.commits[0].message).toStartWith("Out with the work folders");
+  });
+
+  test("anything changed since, inside a folder too, deletes nothing, and the answer says what changed", async () => {
+    await s.call(ana.token, "POST", "/v1/workspaces/tidy/changes", {
+      baseCommit: null,
+      ops: ["old/a.md", "old/b.md", "c.md"].map((path) => ({ op: "put", path, content: "x\n", baseHash: null })),
+    });
+    const rev = await headOf();
+    // Someone adds a file to the folder, and changes a file, after it was read
+    await put("old/new.md", "mine, from later\n");
+    const c = (await s.call(ana.token, "GET", "/v1/workspaces/tidy/files/c.md?meta=1")).data.hash;
+    await s.call(ana.token, "PUT", "/v1/workspaces/tidy/files/c.md", { content: "changed\n", baseHash: c });
+    const r = await del(ana.token, { paths: ["old", "c.md", "keep.md"], rev });
+    expect([r.status, r.data.error.code]).toEqual([409, "conflict"]);
+    expect(r.data.error.message).toBe(`Since ${rev.slice(0, 10)}, c.md and old/ (old/new.md is new) changed. Nothing was deleted.`);
+    expect(r.data.error.hint).toContain("fontego ls tidy FOLDER -r --json");
+    expect(r.data.error.details.conflicts.map((x: any) => [x.path, x.reason])).toEqual([
+      ["c.md", "changed"],
+      ["old", "changed"],
+      ["old/new.md", "exists"],
+    ]);
+    for (const p of ["old/a.md", "old/new.md", "c.md", "keep.md"]) expect(await there(p)).toBe(true);
+  });
+
+  test("a path the commit doesn't have, or a commit the workspace doesn't, deletes nothing", async () => {
+    const rev = (await s.call(ana.token, "GET", "/v1/workspaces/tidy/history?limit=100")).data.commits.at(-1).commit;
+    await put("later.md", "later\n");
+    const r = await del(ana.token, { paths: ["keep.md", "later.md"], rev });
+    expect([r.status, r.data.error.code, r.data.error.details.paths]).toEqual([409, "not_in_rev", ["later.md"]]);
+    expect(r.data.error.message).toBe(`later.md isn't in ${rev.slice(0, 10)}, the commit --rev names. Nothing was deleted.`);
+    expect(await there("keep.md")).toBe(true);
+    expect((await del(ana.token, { paths: ["keep.md"], rev: "0".repeat(40) })).data.error.code).toBe("unknown_rev");
+  });
+
+  test("one alone may go by its hash, a folder's too; several need the commit; and it takes one way, not both", async () => {
+    const tree = (await s.call(ana.token, "GET", "/v1/workspaces/tidy/tree")).data.entries;
+    const folder = tree.find((e: any) => e.path === "old");
+    expect(folder.type).toBe("tree");
+    expect((await del(ana.token, { paths: ["old"], baseHash: folder.hash })).data.changes.map((c: any) => c.path).sort()).toEqual(["old/a.md", "old/b.md", "old/new.md"]);
+    const stale = await del(ana.token, { paths: "keep.md", baseHash: "0".repeat(40) });
+    expect([stale.status, stale.data.error.message]).toEqual([409, "keep.md changed since you read it. Nothing was deleted."]);
+    expect((await del(ana.token, { paths: ["keep.md", "later.md"], baseHash: "0".repeat(40) })).data.error.code).toBe("base_for_one");
+    expect((await del(ana.token, { paths: ["keep.md"], baseHash: "0".repeat(40), rev: await headOf() })).data.error.code).toBe("base_and_rev");
+    const none = await del(ana.token, { paths: ["keep.md"] });
+    expect([none.status, none.data.error.code]).toEqual([400, "base_required"]);
+    expect(none.data.error.hint).toContain("fontego cat tidy keep.md --json");
+    // One path as a text, as CLIs from before sent it
+    const hash = (await s.call(ana.token, "GET", "/v1/workspaces/tidy/files/later.md?meta=1")).data.hash;
+    expect((await del(ana.token, { paths: "later.md", baseHash: hash })).data.changes).toEqual([{ status: "delete", path: "later.md" }]);
+  });
+
+  test("the rules of every write hold for each file: a protected one inside a folder, a reader, the top", async () => {
+    await s.call(s.adminToken, "PUT", "/v1/workspaces/tidy/files/docs/AGENTS.md", { content: "# Rules\n" });
+    await put("docs/guide.md", "guide\n");
+    const rev = await headOf();
+    const r = await del(ana.token, { paths: ["docs"], rev });
+    expect([r.status, r.data.error.code, r.data.error.details.path]).toEqual([422, "path_protected", "docs/AGENTS.md"]);
+    expect(await there("docs/guide.md")).toBe(true);
+    expect((await del(carl.token, { paths: ["docs/guide.md"], rev })).status).toBe(403);
+    for (const top of ["/", "", "../x", "a//b"]) expect((await del(ana.token, { paths: [top], rev })).status).toBe(400);
+    expect((await del(ana.token, { paths: [], rev })).status).toBe(400);
+  });
+});

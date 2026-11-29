@@ -98,6 +98,15 @@ describe("every operation is a tool, or says why not", () => {
     for (const gone of ["people_photo", "password_reset"]) expect(catalog.has(gone)).toBe(false);
   });
 
+  test("rm takes a list of paths, named for what it holds; search, a yes or no to count by file (2026-11-29)", () => {
+    const rm = catalog.get("rm")!.definition;
+    expect(Object.keys(rm.inputSchema.properties as object)).toEqual(["workspace", "paths", "rev", "base", "message"]);
+    expect(rm.inputSchema.required).toEqual(["workspace", "paths"]);
+    expect((rm.inputSchema.properties as any).paths.anyOf).toContainEqual(expect.objectContaining({ type: "array", items: { type: "string" } }));
+    expect(rm.description).toContain("fontego rm WORKSPACE PATH... [--rev REV] [--base HASH] [--message TEXT]");
+    expect((catalog.get("search")!.definition.inputSchema.properties as any).files).toMatchObject({ type: "boolean" });
+  });
+
   test("edit comes out of its operation: one edit or a list, the list as the API takes it", () => {
     const edit = catalog.get("edit")!.definition;
     expect(Object.keys(edit.inputSchema.properties as object)).toEqual(["workspace", "path", "old", "new", "all", "edits", "base", "message"]);
@@ -207,6 +216,22 @@ describe("calling a tool is calling the API", () => {
     const moved = await call(c, "mv", { workspace: "notes", from: "ideas.md", to: "old/ideas.md", base: edit.structuredContent.changes[0].hash });
     expect(moved.isError).toBeFalsy();
     expect((await s.call(bo.token, "GET", "/v1/workspaces/notes/files/old/ideas.md")).data).toBe("one\ntwo\nthree\n");
+  });
+
+  test("rm deletes several files and a folder in one commit, from what ls or search read (2026-11-29)", async () => {
+    const c = await connect(bo.token);
+    for (const path of ["stray/one.md", "stray/two.md", "stray-too.md"]) await call(c, "write", { workspace: "notes", path, content: "stray AppSumo\n" });
+    const found = await call(c, "search", { workspace: "notes", text: "appsumo", files: true });
+    expect(found.structuredContent.total).toEqual({ files: 3, lines: 3 });
+    expect(textOf(found)).toContain("Found in 3 file(s), on 3 line(s).");
+    const before = (await s.call(bo.token, "GET", "/v1/workspaces/notes/history?limit=100")).data.commits.length;
+    const r = await call(c, "rm", { workspace: "notes", paths: ["stray", "stray-too.md"], rev: found.structuredContent.rev });
+    expect(r.isError).toBeFalsy();
+    expect(textOf(r).split("\n").sort()).toEqual(["Deleted stray-too.md", "Deleted stray/one.md", "Deleted stray/two.md"]);
+    expect((await s.call(bo.token, "GET", "/v1/workspaces/notes/history?limit=100")).data.commits.length).toBe(before + 1);
+    // One path as a text works too, as the API takes it
+    const again = await call(c, "rm", { workspace: "notes", paths: "stray-too.md", rev: found.structuredContent.rev });
+    expect(textOf(again)).toBe("Nothing changed: it was already like that.");
   });
 
   test("edit changes a piece of a file, one or several, and says when the old text isn't there", async () => {
