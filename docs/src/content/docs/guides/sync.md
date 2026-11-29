@@ -78,6 +78,9 @@ To keep a file here without sending it, list it in .fontegoignore (every copy) o
 
 Nothing needs touching for a skipped file to go up later. It goes again as soon as you change it, and, the same
 content, after a while (5 minutes, then twice as long after each refusal, up to 6 hours), in case the rules changed.
+A protected path refused to someone goes again as soon as someone else sends it: after a `fontego link` with a token
+(which never writes a protected path), the first `fontego sync` signed in as yourself, an admin, sends it at once; and
+once you are made an admin, a running `fontego watch` notices within minutes.
 Refused again as it was, it isn't news: `fontego sync` names it in one line, `Set aside as before: .env (fontego
 status says why).`, and in `setAside` with `--json`, and it leaves with 0. Only something new makes a sync leave with
 7 (`"complete": false`): a file refused for the first time or for another reason, or changed and refused again,
