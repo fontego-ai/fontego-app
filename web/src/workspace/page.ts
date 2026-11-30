@@ -10,6 +10,7 @@ import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
 import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
 import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
+import { changedPaths } from "./extension.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
 import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
@@ -67,6 +68,7 @@ let keepScroll: number | null = null;
 export function closeWorkspace() {
   frame?.leftDraw?.abort();
   frame?.rightDraw?.abort();
+  frame?.explorer.close();
   frame = null;
 }
 
@@ -217,14 +219,11 @@ async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Pro
     liveNotice: h("div", {}),
   };
   const first = context(host, f, { slug: w.slug, path: null, search: null, tab: "about", only: false });
-  f.explorer = explorer(first, host.navigate, host.errorPanel);
-  f.root.append(
-    header(host, w, members, f.notice),
-    f.liveNotice,
-    f.notice,
-    w.archivedAt ? archivedNotice(host, w, first.done) : "",
-    h("div", { class: "ws-split" }, f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel)),
-  );
+  const split = h("div", { class: "ws-split" });
+  // A view of an extension takes the whole width: the tabs on the right hide while it shows
+  f.explorer = explorer(first, host.navigate, host.errorPanel, (on) => split.classList.toggle("is-wide", on));
+  split.append(f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel));
+  f.root.append(header(host, w, members, f.notice), f.liveNotice, f.notice, w.archivedAt ? archivedNotice(host, w, first.done) : "", split);
   return f;
 }
 
@@ -237,6 +236,7 @@ function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceCon
     loc,
     serverAdmin: host.me().user.isAdmin,
     meEmail: host.me().user.email,
+    meId: host.me().user.id,
     href: (o) => {
       const path = "path" in o ? (o.path ?? null) : loc.path;
       const search = "search" in o ? (o.search ?? null) : "path" in o ? null : loc.search;
@@ -406,12 +406,15 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const tree = await host.getTree(w.slug, w.head, work.signal);
     // A newer change came in meanwhile: its own refresh draws it, never this older one after it
     if (frame !== f || work.signal.aborted || host.workspaces().find((x) => x.slug === w.slug)?.head !== w.head) return;
+    const before = f.w.head;
     f.w = w;
     f.tree = tree;
     const c = context(host, f, f.ctx.loc);
     f.ctx = c;
     const y = host.main.scrollTop;
     const news = await f.explorer.refresh(c, work.signal);
+    // A view of an extension reads what changed (all of it, when a commit in between didn't come)
+    f.explorer.changed(w.head, changedPaths(change.commits, w.slug, before, w.head));
     if (news) fileNotice(f, news, change.commits);
     if (await refreshPanel(c)) await drawRight(host, f, c);
     if (frame === f) host.main.scrollTop = y;

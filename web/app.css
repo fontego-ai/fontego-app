@@ -264,6 +264,15 @@ a.tag:hover { border-color: var(--accent); color: var(--accent); text-decoration
 .explorer-search .tree-filter { padding-left: 32px; }
 .explorer-search .kbd-hint { right: 8px; }
 .explorer-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* A view an extension adds: its page in a frame as wide as the workspace; a file it opens shows below, with the way back */
+.ws-split.is-wide { grid-template-columns: minmax(0, 1fr); }
+.ws-split.is-wide > .ws-right { display: none; }
+.explorer-bar.is-extension .explorer-search, .explorer-bar.is-frame .explorer-path { display: none; }
+.extension-view { display: flex; min-width: 0; }
+.extension-view[hidden], .extension-content[hidden] { display: none; }
+.extension-frame { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.back-to-view { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; margin-bottom: 6px; border-radius: 8px; }
+pre.code .line.is-target { background: var(--accent-soft); }
 .tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
 .tile-card { display: flex; flex-direction: column; gap: 4px; min-height: 88px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
 .tile-card:hover { border-color: var(--line-strong); text-decoration: none; }

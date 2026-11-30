@@ -26,6 +26,7 @@ import type {
   Commit,
   DisconnectedApp,
   ErrorBody,
+  ExtensionsResponse,
   FoldersResponse,
   InstanceInfo,
   InvitationResult,
@@ -164,6 +165,8 @@ export const api = {
   undescribeFolder: (ws: string, folder: string) => call<FoldersResponse>("DELETE", `/v1/workspaces/${enc(ws)}/folders/${enc(folder)}`).then((r) => r.folders),
   /** The instance's list of categories (fixed), or the ones in use */
   categories: (signal?: AbortSignal) => get<CategoriesResponse>("/v1/categories", signal),
+  /** The extensions installed with the server and the views each adds: the same list as `fontego extensions` */
+  extensions: (signal?: AbortSignal) => get<ExtensionsResponse>("/v1/extensions", signal),
   /** The person's own preferences, kept with their account */
   preferences: (signal?: AbortSignal) => get<PreferencesResponse>("/v1/me/preferences", signal).then((r) => r.preferences),
   setPinned: (pinned: string[]) => call<PreferenceEntry>("PUT", "/v1/me/preferences/pinned", { value: pinned }),
@@ -225,8 +228,9 @@ export const api = {
     mailTest: (to: string) => call<{ status: string; reason?: string }>("POST", "/v1/admin/mail/test", { to }),
     audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
   },
-  async file(ws: string, path: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
-    const res = await fetch(fileUrl(ws, path), { credentials: "same-origin", signal });
+  /** A file's bytes, as it is now or, with `rev`, as it was at that commit */
+  async file(ws: string, path: string, signal?: AbortSignal, rev?: string): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
+    const res = await fetch(`${fileUrl(ws, path)}${rev ? `?rev=${enc(rev)}` : ""}`, { credentials: "same-origin", signal });
     if (!res.ok) {
       let err: ErrorBody["error"] | undefined;
       try {

@@ -52,6 +52,8 @@ const ICONS: Record<string, string> = {
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M5 20a7 7 0 0 1 14 0",
   grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   tree: "M4 5h5 M4 5v14 M4 12h5 M4 19h5 M12 5h8 M12 12h8 M12 19h8",
+  /** A view an extension adds: three blocks and a fourth to come */
+  extension: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M16.5 13v7 M13 16.5h7",
   up: "M12 19V5 M6 11l6-6 6 6",
   code: "M9 7l-5 5 5 5 M15 7l5 5-5 5",
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
