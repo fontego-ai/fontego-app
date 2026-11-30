@@ -41,6 +41,11 @@ export interface Config {
   policy: Policy;
   /** This instance's own templates for new workspaces, one folder each, besides those that ship with the server */
   templatesDir: string | null;
+  /**
+   * This instance's extensions, one folder each (extensions/): views the web app shows in a sandboxed frame. The
+   * server only serves their files (/x/<id>/...); it never runs their code.
+   */
+  extensionsDir: string | null;
   backups: BackupConfig | null;
   /**
    * The request header that carries the caller's address, set by the proxy in front (`cf-connecting-ip` behind a
@@ -159,6 +164,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const maxAgeHours = Number(env.FONTEGO_BACKUP_MAX_AGE_HOURS ?? backupFile.maxAgeHours ?? 36);
   if (!(maxAgeHours > 0)) throw new Error(`Invalid FONTEGO_BACKUP_MAX_AGE_HOURS (or maxAgeHours in [backups]): a number of hours, more than 0.`);
   const templatesDir = pick("templatesDir", "FONTEGO_TEMPLATES_DIR");
+  const extensionsDir = pick("extensionsDir", "FONTEGO_EXTENSIONS_DIR");
   const clientIpHeader = String(pick("clientIpHeader", "FONTEGO_CLIENT_IP_HEADER") ?? "").trim().toLowerCase();
   if (clientIpHeader && !/^[a-z0-9-]+$/.test(clientIpHeader)) throw new Error(`Invalid FONTEGO_CLIENT_IP_HEADER (or clientIpHeader): a header name, like cf-connecting-ip.`);
   const importFile = (file.import ?? {}) as Record<string, unknown>;
@@ -187,6 +193,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     identity: { type: "local" },
     policy: { maxFileBytes, blockSecrets },
     templatesDir: templatesDir ? resolve(String(templatesDir)) : null,
+    extensionsDir: extensionsDir ? resolve(String(extensionsDir)) : null,
     backups: stamp ? { stamp: resolve(String(stamp)), maxAgeHours } : null,
     clientIpHeader: clientIpHeader || null,
     importPrivateNetworks: importPrivate !== undefined && String(importPrivate) === "true",

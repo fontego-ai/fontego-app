@@ -16,6 +16,7 @@ import type { Context } from "./context.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { LastChanges } from "./files/last-change.ts";
+import { createExtensionFiles, isExtensionPath } from "./extensions/files.ts";
 import { recoverAllChanges } from "./files/write.ts";
 import { filesBodyBytes } from "./http/respond.ts";
 import { createApi } from "./http/router.ts";
@@ -107,6 +108,8 @@ export function startServer(ctx: Context) {
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
   const mcp = createMcp(ctx, api, OPERATIONS);
   const web = createWeb(() => ctx.settings.displayName());
+  // The files of the extensions installed with the server, for the web app's sandboxed frames (extensions/)
+  const extensionFiles = createExtensionFiles(ctx.config);
   const wellKnown = oauthWellKnown(ctx.config);
   return Bun.serve({
     hostname: ctx.config.host,
@@ -118,6 +121,7 @@ export function startServer(ctx: Context) {
       const path = new URL(req.url).pathname;
       if (path === "/v1" || path.startsWith("/v1/")) return api(req, server);
       if (path === MCP_PATH) return mcp.fetch(req, server);
+      if (isExtensionPath(path)) return extensionFiles(req);
       return mcp.wellKnown(req) ?? wellKnown(req) ?? web(req);
     },
   });

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
 import { ApiError } from "../errors.ts";
+import { readExtensions } from "../extensions/extensions.ts";
 import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
@@ -227,6 +228,33 @@ export async function runDoctor(
             .join(" ")
         : undefined,
     );
+
+    // Extensions, when the config names their folder: each one's manifest read, or its views aren't offered.
+    if (config.extensionsDir) {
+      const { extensions, unreadable } = readExtensions(config);
+      const wrong = extensions.filter((e) => e.problem);
+      const problems = [...(unreadable ? [`can't read ${unreadable}`] : []), ...wrong.map((e) => `${e.id}: ${e.problem}`)];
+      const missing = !unreadable && !existsSync(config.extensionsDir);
+      add(
+        "extensions",
+        problems.length || missing ? "warn" : "ok",
+        missing
+          ? `${config.extensionsDir} doesn't exist`
+          : problems.length
+            ? problems.join("; ")
+            : `${extensions.length} extension(s)${extensions.length ? `: ${extensions.map((e) => `${e.id} ${e.version}`).join(", ")}` : ""}`,
+        missing
+          ? "Create the folder, or take extensionsDir out of the config."
+          : problems.length
+            ? [
+                unreadable ? "Let the server's user read extensionsDir." : "",
+                wrong.length ? "Fix each extension's fontego-extension.json; until then its views aren't offered." : "",
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : undefined,
+      );
+    }
 
     // The public URL: something answers there, and it is this server.
     const url = new URL(config.publicUrl);
