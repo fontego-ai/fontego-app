@@ -6,6 +6,18 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ## Unreleased
 
+### Extensions
+
+- **Views that extensions add to a workspace.** An instance installs extensions with the server, one folder each in
+  the config's `extensionsDir` (`FONTEGO_EXTENSIONS_DIR`), each with its `fontego-extension.json`. A view is one more
+  way to see a workspace's files, after Grid and Tree, as wide as the workspace; a file it opens shows as always, with
+  the way back. It runs in the browser of whoever looks, in a sandboxed frame with an origin of its own, and reads the
+  workspace only through the web app (a read-only bridge over `postMessage`: the tree, files, and a place to keep its
+  work in that browser), so it sees what that person may read and writes nothing. The server never runs extension
+  code: it serves their files at `/x/<id>/`, under a policy that keeps them in their sandbox. `fontego extensions`
+  (`GET /v1/extensions`) lists them, `fontego-server doctor` names one with a problem, and `filesView` takes a view as
+  `EXTENSION.VIEW` (`fontego preferences set filesView sourcecodemap.files`). The guide: Self-hosting › Extensions.
+
 ### Agents
 
 - **A workspace's instructions for agents.** Its admins name up to five files, such as an `AGENTS.md` or a guide for

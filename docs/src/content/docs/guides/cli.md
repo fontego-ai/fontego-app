@@ -174,8 +174,9 @@ their account.
 
 ## Your preferences
 
-What you pin in the web app's sidebar and whether you see a workspace's files as a grid or a tree are kept with your
-account, so they are the same in every browser:
+What you pin in the web app's sidebar and whether you see a workspace's files as a grid, a tree or a view an
+[extension](/self-hosting/extensions/) adds (`fontego extensions` lists them) are kept with your account, so they are
+the same in every browser:
 
 ```sh
 fontego preferences                   # each one, and whether you set it

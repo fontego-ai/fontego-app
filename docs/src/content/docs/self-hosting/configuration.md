@@ -17,8 +17,9 @@ What the server needs before it starts lives only here, and a change needs a res
 - where workspaces are stored (`[storage]`; only `disk` exists for now) and how people sign in (`[identity]`; only
   `local`, accounts with a password);
 - the file policy (`[policy]`: the size limit and blocking secrets);
-- your own templates (`templatesDir`), the proxy's header with the caller's address (`clientIpHeader`), Git imports
-  from private networks (`[import]`) and the backups check (`[backups]`).
+- your own templates (`templatesDir`), your extensions (`extensionsDir`, [Extensions](/self-hosting/extensions/)),
+  the proxy's header with the caller's address (`clientIpHeader`), Git imports from private networks (`[import]`) and
+  the backups check (`[backups]`).
 
 A bad value stops the server at start, with a message that doesn't print the value.
 
