@@ -87,7 +87,7 @@ once you are made an admin, a running `fontego watch` notices within minutes.
 Refused again as it was, it isn't news: `fontego sync` names it in one line, `Set aside as before: .env (fontego
 status says why).`, and in `setAside` with `--json`, and it leaves with 0. Only something new makes a sync leave with
 7 (`"complete": false`): a file refused for the first time or for another reason, or changed and refused again,
-something that couldn't be read, changes that still wait. So a script or a CI job can tell a new problem from the
+something that couldn't be read, changes that still wait, [deletions held back](#when-many-files-disappear-at-once). So a script or a CI job can tell a new problem from the
 `.env` that was always there. To stop a file being sent at all, ignore it (below): an ignored file is no longer set
 aside, and neither is one you delete.
 A reader's changes wait too: once you are made an editor, the next sync sends them, and a running `fontego watch`
@@ -103,6 +103,29 @@ named the same way, and comes down by itself once nothing is in its way.
 When `fontego` can't read a folder or a file in your copy (its permissions, a disk error), it leaves it as it was:
 nothing in it is sent, nothing in it counts as deleted, and what others change there waits. `fontego status` and
 `fontego sync` name it with the reason. Once it can be read again, the next sync catches up by itself.
+
+## When many files disappear at once
+
+A copy can lose its files without anyone meaning to delete them: a folder emptied by mistake (`rm -rf notes/*`), a
+disk that isn't there, a tool or an agent that cleans up (`git clean`). So `fontego` doesn't take that for deletions:
+
+- **The folder, or its `.fontego/`, is removed** while `fontego` works on it: it stops without deleting anything in
+  the workspace, and doesn't make the folder again. `fontego watch` stops for good and says so (`copy_gone`), with the
+  `fontego clone` that makes a copy again.
+- **Half of the copy or more, and at least 5 files, deleted at once:** the sync holds those deletions back, sends the
+  rest, and the workspace keeps those files until you choose. `fontego sync` names them and leaves with 7 (`held`
+  with `--json`), `fontego status` names them too, and `fontego watch` says it once:
+
+  ```text
+  held back: 11 files deleted here at once (AGENTS.md, README.md, notes/a.md and 8 more), half of this copy or more, so the workspace keeps them until you choose:
+    to delete them there too: fontego sync --allow-deletes /home/ana/notes
+    to bring them back here:  fontego sync --restore /home/ana/notes
+  ```
+
+  Moving files to another folder isn't losing them: a file whose content is still in the copy under another name
+  doesn't count. A `watch` running in the folder has to stop first, since only one `fontego` works on a folder at a
+  time. To delete many files on purpose without stopping it, `fontego rm WORKSPACE PATH...` deletes them in the
+  workspace in one commit, and the watch takes that in.
 
 ## Ignore rules
 
