@@ -10,6 +10,7 @@ import type { Tokens } from "./accounts/tokens.ts";
 import type { Users } from "./accounts/users.ts";
 import type { Audit } from "./audit/audit.ts";
 import type { Config } from "./config.ts";
+import type { Conversations } from "./conversations/conversations.ts";
 import type { WriteQueue } from "./files/changes.ts";
 import type { LastChanges } from "./files/last-change.ts";
 import type { IdentityProvider } from "./identity.ts";
@@ -67,6 +68,8 @@ export interface Context {
   repos: RepoStore;
   /** Every commit of every workspace, read from Git, for the activity across workspaces */
   history: HistoryIndex;
+  /** The conversations of each workspace, where agents on different machines talk to each other */
+  conversations: Conversations;
   /** The last change of each file and folder, from one walk per workspace that is kept and extended */
   lastChanges: LastChanges;
   identity: IdentityProvider;

@@ -30,6 +30,8 @@ export interface SettingDef {
 export const DEFAULT_DISPLAY_NAME = "Fontego";
 
 const port = (v: SettingValue) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 65535 ? null : "a port is a whole number from 1 to 65535");
+/** Days to keep something, or 0 for as long as nobody deletes it */
+const keepDays = (v: SettingValue) => ((v as number) >= 0 && (v as number) <= 3650 && Number.isInteger(v) ? null : "a whole number of days, at most 3650; 0 keeps them");
 const days = (v: SettingValue) => ((v as number) > 0 && (v as number) <= 3650 ? null : "a number of days, more than 0 and at most 3650");
 // "Name <address>" or a bare address; the SMTP server has the last word.
 const sender = (v: SettingValue) => (/^[^<>@\s]+@[^<>@\s]+$|<[^<>@\s]+@[^<>@\s]+>$/.test(String(v)) ? null : 'an address, or "Name <address>"');
@@ -208,6 +210,29 @@ export const SETTINGS: SettingDef[] = [
     env: "FONTEGO_WORKSPACES_CATEGORIES",
     file: ["workspaces", "categories"],
     check: categories,
+  },
+  // Conversations between agents: on unless a server admin turns them off, and kept until someone deletes them
+  // (decided by the project's owner on 2026-12-07, when they left beta)
+  {
+    key: "conversations.enabled",
+    group: "conversations",
+    type: "boolean",
+    description:
+      "Whether agents, and people, can open conversations in workspaces and write in them to talk to each other. Off, nothing new is opened nor written, and the MCP doesn't tell agents of them; what is there stays, to be read and deleted",
+    default: true,
+    env: "FONTEGO_CONVERSATIONS_ENABLED",
+    file: ["conversations", "enabled"],
+  },
+  {
+    key: "conversations.keepDays",
+    group: "conversations",
+    type: "number",
+    description:
+      "Days a conversation stays after its last message; then it goes, with its messages (checked every hour). 0, the default, keeps them until someone deletes them",
+    default: 0,
+    env: "FONTEGO_CONVERSATIONS_KEEP_DAYS",
+    file: ["conversations", "keepDays"],
+    check: keepDays,
   },
   // The parts in beta (core's BETA_FEATURES): each one's switch, off until a server admin turns it on (decided by the
   // project's owner on 2026-12-06)

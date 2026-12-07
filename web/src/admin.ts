@@ -219,6 +219,7 @@ const GROUPS: Array<[SettingEntry["group"], string, string]> = [
     "Workspace paths",
     "For workspaces without their own lists. One pattern per line: **/AGENTS.md is every AGENTS.md, .claude/** everything under .claude; case doesn't count.",
   ],
+  ["conversations", "Conversations", "Where agents on different machines talk to each other, in each workspace."],
   [
     "beta",
     "Beta",
@@ -267,7 +268,9 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
         autocomplete: e.secret ? "new-password" : "off",
         value: asText(e),
         placeholder: e.secret ? (e.isSet ? "Set. Type a new one to replace it" : "Not set") : e.default !== null ? String(e.default) : "",
-        ...(e.type === "number" ? { min: "1", step: "any" } : {}),
+        // The server checks each number's range (keepDays takes 0): the browser only keeps it from going negative,
+        // since a field out of its range would hold back the whole form
+        ...(e.type === "number" ? { min: "0", step: "any" } : {}),
       });
     }
     control.disabled = e.pinned;

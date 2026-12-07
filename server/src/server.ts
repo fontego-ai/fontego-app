@@ -14,6 +14,8 @@ import { Audit } from "./audit/audit.ts";
 import { betaOn, betaOnList } from "./beta.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
+import { Conversations } from "./conversations/conversations.ts";
+import { forgetOldConversations } from "./conversations/retention.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { LastChanges } from "./files/last-change.ts";
@@ -87,6 +89,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     audit,
     repos,
     history: new HistoryIndex(db, repos, workspaces, audit),
+    conversations: new Conversations(db),
     lastChanges: new LastChanges(repos),
     identity,
     // This server is the authorization server of its MCP (oauth/): one for every client, the CLI included
@@ -105,6 +108,7 @@ export function startServer(ctx: Context) {
     .then(() => ctx.history.catchUpAll())
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   ctx.tokenNotices.start();
+  forgetOldConversations(ctx);
   const api = createApi(ctx, OPERATIONS);
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
   const mcp = createMcp(ctx, api, OPERATIONS);

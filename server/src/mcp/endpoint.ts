@@ -6,6 +6,7 @@
 import { CLIENT_INFO_META_KEY, createMcpHandler, INVALID_PARAMS, ProtocolError, Server, type CallToolResult, type Tool as McpTool } from "@modelcontextprotocol/server";
 import type { Context } from "../context.ts";
 import { betaOn } from "../beta.ts";
+import { conversationsOn } from "../conversations/operations.ts";
 import { VERSION } from "../config.ts";
 import { ApiError } from "../errors.ts";
 import { agentOf, type Api } from "../http/router.ts";
@@ -73,7 +74,7 @@ export function createMcp(ctx: Context, api: Api, operations: Operation[]): Mcp 
 
   const serverFor = (who: Who): Server => {
     const name = ctx.settings.displayName();
-    const server = new Server({ name: "fontego", title: name, version: VERSION }, { capabilities: { tools: {} }, instructions: instructions(name) });
+    const server = new Server({ name: "fontego", title: name, version: VERSION }, { capabilities: { tools: {} }, instructions: instructions(name, { conversations: conversationsOn(ctx) }) });
     server.setRequestHandler("tools/list", async () => ({ tools: visibleTools(catalog, who.me, ctx.workspaces, (f) => betaOn(ctx, f)).map((t) => t.definition as McpTool) }));
     server.setRequestHandler("tools/call", async (request, hctx) => {
       const tool = catalog.get(request.params.name);
