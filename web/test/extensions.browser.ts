@@ -1,7 +1,8 @@
 // A view an extension adds, in a real browser (headless Chromium): its button after Grid and Tree, its page in a
 // sandboxed frame as wide as the workspace, which loads its own scripts, modules and WebAssembly; the bridge (hello,
 // tree, read, storage, open) with the viewer's permissions; a live change told to the frame; the folder of the address
-// passed in; and a frame that can't use the session.
+// passed in; a frame that can't use the session; and, as extensions are in beta, the button marked "(beta)" and no
+// view while the server has them off.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -112,6 +113,8 @@ beforeAll(async () => {
   installProbe();
   browser = await chromium.launch();
   server = startTestServer({ env: { FONTEGO_EXTENSIONS_DIR: root } });
+  // Extensions are in beta: off until a server admin turns them on (the last test sees them off)
+  expect((await server.call(server.adminToken, "PUT", "/v1/admin/settings/extensions.enabled", { value: true })).status).toBe(200);
   ana = server.person("ana@example.org", "Ana Ruiz");
   bea = server.person("bea@example.org", "Bea Marín");
   for (const slug of ["code", "other"]) {
@@ -175,7 +178,7 @@ test("the switch offers the view after Grid and Tree; chosen, its frame takes th
   try {
     const switcher = page.locator(".view-switch");
     await switcher.locator('[data-view="probe.files"]').waitFor();
-    expect(await switcher.locator("button").allTextContents()).toEqual(["Grid", "Tree", "Probe"]);
+    expect(await switcher.locator("button").allTextContents()).toEqual(["Grid", "Tree", "Probe (beta)"]); // extensions are in beta
     expect(await page.locator(".ws-right").isVisible()).toBe(true);
     await switcher.getByRole("button", { name: "Probe" }).click();
     const frame = page.locator("iframe.extension-frame");
@@ -383,6 +386,24 @@ test("a frame that goes to another document stops talking to the bridge, and the
     expect(await page.locator("iframe.extension-frame").count()).toBe(0);
   } finally {
     await context.close();
+    await server.call(ana.token, "DELETE", "/v1/me/preferences/filesView");
+  }
+}, 30_000);
+
+test("in beta: off on the server, no view is offered, and one chosen shows the grid until they are on again", async () => {
+  await server.call(ana.token, "PUT", "/v1/me/preferences/filesView", { value: "probe.files" });
+  expect((await server.call(server.adminToken, "PUT", "/v1/admin/settings/extensions.enabled", { value: false })).status).toBe(200);
+  const { context, page } = await signedIn(ana.token, "#/w/code");
+  try {
+    const switcher = page.locator(".view-switch");
+    await switcher.getByRole("button", { name: "Grid" }).waitFor();
+    expect(await switcher.locator("button").allTextContents()).toEqual(["Grid", "Tree"]);
+    expect(await switcher.getByRole("button", { name: "Grid" }).getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("iframe.extension-frame").count()).toBe(0);
+    expect((await server.call(ana.token, "GET", "/v1/me/preferences/filesView")).data.value).toBe("probe.files");
+  } finally {
+    await context.close();
+    await server.call(server.adminToken, "PUT", "/v1/admin/settings/extensions.enabled", { value: true });
     await server.call(ana.token, "DELETE", "/v1/me/preferences/filesView");
   }
 }, 30_000);

@@ -357,7 +357,9 @@ kept in the database and in effect at once; or the default. `definitions.ts` lis
 config-file key: `displayName` (`FONTEGO_DISPLAY_NAME`), `smtp.host`, `.port`, `.secure`, `.user`, `.password`, `.from`
 (`FONTEGO_SMTP_*`, `[smtp]`), `sessions.web.idleDays`, `.maxDays`, `sessions.cli.idleDays`, `.maxDays`
 (`FONTEGO_SESSIONS_WEB_IDLE_DAYS`..., `[sessions.web]`, `[sessions.cli]`), `paths.protected`, `paths.rejected`,
-`workspaces.categories` (`FONTEGO_WORKSPACES_CATEGORIES`, `[workspaces]`). The SMTP password can be set, never read
+`workspaces.categories` (`FONTEGO_WORKSPACES_CATEGORIES`, `[workspaces]`), `extensions.enabled`
+(`FONTEGO_EXTENSIONS_ENABLED`, `[extensions]`); the switches of the parts in beta and their settings are in the group
+`beta` (below). The SMTP password can be set, never read
 back; `FONTEGO_SMTP_PASSWORD_FILE` keeps it out of the database. A bad value in the config stops the server at start
 without printing it. Settings that need a restart (address, port, data folder, public URL, storage, identity, file
 policy, templates, backups) stay in `config.ts`.
@@ -420,12 +422,25 @@ before a workspace is reserved: a wrong one is listed with its `problem`, refuse
 named by doctor. What is given when creating wins, also to say none; the lines go to the folders that came in
 (`FolderDescriptions.seed`).
 
+**Parts in beta** (core's `beta.ts`, `server/src/beta.ts`, `web/src/beta.ts`; Joel, 2026-12-06): parts that work but
+may still change, today extensions (`BETA_FEATURES`, each with the setting that turns it
+on). A new instance has each off (default false, settings group `beta`, under Beta in Admin › Settings), and while one
+is off nobody sees anything of it: its operations refuse or answer empty (`betaOn(ctx, feature)`), the MCP leaves its
+tools out (`visibleTools`) and its paragraph of the instructions, and the web app shows none of it: the page carries
+the parts that are on (`data-beta`, filled by `createWeb`), the admin's settings and any API answer that says one is
+off change it in place (`setBetaOn`). On, it carries the same mark everywhere (`BETA_MARK`, "(beta)"): a command
+declares `beta: "<feature>"` and the CLI's help and the MCP's tool titles mark it; the web app adds `betaMark()` after
+its name; the docs say it in the title and in the reference's note. The hint of what is off names the command that
+turns it on (`betaTurnOn`). A part leaves beta by leaving `BETA_FEATURES` (and its setting's default turning true).
+`server/test/beta.test.ts`.
+
 **Extensions** (`server/src/extensions/`, `web/src/workspace/extension.ts`, docs/self-hosting/extensions; decided on
 2026-11-30: extensions are installed with the server and add a view to a workspace; they run in the browser, isolated
 in their own page, and only read through the API with the permissions of whoever is looking; the server never runs
-extension code). Each is a folder of `extensionsDir` named by its id, with `fontego-extension.json` (id, name,
-version, description, views: each with its id, name, `where` (only `files` for now: a way to see a workspace's files,
-after Grid and Tree) and page); the folder is read on every request, so adding one needs no restart. `GET
+extension code; in beta since 2026-12-06: off until `extensions.enabled`, and only then does `GET /extensions` list
+them and `/x/` serve them). Each is a folder of `extensionsDir` named by its id, with `fontego-extension.json` (id,
+name, version, description, views: each with its id, name, `where` (only `files` for now: a way to see a workspace's
+files, after Grid and Tree) and page); the folder is read on every request, so adding one needs no restart. `GET
 /extensions` lists them for anyone signed in, with each view's address (`/x/<id>/<page>`). Their files are served
 outside `/v1` and the web app, public (no session; `access-control-allow-origin: *`, since the sandboxed page's
 origin is opaque and its own files are another origin's to it) and under `EXTENSION_CSP`: `sandbox allow-scripts
@@ -448,9 +463,10 @@ category takes one of the list, spelled as the list spells it, or none (422 `inv
 change is checked, so a workspace keeps a category from before the list until someone changes it. `GET /categories`
 (`fontego categories`) gives everyone with a session the list, or the ones in use, counted among what they see.
 
-**Preferences** (`server/src/preferences/`): what each person chooses for themselves (the workspaces they pin and
-grid, tree or an extension's view), from the closed list in core (`core/src/preferences.ts`: each one's schema and default), so they follow
-the person everywhere. `/v1/me/preferences` (`fontego preferences`, `pin`, `unpin`) is always the caller's own. A pin
+**Preferences** (`server/src/preferences/`): what each person chooses for themselves (the workspaces they pin, grid,
+tree or an extension's view), from the closed list in core
+(`core/src/preferences.ts`: each one's schema and default), so they follow the person everywhere. `/v1/me/preferences`
+(`fontego preferences`, `pin`, `unpin`) is always the caller's own. A pin
 shows only while its workspace is in the person's lists (`Workspaces.visibleTo`, one query); pinning one they don't
 see is the router's own 404 (`noWorkspace`), unpinning answers the same either way, and deleting a workspace for good
 takes it out of every pinned list.

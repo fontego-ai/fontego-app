@@ -3,6 +3,7 @@
 // in a frame as wide as the workspace (extension.ts). Each person chooses, and their preferences in the API keep it.
 
 import { api } from "../api.ts";
+import { betaMark } from "../beta.ts";
 import { clear, formatSize, h, icon, relativeTime } from "../dom.ts";
 import type { FilesView } from "../../../core/src/preferences.ts";
 import { filesView, setFilesView } from "../prefs.ts";
@@ -268,15 +269,16 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
   };
   const switcher = h("div", { class: "view-switch", role: "group", "aria-label": "Show files as" }, modeButton("grid", "Grid"), modeButton("tree", "Tree"));
   /**
-   * The views the extensions add, after Grid and Tree. A view chosen that this server doesn't have (any more) shows
-   * as the grid, and the choice stays as it was until the person picks another.
+   * The views the extensions add, after Grid and Tree, each marked "(beta)": extensions are in beta, and while this
+   * server has them off it offers none. A view chosen that this server doesn't have (any more, or now) shows as the
+   * grid, and the choice stays as it was until the person picks another.
    */
   const ensureOptions = async () => {
     if (options) return;
     const list = await filesViews();
     if (options) return;
     options = list;
-    for (const o of list) switcher.appendChild(modeButton(o.key, o.view.name, "extension", `${o.view.name}, from the extension ${o.extension.name}`));
+    for (const o of list) switcher.appendChild(modeButton(o.key, o.view.name, "extension", `${o.view.name}, from the extension ${o.extension.name} (beta)`)).append(betaMark());
     if (!BUILT_IN_VIEWS.includes(mode) && !option(mode)) mode = "grid";
     pressed();
   };

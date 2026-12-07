@@ -1,6 +1,6 @@
 // The settings of an instance that an admin can change while it runs: its visible name, how mail goes out, how long
-// sessions last, the paths workspaces protect or reject unless they have their own, and the categories workspaces
-// can have. One list says, for each, its type, its default, and where the server's own config can pin it.
+// sessions last, the paths workspaces protect or reject unless they have their own, the categories workspaces
+// can have, and the switches of the parts in beta. One list says, for each, its type, its default, and where the server's own config can pin it.
 // Settings that need a restart (address, port, data folder, storage...) stay in config.ts.
 
 import { MAX_CATEGORY, MAX_PATH_PATTERNS, pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
@@ -208,6 +208,18 @@ export const SETTINGS: SettingDef[] = [
     env: "FONTEGO_WORKSPACES_CATEGORIES",
     file: ["workspaces", "categories"],
     check: categories,
+  },
+  // The parts in beta (core's BETA_FEATURES): each one's switch, off until a server admin turns it on (decided by the
+  // project's owner on 2026-12-06)
+  {
+    key: "extensions.enabled",
+    group: "beta",
+    type: "boolean",
+    description:
+      "Extensions (beta): whether the web app offers the views of the extensions installed with this server (extensionsDir in its config) and serves their files. Off, none is offered, whatever is installed",
+    default: false,
+    env: "FONTEGO_EXTENSIONS_ENABLED",
+    file: ["extensions", "enabled"],
   },
 ];
 

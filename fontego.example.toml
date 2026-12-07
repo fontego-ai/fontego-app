@@ -51,6 +51,9 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # maxDays = 90
 # [workspaces]
 # categories = ["Clients", "Internal", "Projects"]   # FONTEGO_WORKSPACES_CATEGORIES; empty: any text
+# Parts in beta: each off until it is turned on, here (which pins it) or by a server admin
+# [extensions]
+# enabled = true                           # FONTEGO_EXTENSIONS_ENABLED: offer and serve the extensions of extensionsDir; in beta, off by default
 
 # --- The first run: fontego-server init (options on its command line win) ---
 

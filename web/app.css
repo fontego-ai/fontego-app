@@ -657,3 +657,6 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 @media (max-width: 640px) { .setting-status { grid-column: 1 / 3; } }
 .sign-out-error { margin: 6px 0 0; }
 .sign-out-error:empty { display: none; }
+
+/* The mark after the name of a part in beta (web/src/beta.ts): quieter than the name, never taking its place */
+.beta-mark { color: var(--text-soft); font-size: 0.85em; font-weight: 400; white-space: nowrap; }

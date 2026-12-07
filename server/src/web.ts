@@ -42,8 +42,11 @@ interface Assets {
   iconTag: string;
 }
 
-/** `name`: the instance's visible name, read on every page, since an admin can change it while the server runs. */
-export function createWeb(name: () => string): (req: Request) => Promise<Response> {
+/**
+ * `name`: the instance's visible name, read on every page, since an admin can change it while the server runs; `beta`:
+ * the parts in beta that are on here, read the same way (the page shows nothing of the others).
+ */
+export function createWeb(name: () => string, beta: () => string[] = () => []): (req: Request) => Promise<Response> {
   let assets: Promise<Assets> | null = null;
 
   const load = async (): Promise<Assets> => {
@@ -73,7 +76,8 @@ export function createWeb(name: () => string): (req: Request) => Promise<Respons
     if (path === "/favicon.svg")
       return send(a.icon, "image/svg+xml", new URL(req.url).searchParams.get("v") === a.iconTag ? { "cache-control": "public, max-age=31536000, immutable" } : {});
     if (path === "/robots.txt") return send("User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8");
-    if (path === "/" || path === "/index.html") return send(a.html.replaceAll("{{NAME}}", () => escapeHtml(name())), "text/html; charset=utf-8");
+    if (path === "/" || path === "/index.html")
+      return send(a.html.replaceAll("{{NAME}}", () => escapeHtml(name())).replaceAll("{{BETA}}", () => escapeHtml(beta().join(" "))), "text/html; charset=utf-8");
     // Addresses the CLI sends people to; the pages themselves live in the app, under #.
     const search = new URL(req.url).search;
     const to = (location: string) => new Response(null, { status: 302, headers: { location, ...SECURITY_HEADERS } });

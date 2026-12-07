@@ -64,8 +64,10 @@ function decodedSegments(raw: string): string[] | null {
 /** Whether an address is an extension's file: everything under /x/. */
 export const isExtensionPath = (path: string) => path.startsWith(EXTENSION_FILES_PREFIX);
 
-export function createExtensionFiles(config: Config): (req: Request) => Response {
+/** Extensions' files, while `on` says extensions are on (they are in beta: off, nothing of them is served). */
+export function createExtensionFiles(config: Config, on: () => boolean = () => true): (req: Request) => Response {
   return (req) => {
+    if (!on()) return notFound();
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { ...HEADERS, allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" } });
     }

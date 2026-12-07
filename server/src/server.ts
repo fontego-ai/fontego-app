@@ -11,6 +11,7 @@ import { TokenNotices } from "./accounts/token-notices.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
+import { betaOn, betaOnList } from "./beta.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
 import { openDatabase } from "./db/database.ts";
@@ -107,9 +108,10 @@ export function startServer(ctx: Context) {
   const api = createApi(ctx, OPERATIONS);
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
   const mcp = createMcp(ctx, api, OPERATIONS);
-  const web = createWeb(() => ctx.settings.displayName());
-  // The files of the extensions installed with the server, for the web app's sandboxed frames (extensions/)
-  const extensionFiles = createExtensionFiles(ctx.config);
+  const web = createWeb(() => ctx.settings.displayName(), () => betaOnList(ctx));
+  // The files of the extensions installed with the server, for the web app's sandboxed frames (extensions/), while a
+  // server admin has them on (they are in beta)
+  const extensionFiles = createExtensionFiles(ctx.config, () => betaOn(ctx, "extensions"));
   const wellKnown = oauthWellKnown(ctx.config);
   return Bun.serve({
     hostname: ctx.config.host,

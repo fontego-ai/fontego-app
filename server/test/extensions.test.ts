@@ -1,6 +1,7 @@
 // The extensions installed with the server (extensionsDir): each one's fontego-extension.json read and checked, one
 // with a problem listed with it and nothing of it offered or served, GET /v1/extensions for anyone signed in, and its
 // files served at /x/<id>/... with their policy: only inside the extension's folder, never a hidden file or a link out.
+// They are in beta, so these tests turn them on first; off, nothing of them is offered or served (beta.test.ts).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -39,12 +40,14 @@ const manifestOf = (id: string, more: Record<string, unknown> = {}) => ({
 const listed = async (token = ana.token) => (await s.call(token, "GET", "/v1/extensions")).data.extensions as Array<Record<string, any>>;
 const problemOf = async (id: string) => (await listed()).find((e) => e.id === id)?.problem as string | undefined;
 
-beforeAll(() => {
+beforeAll(async () => {
   root = tempDir("fontego-extensions-");
   outside = tempDir("fontego-outside-");
   writeFileSync(join(outside, "secret.js"), "secret");
   s = startTestServer({ env: { FONTEGO_EXTENSIONS_DIR: root } });
   ana = s.person("ana@example.org", "Ana");
+  // Extensions are in beta: off until a server admin turns them on (beta.test.ts)
+  expect((await s.call(s.adminToken, "PUT", "/v1/admin/settings/extensions.enabled", { value: true })).status).toBe(200);
   extension(
     "map",
     {
@@ -137,9 +140,9 @@ describe("the manifest", () => {
   });
 
   test("without extensionsDir there are none, and doctor says nothing of them", async () => {
-    const plain = startTestServer();
+    const plain = startTestServer({ env: { FONTEGO_EXTENSIONS_ENABLED: "true" } });
     try {
-      expect((await plain.call(plain.adminToken, "GET", "/v1/extensions")).data).toEqual({ extensions: [] });
+      expect((await plain.call(plain.adminToken, "GET", "/v1/extensions")).data).toEqual({ enabled: true, extensions: [] });
       expect((await fetch(`${plain.url}/x/map/index.html`)).status).toBe(404);
       expect((await runDoctor({ ...plain.ctx.config, publicUrl: plain.url })).checks.some((c) => c.check === "extensions")).toBe(false);
     } finally {

@@ -2,9 +2,11 @@
 // does, in the browser. People and workspaces have their own pages. Every button calls the same route as its CLI
 // command, so nothing here is web-only.
 
+import { BETA_FEATURES, type BetaFeature } from "../../core/src/beta.ts";
 import { MAX_SESSION_NAME } from "../../core/src/sessions.ts";
 import type { AdminSession, Me, SettingEntry, SettingValue } from "../../core/src/types.ts";
 import { api } from "./api.ts";
+import { setBetaOn } from "./beta.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
 import { ADMIN_TABS, hrefs, type AdminTab } from "./routes.ts";
 import { adminAppsSection } from "./apps.ts";
@@ -217,7 +219,15 @@ const GROUPS: Array<[SettingEntry["group"], string, string]> = [
     "Workspace paths",
     "For workspaces without their own lists. One pattern per line: **/AGENTS.md is every AGENTS.md, .claude/** everything under .claude; case doesn't count.",
   ],
+  [
+    "beta",
+    "Beta",
+    "Parts that work but may still change before they settle. Each is off until you turn it on here; while off, nobody sees it. On, it shows marked (beta) wherever it shows.",
+  ],
 ];
+
+/** The part in beta a setting switches on, if it is one's switch */
+const betaSwitch = (key: string): BetaFeature | null => (Object.keys(BETA_FEATURES) as BetaFeature[]).find((f) => BETA_FEATURES[f].setting === key) ?? null;
 
 function whereFrom(e: SettingEntry): string {
   if (e.pinned) return e.source === "env" ? `Set in the server's environment (${e.pinnedBy}): change it there.` : `Set in the server's config file (${e.pinnedBy}): change it there.`;
@@ -268,6 +278,8 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
       e.source === "admin"
         ? button("Reset", async () => {
             const r = await api.admin.resetSetting(e.key);
+            const feature = betaSwitch(e.key);
+            if (feature) setBetaOn(feature, r.value === true);
             return `${e.key} is back to ${r.display}.`;
           })
         : null;
@@ -292,6 +304,11 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
     const control = controls.get(e.key)!;
     // A secret is sent as typed (spaces can belong to a password); anything else without its outer spaces.
     const typed = e.secret ? control.value : control.value.trim();
+    // A part in beta turned on or off shows so at once, in every page this one opens next
+    const switched = (value: SettingValue | null) => {
+      const feature = betaSwitch(e.key);
+      if (feature) setBetaOn(feature, value === true);
+    };
     const set = (value: SettingValue) => ({
       send: () => api.admin.setSetting(e.key, value),
       after: () => {
@@ -300,6 +317,7 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
           control.value = "";
         } else e.value = value;
         e.source = "admin";
+        switched(value);
       },
     });
     if (e.secret) return typed ? set(typed) : null;
@@ -313,6 +331,7 @@ function settingsForm(entries: SettingEntry[]): HTMLFormElement {
         after: () => {
           e.value = e.default;
           e.source = "default";
+          switched(e.default);
         },
       };
     }

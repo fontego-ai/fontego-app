@@ -9,10 +9,12 @@
 import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
 import { connect, type PeerCertificate } from "node:tls";
 import { join } from "node:path";
+import { betaTurnOn } from "@fontego/core";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
 import { ApiError } from "../errors.ts";
 import { readExtensions } from "../extensions/extensions.ts";
+import { betaOn } from "../beta.ts";
 import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
@@ -235,6 +237,8 @@ export async function runDoctor(
       const wrong = extensions.filter((e) => e.problem);
       const problems = [...(unreadable ? [`can't read ${unreadable}`] : []), ...wrong.map((e) => `${e.id}: ${e.problem}`)];
       const missing = !unreadable && !existsSync(config.extensionsDir);
+      // They are in beta: installed but off, the web app offers none of them
+      const off = betaOn(ctx, "extensions") ? "" : ` (off: extensions are in beta; ${betaTurnOn("extensions")})`;
       add(
         "extensions",
         problems.length || missing ? "warn" : "ok",
@@ -242,7 +246,7 @@ export async function runDoctor(
           ? `${config.extensionsDir} doesn't exist`
           : problems.length
             ? problems.join("; ")
-            : `${extensions.length} extension(s)${extensions.length ? `: ${extensions.map((e) => `${e.id} ${e.version}`).join(", ")}` : ""}`,
+            : `${extensions.length} extension(s)${extensions.length ? `: ${extensions.map((e) => `${e.id} ${e.version}`).join(", ")}` : ""}${off}`,
         missing
           ? "Create the folder, or take extensionsDir out of the config."
           : problems.length
