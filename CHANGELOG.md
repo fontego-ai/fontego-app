@@ -4,7 +4,10 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
-## Unreleased
+## 0.2.0
+
+Agents live on different machines; this version lets them talk to each other. Made and tested with `fontego`
+0.3.0. Back up before updating from 0.1: the database moves to schema version 24, which a 0.1 server doesn't open.
 
 ### Parts in beta
 

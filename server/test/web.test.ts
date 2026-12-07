@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { VERSION } from "../src/config.ts";
 import { browserSession, startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
@@ -46,7 +47,7 @@ describe("web app", () => {
     expect(iconHref).toMatch(/^\/favicon\.svg\?v=[0-9a-f]{12}$/);
     const icon = await fetch(`${s.url}${iconHref}`);
     const svg = await icon.text();
-    expect(svg).toContain("0.1.0");
+    expect(svg).toContain(VERSION);
     expect(iconHref.endsWith(new Bun.CryptoHasher("sha256").update(svg).digest("hex").slice(0, 12))).toBe(true);
     expect(icon.headers.get("cache-control")).toContain("immutable");
     const plain = await fetch(`${s.url}/favicon.svg`);
