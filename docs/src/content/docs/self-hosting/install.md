@@ -6,6 +6,9 @@ description: Run fontego-server from its image or from source, and set up the fi
 Fontego is one server with its data in one folder: every workspace (a Git repository each) and an SQLite database with
 the accounts and the logs. It needs git 2.38 or newer, which the container already has.
 
+To install it from the app store of a self-hosting platform (Unraid, Umbrel, TrueNAS, Portainer…) or with Render's
+Deploy button, see [One-click installs](/self-hosting/one-click/).
+
 ## In Docker
 
 The server's image is `ghcr.io/fontego-ai/fontego-server` (the same image is `fontego/fontego-server` on Docker Hub),

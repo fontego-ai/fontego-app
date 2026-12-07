@@ -108,6 +108,12 @@ the Ed25519 key in hex whose public half is the `v=MCPv1` TXT record on fontego.
 release is built again by re-running its run; the registry never takes the same version twice, so its job skips a
 version it already has.
 
+**The app stores** (`fontego-ai/app-stores`, its README): its Update workflow moves every store's template to the new
+release, once the image is out, every six hours. After a release, run it right away
+(`gh workflow run update.yml -R fontego-ai/app-stores`, which also keeps GitHub from pausing the schedule), then send
+the stores with their own copy the files its issue lists, each by pull request. `render.yaml` here moves in the release
+commit itself.
+
 **Docs** (`docs/`): a change people or agents can notice (a command, an option, a setting, a route, how something
 behaves) isn't done until the guides say it. The reference pages follow the code by themselves. The site is open to
 search engines (`INDEXABLE` in `src/lib/site.ts`), and each hand-written page links to its source on GitHub

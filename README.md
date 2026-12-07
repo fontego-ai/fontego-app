@@ -77,6 +77,12 @@ linux/arm64. `compose.yaml` runs it locked down and says what each setting does.
 backups and two installs on one machine: [Install](https://docs.fontego.ai/self-hosting/install/) and
 [Production](https://docs.fontego.ai/self-hosting/production/).
 
+It also installs from the app stores of self-hosting platforms (Umbrel, Runtipi, Portainer, and soon Unraid, TrueNAS,
+CasaOS, Cosmos, Dokploy and Easypanel), or on Render, with its data on a disk (a paid instance type: the free one has no disk):
+[One-click installs](https://docs.fontego.ai/self-hosting/one-click/).
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/fontego-ai/fontego-app)
+
 Every server is also an MCP server, at `/mcp` on its address, with OAuth. `fontego mcp add` connects the agents on
 your computer to it, and so does the [plugin for AI agents](https://github.com/fontego-ai/fontego-plugin) (Claude Code,
 Copilot CLI, Codex, Gemini CLI, Cursor and others). It is in the official MCP Registry as `ai.fontego/fontego`. See
