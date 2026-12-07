@@ -14,19 +14,33 @@ With npm, on any system:
 npm i -g fontego
 ```
 
-Or, on Linux and macOS without npm:
+With Homebrew, on macOS and Linux:
+
+```sh
+brew install fontego-ai/tap/fontego
+```
+
+With Scoop, on Windows:
+
+```powershell
+scoop bucket add fontego https://github.com/fontego-ai/scoop-bucket
+scoop install fontego/fontego
+```
+
+Or, on Linux and macOS without a package manager:
 
 ```sh
 curl -fsSL https://fontego.ai/install.sh | sh
 ```
 
-Either way you get the same single executable, which needs neither Bun nor Node (with npm, a small Node launcher runs
+Every way gives you the same single executable, which needs neither Bun nor Node (with npm, a small Node launcher runs
 it). There is one for Linux and macOS, on x64 and arm64, and for Windows on x64. The script puts it in `~/.local/bin`
-without asking for sudo, after checking it against the release's checksums; `FONTEGO_INSTALL_DIR` puts it elsewhere and
-`FONTEGO_VERSION` picks a version. The executables are also on the
+without asking for sudo, after checking it against the release's checksums (Homebrew and Scoop check them too);
+`FONTEGO_INSTALL_DIR` puts it elsewhere and `FONTEGO_VERSION` picks a version. The executables are also on the
 [releases page](https://github.com/fontego-ai/fontego-cli/releases), with their `SHA256SUMS`. On macOS, the one for
 Apple silicon is signed ad hoc and the Intel one isn't signed; neither is notarized. Check it works with
-`fontego version`; `npm i -g fontego` again updates it.
+`fontego version`. Update it the way you installed it: `brew upgrade fontego`, `scoop update fontego`,
+`npm i -g fontego`, or the script again. Homebrew and Scoop have each version minutes after its release.
 
 In a container, for CI jobs and machines without Node, the image `ghcr.io/fontego-ai/fontego` has the same executable
 (Linux, x64 and arm64) and works in `/work`; give it the address and a token ([Tokens](/guides/tokens/)):
