@@ -143,7 +143,8 @@ describe("the first run at start", () => {
       expect(firstRunText(r)).toContain("can go");
       expect(s.ctx.users.firstAdmin()).toBeNull();
       const doctor = await runDoctor(s.ctx.config);
-      expect(doctor.checks.find((c) => c.check === "first run")).toMatchObject({ status: "ok" });
+      // The admin may come from the variable or from [init]: doctor names both
+      expect(doctor.checks.find((c) => c.check === "first run")).toMatchObject({ status: "ok", detail: expect.stringContaining("admin in [init]") });
     } finally {
       s.close();
     }

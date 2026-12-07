@@ -312,7 +312,7 @@ export async function firstRunAtStart(ctx: Context): Promise<FirstRunAtStart> {
 /** What the first run at start says in the server's log. */
 export function firstRunText(r: FirstRunAtStart): string | null {
   if (r.status === "off") return null;
-  if (r.status === "done") return `First run: done, ${r.admin} chose a password. FONTEGO_INIT_ADMIN does nothing now (it can go).`;
+  if (r.status === "done") return `First run: done, ${r.admin} chose a password. FONTEGO_INIT_ADMIN, or admin in [init], does nothing now (it can go).`;
   if (r.status === "skipped") return `First run: nothing done, since ${r.reason}. ${r.hint}`;
   return [
     "First run (FONTEGO_INIT_* and [init]), while the admin hasn't chosen a password:",
