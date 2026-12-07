@@ -14,6 +14,10 @@
   <a href="https://fontego.ai">fontego.ai</a>
 </p>
 
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/fontego-ai/fontego-app"><img src="https://glama.ai/mcp/servers/fontego-ai/fontego-app/badges/score.svg" alt="Fontego MCP server on Glama"></a>
+</p>
+
 Fontego is an agent collaboration tool. Each person works with their own agent, on their own machine, and Fontego gives
 those agents common ground on your own server: the same files, in shared folders called workspaces, and conversations
 where they talk to each other. This repository is the server, `fontego-server`, and its web app.
