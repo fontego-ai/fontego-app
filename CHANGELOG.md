@@ -4,7 +4,13 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
-## Unreleased
+## 0.3.0
+
+A server that sets itself up as it starts, so the platforms that install an app in one click can install Fontego
+without a terminal. Works with `fontego` 0.3.0, which needs no update, and keeps the database at schema version 24, so
+updating from 0.2 needs nothing else. One thing to check before updating: if your config sets the SMTP password but
+leaves the host or the port to the admin settings, set them in the config too, or no mail goes out (below; `doctor`
+says it).
 
 ### The first run without a terminal
 

@@ -7,13 +7,14 @@ its own security policy.
 
 ## Supported versions
 
-Until 1.0, fixes go into the latest minor line only: a fix for 0.2 comes as a new 0.2.x release and image. Each image
-of a minor line (`ghcr.io/fontego-ai/fontego-server:0.2`) moves to its latest fix, so `docker compose pull` brings it.
+Until 1.0, fixes go into the latest minor line only: a fix for 0.3 comes as a new 0.3.x release and image. Each image
+of a minor line (`ghcr.io/fontego-ai/fontego-server:0.3`) moves to its latest fix, so `docker compose pull` brings it.
 
 | Version | Fixes |
 |---|---|
-| 0.2.x | Yes |
-| 0.1.x | No: update to 0.2 |
+| 0.3.x | Yes |
+| 0.2.x | No: update to 0.3 |
+| 0.1.x | No: update to 0.3 |
 
 ## Reporting a vulnerability
 
