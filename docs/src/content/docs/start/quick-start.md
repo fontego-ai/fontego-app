@@ -77,4 +77,4 @@ Or leave `fontego watch` running, and it syncs seconds after every edit.
 - [Run it from source](/self-hosting/install/#from-source), to work on its code.
 
 To take the test install down with its data: `docker compose down -v`, in `fontego-server`. The image stays for
-the next time; `docker image rm ghcr.io/fontego-ai/fontego-server:0.2` removes it.
+the next time; `docker image rm ghcr.io/fontego-ai/fontego-server:0.3` removes it.

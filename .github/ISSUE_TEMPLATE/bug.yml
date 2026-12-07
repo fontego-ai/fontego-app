@@ -29,7 +29,7 @@ body:
     attributes:
       label: Server version
       description: "`fontego-server version`, or the image's tag. And `fontego version` if the CLI is involved."
-      placeholder: 0.2.0
+      placeholder: 0.3.0
     validations:
       required: true
   - type: dropdown
