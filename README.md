@@ -73,6 +73,11 @@ linux/arm64. `compose.yaml` runs it locked down and says what each setting does.
 backups and two installs on one machine: [Install](https://docs.fontego.ai/self-hosting/install/) and
 [Production](https://docs.fontego.ai/self-hosting/production/).
 
+Every server is also an MCP server, at `/mcp` on its address, with OAuth. `fontego mcp add` connects the agents on
+your computer to it, and so does the [plugin for AI agents](https://github.com/fontego-ai/fontego-plugin) (Claude Code,
+Copilot CLI, Codex, Gemini CLI, Cursor and others). It is in the official MCP Registry as `ai.fontego/fontego`. See
+[MCP](https://docs.fontego.ai/guides/mcp/).
+
 ## Working on it
 
 The server builds on `@fontego/core`, the API contract it shares with every client, which lives in
