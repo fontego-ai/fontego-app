@@ -4,7 +4,7 @@
 
 import { normalizeTag } from "../../core/src/tags.ts";
 import { CLI_CLIENT_ID } from "../../core/src/sessions.ts";
-import type { AuthorizationRequest, CategoriesResponse, InstanceInfo, LinkInfo, Me, OtherAccount, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
+import type { AuthorizationRequest, CategoriesResponse, FirstAdmin, InstanceInfo, LinkInfo, Me, OtherAccount, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
 import { renderActivity } from "./activity.ts";
 import { renderAdmin } from "./admin.ts";
@@ -717,6 +717,32 @@ function renderLogin(signal: AbortSignal, message?: string, next?: string) {
     sessionChanged(signal, after);
   });
   email.focus();
+  // A server nobody can sign in to yet says why, and where its admin's link is (installed with no terminal at hand)
+  api
+    .instance(signal)
+    .then((info) => {
+      if (!info.firstAdmin || signal.aborted) return;
+      form.querySelector("h1")!.after(firstAdminNotice(info.firstAdmin));
+    })
+    .catch(() => {});
+}
+
+function firstAdminNotice(why: FirstAdmin): HTMLElement {
+  const code = (text: string) => h("code", {}, text);
+  return why === "missing"
+    ? h(
+        "div",
+        { class: "notice", role: "note", id: "first-admin" },
+        h("p", {}, h("strong", {}, "This server has no admin yet.")),
+        h("p", { class: "small" }, "Whoever runs it names one: ", code("FONTEGO_INIT_ADMIN"), " set to the admin's email, then a restart, and the server's log shows a link to choose the password. Or, on the server: ", code("fontego-server init EMAIL"), "."),
+      )
+    : h(
+        "div",
+        { class: "notice", role: "note", id: "first-admin" },
+        h("p", {}, h("strong", {}, "Waiting for its first admin.")),
+        h("p", { class: "small" }, "Nobody has chosen a password here yet. The admin's link to choose one is in the server's log, from when it was set up, and in their mail if the server sends mail."),
+        h("p", { class: "small muted" }, "Lost it? When the server names its admin in ", code("FONTEGO_INIT_ADMIN"), ", starting it again prints a new one. Otherwise, on the server: ", code("fontego-server admin-link EMAIL"), "."),
+      );
 }
 
 /**

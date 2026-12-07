@@ -482,6 +482,7 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .login-card select { min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
 .login-card .notice { margin: 4px 0 0; }
 .login-card .notice p { margin: 0; }
+.login-card #first-admin p.muted { margin-top: 6px; }
 .consent-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .app-host { font-family: var(--mono); font-size: 13px; }
 /* A way back to the app, as a button */
