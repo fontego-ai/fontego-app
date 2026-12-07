@@ -374,7 +374,16 @@ export async function runDoctor(
     const problem = ctx.settings.mail.problem();
     const waiting = ctx.outbox.held(1000).length;
     const held = waiting ? `; ${waiting} message(s) wait in fontego admin mail outbox` : "";
-    if (problem) add("mail", "fail", problem, "Set it in the admin settings (fontego admin settings), or with FONTEGO_SMTP_FROM.");
+    if (problem) {
+      add(
+        "mail",
+        "fail",
+        problem,
+        problem.startsWith("the config sets the SMTP password")
+          ? "Set them where the password is set, in the server's environment or config file, and restart it."
+          : "Set it in the admin settings (fontego admin settings), or with FONTEGO_SMTP_FROM.",
+      );
+    }
     else if (!smtp) {
       add("mail", "warn", `no SMTP: invitations and new passwords wait for an admin to pass them on${held}`, "Set an SMTP service in the admin settings, or with FONTEGO_SMTP_HOST and the rest.");
     } else {

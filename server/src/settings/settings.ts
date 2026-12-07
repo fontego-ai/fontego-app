@@ -169,6 +169,19 @@ export class Settings {
   };
 
   private smtp(): { settings: SmtpSettings | null; problem: string | null } {
+    // A password the config pins goes only to a server the config pins too (Joel, 2026-11-29): otherwise a server
+    // admin, or whoever took an admin's session, could point smtp.host or smtp.port at their own listener and have the
+    // password nobody may read sent there. Set from the admin settings, changing them forgets it (`forgets`).
+    if (this.pinned["smtp.password"]) {
+      const loose = (["smtp.host", "smtp.port"] as const).filter((k) => !this.pinned[k]);
+      if (loose.length) {
+        const vars = loose.map((k) => settingDef(k)!.env).join(" and ");
+        return {
+          settings: null,
+          problem: `the config sets the SMTP password but not ${loose.join(" and ")}, so no mail goes out: set ${vars} (or ${loose.map((k) => k.replace("smtp.", "")).join(" and ")} in [smtp]) too, so the password only goes to the server it is for`,
+        };
+      }
+    }
     const host = this.get("smtp.host");
     if (host === null) return { settings: null, problem: null };
     const from = this.get("smtp.from");

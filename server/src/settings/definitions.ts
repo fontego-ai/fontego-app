@@ -160,7 +160,7 @@ export const SETTINGS: SettingDef[] = [
     group: "mail",
     type: "string",
     description:
-      "SMTP password. It can be set, never read back, and goes only over TLS (except to this machine). Changing smtp.host or smtp.port here forgets one set here. FONTEGO_SMTP_PASSWORD_FILE keeps it out of the database",
+      "SMTP password. It can be set, never read back, and goes only over TLS (except to this machine). Changing smtp.host or smtp.port here forgets one set here. FONTEGO_SMTP_PASSWORD_FILE keeps it out of the database; set in the server's config, it goes only to a host and port the config sets too, or no mail goes out",
     default: null,
     env: "FONTEGO_SMTP_PASSWORD",
     file: ["smtp", "password"],

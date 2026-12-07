@@ -67,8 +67,11 @@ Settings). Until then, what it does may
 change between versions; its changes are in the changelog.
 
 The SMTP password can be set, never read back. `FONTEGO_SMTP_PASSWORD_FILE` (or `passwordFile` in `[smtp]`) reads it
-from a file, so it stays out of the database and the environment. It only goes over TLS: from the start (port 465,
-`smtp.secure`) or with STARTTLS, and a server that doesn't offer it gets no password, except an SMTP server on the
-same machine. One an admin set is forgotten when an admin changes `smtp.host` or `smtp.port`, so it never goes to
-another server than the one it was for: set it again with the new server. To keep admins from pointing a pinned
-password at another server, pin `smtp.host` and `smtp.port` in the config too.
+from a file, so it stays out of the database and the environment. `FONTEGO_SMTP_PASSWORD` takes it as a variable, for
+platforms that only take variables; then whoever can read the container's settings reads it too, so prefer the file,
+or setting it from the admin settings. It only goes over TLS: from the start (port 465, `smtp.secure`) or with
+STARTTLS, and a server that doesn't offer it gets no password, except an SMTP server on the same machine. One an admin
+set is forgotten when an admin changes `smtp.host` or `smtp.port`, so it never goes to another server than the one it
+was for: set it again with the new server. One the config sets goes only to a `smtp.host` and `smtp.port` the config
+sets too: otherwise no mail goes out, and doctor and Admin › Settings › Mail say what to set. That way nobody who
+reaches the admin settings can point it at a server of their own.

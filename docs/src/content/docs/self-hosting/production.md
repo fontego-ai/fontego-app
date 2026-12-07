@@ -31,7 +31,8 @@ internet, over HTTPS on port 443: they call from Anthropic's cloud, never from p
 ## Mail
 
 Fontego sends mail for invitations and new passwords. Set the SMTP settings (`FONTEGO_SMTP_HOST`, `_PORT`, `_USER`,
-`_PASSWORD_FILE`, `_FROM`, or from the admin settings), then check it:
+`_PASSWORD_FILE`, `_FROM`, or from the admin settings; a password in the config goes only with a host and a port in
+the config, [Configuration](/self-hosting/configuration/)), then check it:
 
 ```sh
 fontego admin mail test you@example.org
