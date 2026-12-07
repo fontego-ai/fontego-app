@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, VERSION } from "../src/config.ts";
 import { SCHEMA_VERSION } from "../src/db/database.ts";
 import { runDoctor } from "../src/install/doctor.ts";
 import { buildContext } from "../src/server.ts";
@@ -37,7 +37,7 @@ describe("a database from a newer version", () => {
     future.close();
 
     expect(() => buildContext(loadConfig({ FONTEGO_DATA_DIR: data }))).toThrow(
-      `is at schema version ${SCHEMA_VERSION + 1}, made by a newer fontego-server; this one (0.1.0) knows up to version ${SCHEMA_VERSION}`,
+      `is at schema version ${SCHEMA_VERSION + 1}, made by a newer fontego-server; this one (${VERSION}) knows up to version ${SCHEMA_VERSION}`,
     );
 
     const run = (...args: string[]) => {
