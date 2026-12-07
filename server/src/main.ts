@@ -6,7 +6,7 @@ import { loadConfig, VERSION } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
 import { firstRunAtStart, firstRunText, initText, mailSetupLink, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
-import { buildContext, startServer } from "./server.ts";
+import { buildContext, closeDataDir, startServer } from "./server.ts";
 import { createWorkspace, sourceFrom } from "./workspaces/import.ts";
 import { listTemplates, templateInfo } from "./workspaces/templates.ts";
 
@@ -124,6 +124,8 @@ async function main() {
   const ctx = buildContext(config);
 
   if (cmd === "serve") {
+    const closed = closeDataDir(config.dataDir);
+    if (closed) console.log(closed);
     // The first run, when the config names the admin (FONTEGO_INIT_ADMIN): before listening, so a plan that can't be
     // done stops the server with the reason, and the link is in the log before anyone can reach the server.
     const first = await firstRunAtStart(ctx);

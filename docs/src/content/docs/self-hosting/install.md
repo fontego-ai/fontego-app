@@ -126,7 +126,9 @@ cd fontego-app && bun install
 FONTEGO_DATA_DIR=/var/lib/fontego bun server/src/main.ts serve
 ```
 
-The data folder is created with mode 0700: only the server's user may enter it.
+The data folder is created with mode 0700: only the server's user may enter it. One that is already there and the
+server's own, but open to others (as an app platform often mounts it), is closed to 0700 when the server starts, and
+its log says so. One the server's user can't write stops it, saying whose it is and what to do.
 
 ## The first run
 

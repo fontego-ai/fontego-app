@@ -6,6 +6,13 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ## Unreleased
 
+### One-click installs
+
+- **A data folder an app platform mounts open** (Unraid's appdata is 777) is closed to the server's user (0700) when
+  the server starts and owns it, and its log says so, so `doctor` no longer fails on it. One the server's user can't
+  write (a folder the platform made for root) stops it saying whose it is and what to do, instead of SQLite's "unable
+  to open database file".
+
 ### Agents
 
 - **In the official MCP Registry,** as `ai.fontego/fontego`: any Fontego's MCP, at `https://{host}/mcp` with the host
