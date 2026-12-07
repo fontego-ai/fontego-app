@@ -4,14 +4,14 @@
 // say while nobody can sign in yet.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INIT_VARIABLES, loadConfig } from "../src/config.ts";
 import type { Context } from "../src/context.ts";
 import { runDoctor } from "../src/install/doctor.ts";
 import { firstRunAtStart, firstRunText, LINK_SECONDS_AT_START, mailSetupLink } from "../src/install/init.ts";
 import type { OutgoingMail } from "../src/mail/transport.ts";
-import { buildContext } from "../src/server.ts";
+import { buildContext, closeDataDir } from "../src/server.ts";
 import { serveDir, tempDir } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "../src/main.ts");
@@ -363,6 +363,34 @@ describe("fontego-server serve", () => {
     const code = await proc.exited;
     return { out, err: await new Response(proc.stderr).text(), code };
   }
+
+  test("closes a data folder others can enter, as an app platform mounts it, and says so in its log", async () => {
+    const dir = join(folder(), "appdata");
+    mkdirSync(dir);
+    chmodSync(dir, 0o777);
+    const { out } = await start(dir, {});
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(out).toContain(`Data folder ${dir}: others could enter it (mode 777), now only the server's user can (700).`);
+    expect(out.indexOf("Data folder")).toBeLessThan(out.indexOf("listening on"));
+    // A closed one is left as it is, and so is one that isn't there
+    expect(closeDataDir(dir)).toBeNull();
+    expect(closeDataDir(join(dir, "nothing-here"))).toBeNull();
+  });
+
+  // root writes anywhere, so this needs another user (as CI and a developer run the tests)
+  test.skipIf(process.getuid?.() === 0)("a data folder its user can't write stops it with what to do, not SQLite's \"unable to open\"", async () => {
+    const dir = join(folder(), "theirs");
+    mkdirSync(dir);
+    chmodSync(dir, 0o500);
+    try {
+      const { err, code } = await start(dir, {});
+      expect(code).not.toBe(0);
+      expect(err).toContain(`can't write the data folder ${dir}`);
+      expect(err).toContain("chown");
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+  });
 
   test("prints the link in its log before it listens, a new one each start, and nothing once the password is chosen", async () => {
     const dir = folder();

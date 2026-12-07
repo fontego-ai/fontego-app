@@ -223,7 +223,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const importFile = (file.import ?? {}) as Record<string, unknown>;
   const importPrivate = env.FONTEGO_IMPORT_PRIVATE_NETWORKS ?? importFile.privateNetworks;
 
-  const publicUrl = String(pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`);
+  // Without one set, the address a hosting platform gives the service: Render's (its Blueprint can't name a service's
+  // own address in a variable), then where the server listens.
+  const platformUrl = env.RENDER_EXTERNAL_URL?.trim() || undefined;
+  const publicUrl = String(
+    pick("publicUrl", "FONTEGO_PUBLIC_URL") ?? platformUrl ?? `http://${["0.0.0.0", "::"].includes(host) ? "localhost" : host}:${port}`,
+  );
   const publicProblem = publicUrlProblem(publicUrl);
   if (publicProblem) {
     throw new Error(

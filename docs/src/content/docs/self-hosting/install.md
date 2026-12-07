@@ -6,6 +6,9 @@ description: Run fontego-server from its image or from source, and set up the fi
 Fontego is one server with its data in one folder: every workspace (a Git repository each) and an SQLite database with
 the accounts and the logs. It needs git 2.38 or newer, which the container already has.
 
+To install it from the app store of a self-hosting platform (Unraid, Umbrel, TrueNAS, Portainer…) or with Render's
+Deploy button, see [One-click installs](/self-hosting/one-click/).
+
 ## In Docker
 
 The server's image is `ghcr.io/fontego-ai/fontego-server` (the same image is `fontego/fontego-server` on Docker Hub),
@@ -126,7 +129,9 @@ cd fontego-app && bun install
 FONTEGO_DATA_DIR=/var/lib/fontego bun server/src/main.ts serve
 ```
 
-The data folder is created with mode 0700: only the server's user may enter it.
+The data folder is created with mode 0700: only the server's user may enter it. One that is already there and the
+server's own, but open to others (as an app platform often mounts it), is closed to 0700 when the server starts, and
+its log says so. One the server's user can't write stops it, saying whose it is and what to do.
 
 ## The first run
 

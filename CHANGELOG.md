@@ -6,6 +6,21 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ## Unreleased
 
+### One-click installs
+
+- **The guide One-click installs:** Fontego from the app stores of Umbrel, Runtipi and Portainer, on its way to
+  Unraid, TrueNAS, CasaOS, Cosmos, Dokploy and Easypanel, and on Render. Each store's template was tried from an empty install to a
+  synced workspace (Render's not yet on a paid instance). They live in `fontego-ai/app-stores`, which moves them to
+  each release.
+- **Deploy to Render,** from the button in the README and the guides: `render.yaml` runs the published image as one
+  web service with its data on a disk (which needs a paid instance type), and asks only for the admin's email.
+- **The public URL from the platform:** without `FONTEGO_PUBLIC_URL` (or `publicUrl`), the server takes the address
+  Render gives the service (`RENDER_EXTERNAL_URL`), since a Blueprint can't name a service's own address.
+- **A data folder an app platform mounts open** (Unraid's appdata is 777) is closed to the server's user (0700) when
+  the server starts and owns it, and its log says so, so `doctor` no longer fails on it. One the server's user can't
+  write (a folder the platform made for root) stops it saying whose it is and what to do, instead of SQLite's "unable
+  to open database file".
+
 ### Agents
 
 - **In the official MCP Registry,** as `ai.fontego/fontego`: any Fontego's MCP, at `https://{host}/mcp` with the host

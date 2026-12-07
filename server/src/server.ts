@@ -1,6 +1,6 @@
 // Builds the server from a config: the database, storage, identity and the HTTP app.
 
-import { mkdirSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Accounts } from "./accounts/accounts.ts";
 import { HistoryIndex } from "./activity/history.ts";
@@ -17,6 +17,7 @@ import type { Context } from "./context.ts";
 import { Conversations } from "./conversations/conversations.ts";
 import { forgetOldConversations } from "./conversations/retention.ts";
 import { openDatabase } from "./db/database.ts";
+import { ApiError } from "./errors.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { LastChanges } from "./files/last-change.ts";
 import { createExtensionFiles, isExtensionPath } from "./extensions/files.ts";
@@ -46,10 +47,55 @@ import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
 import { Workspaces } from "./workspaces/workspaces.ts";
 
+/**
+ * Closes the data folder to everyone but the server's user when the server owns it and others may enter it. A folder
+ * an app platform mounts there often comes open (Unraid's appdata is 777), and every workspace and the database are in
+ * it. Says what it did, for the log; null when there is nothing to do or it can't (another owner, a file system that
+ * refuses), which doctor then reports.
+ */
+export function closeDataDir(dir: string): string | null {
+  if (typeof process.getuid !== "function") return null;
+  try {
+    const st = statSync(dir);
+    if (st.uid !== process.getuid() || (st.mode & 0o077) === 0) return null;
+    chmodSync(dir, 0o700);
+    return `Data folder ${dir}: others could enter it (mode ${(st.mode & 0o777).toString(8)}), now only the server's user can (700).`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stops with what to do when the server's user can't write the data folder: a folder a platform mounts there is
+ * often root's, and SQLite alone would only say it can't open the database.
+ */
+function dataDirWritable(dir: string): void {
+  try {
+    accessSync(dir, constants.W_OK | constants.X_OK);
+  } catch {
+    const uid = process.getuid?.();
+    const gid = process.getgid?.();
+    let whose = "";
+    try {
+      const st = statSync(dir);
+      whose = ` (it belongs to ${st.uid}:${st.gid}, mode ${(st.mode & 0o777).toString(8)})`;
+    } catch {}
+    throw new ApiError(
+      500,
+      "data_dir_not_writable",
+      `The server's user${uid === undefined ? "" : ` (${uid}:${gid})`} can't write the data folder ${dir}${whose}.`,
+      uid === undefined
+        ? "Run the server as the user that owns it."
+        : `Give it to that user (chown ${uid}:${gid} ${dir}), or run the server as its owner. In a container, the image's user is 1000:1000 (bun).`,
+    );
+  }
+}
+
 /** `transport` replaces SMTP, and `clientDocuments` reading apps' metadata documents from the internet, for tests. */
 export function buildContext(config: Config, opts: { transport?: TransportFactory; clientDocuments?: DocumentFetcher } = {}): Context {
   // Only the server's user may enter it: it holds every workspace and the database (doctor checks it).
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  dataDirWritable(config.dataDir);
   const db = openDatabase(join(config.dataDir, "gate.db"));
   const users = new Users(db);
   const photos = new Photos(db);
