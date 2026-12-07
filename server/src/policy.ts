@@ -18,7 +18,8 @@ export interface PolicyViolation {
   hint?: string;
 }
 
-const SECRET_PATTERNS: Array<[RegExp, string]> = [
+/** Well-known secret formats, with what each is (conversations/redact.ts takes them out of conversations). */
+export const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY( BLOCK)?-----/, "a private key"],
   [/\bAKIA[0-9A-Z]{16}\b/, "an AWS access key"],
   [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/, "a GitHub token"],

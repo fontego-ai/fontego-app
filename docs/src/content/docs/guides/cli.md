@@ -144,7 +144,7 @@ error as `{"error": {"code", "message", "hint"}}`. An option that reads a file o
 | 4 | A conflict: the file changed since you read it, the name is taken, the text to edit isn't there exactly once... |
 | 5 | Not allowed: your role, a token's reach, or the rules (a protected or rejected path, a secret, a file too big, an archived workspace) |
 | 6 | The server can't be reached, or is too busy to answer now, or the system keychain with your sign-in isn't open yet: try again later |
-| 7 | A sync that left something new undone: a file refused for the first time, something that couldn't be read, or changes that still wait. The report says what (`"complete": false`), and the next sync tries again. A file refused before, unchanged, is listed in `setAside` and doesn't make it 7 ([Sync](/guides/sync/#skipped-files)) |
+| 7 | A sync that left something new undone: a file refused for the first time, something that couldn't be read, changes that still wait, or deletions held back because many files went at once ([Sync](/guides/sync/#when-many-files-disappear-at-once)). The report says what (`"complete": false`), and the next sync tries again. A file refused before, unchanged, is listed in `setAside` and doesn't make it 7 ([Sync](/guides/sync/#skipped-files)) |
 
 Dates and times are written in your computer's time zone, the same way whatever its language: `2026-11-22 17:55`
 (`17:55:12` in the lines of `watch` and `events`). With `--json` they are ISO 8601 in UTC, as the API gives them. On a
@@ -174,8 +174,9 @@ their account.
 
 ## Your preferences
 
-What you pin in the web app's sidebar and whether you see a workspace's files as a grid or a tree are kept with your
-account, so they are the same in every browser:
+What you pin in the web app's sidebar and whether you see a workspace's files as a grid, a tree or a view an
+[extension](/self-hosting/extensions/) adds (`fontego extensions` lists them) are kept with your account, so they are
+the same in every browser:
 
 ```sh
 fontego preferences                   # each one, and whether you set it

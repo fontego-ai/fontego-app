@@ -9,8 +9,8 @@ export const ADMIN_TABS: Array<[AdminTab, string]> = [
 ];
 
 /** The tabs on the right of a workspace; Settings only for those who manage it */
-export type WorkspaceTab = "about" | "activity" | "access" | "security" | "settings";
-export const WORKSPACE_TABS: WorkspaceTab[] = ["about", "activity", "access", "security", "settings"];
+export type WorkspaceTab = "about" | "activity" | "conversations" | "access" | "security" | "settings";
+export const WORKSPACE_TABS: WorkspaceTab[] = ["about", "activity", "conversations", "access", "security", "settings"];
 
 /**
  * Where someone is in a workspace: the files on the left (a folder or a file, or a search inside the files) and a tab
@@ -25,6 +25,8 @@ export interface WorkspaceLocation {
   tab: WorkspaceTab;
   /** Activity shows only the changes to the open file (its History) */
   only: boolean;
+  /** Conversations shows this one (its id), else the list */
+  conversation?: number | null;
 }
 
 export type Route =
@@ -85,11 +87,13 @@ export function parseRoute(hash: string): Route {
     const slug = parts[1];
     const tab = WORKSPACE_TABS.find((t) => t === params.get("tab")) ?? "about";
     const only = params.get("only") === "1";
-    if (parts[2] === "f" && parts.length > 3) return { name: "workspace", slug, path: parts.slice(3).join("/"), search: null, tab, only };
+    const id = params.get("conversation") ?? "";
+    const conversation = tab === "conversations" && /^\d{1,15}$/.test(id) ? Number(id) : null;
+    if (parts[2] === "f" && parts.length > 3) return { name: "workspace", slug, path: parts.slice(3).join("/"), search: null, tab, only, conversation };
     // Links from before the two columns: the history is now the Activity tab
     if (parts[2] === "history") return { name: "workspace", slug, path: null, search: null, tab: "activity", only: false };
-    if (parts[2] === "search") return { name: "workspace", slug, path: null, search: params.get("q") ?? "", tab, only: false };
-    return { name: "workspace", slug, path: null, search: null, tab, only: false };
+    if (parts[2] === "search") return { name: "workspace", slug, path: null, search: params.get("q") ?? "", tab, only: false, conversation };
+    return { name: "workspace", slug, path: null, search: null, tab, only: false, conversation };
   }
   return { name: "home", category: null, archived: false, newOpen, tags };
 }
@@ -106,6 +110,7 @@ export function workspaceHref(l: WorkspaceLocation): string {
     q.push(`q=${enc(l.search)}`);
   } else if (l.path) out += `/f/${encPath(l.path)}`;
   if (l.tab !== "about") q.push(`tab=${l.tab}`);
+  if (l.tab === "conversations" && l.conversation) q.push(`conversation=${l.conversation}`);
   if (l.only && l.path && l.search === null) q.push("only=1");
   return q.length ? `${out}?${q.join("&")}` : out;
 }

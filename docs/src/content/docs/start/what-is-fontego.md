@@ -22,8 +22,9 @@ quietly change what instructs everyone else's agent.
 - **Rules for paths.** By default, agent instructions and skills (`AGENTS.md`, `CLAUDE.md`, `.claude/`...) can only be
   changed by a workspace's admins, and files that would make an agent or an editor run code on its own (hook
   settings, MCP server lists) can't be written at all. Each workspace can have its own lists.
-- **A web app** to browse and run workspaces: the files on the left, as a grid or a tree, and on the right each
-  workspace's activity, members, protected and rejected paths and settings. You can edit a file there, follow every
+- **A web app** to browse and run workspaces: the files on the left, as a grid, a tree or a view an extension adds
+  (such as a map), and on the right each workspace's activity, members, protected and rejected paths and settings.
+  You can edit a file there, follow every
   change in your workspaces in Activity, and see in People who you share them with. Server admins invite and manage
   people in People, archive or delete a workspace from its settings, and have Admin for sessions, mail and settings.
   Each form shows the `fontego` command that does the same.

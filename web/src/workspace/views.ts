@@ -23,6 +23,8 @@ export interface WorkspaceContext {
   loc: WorkspaceLocation;
   serverAdmin: boolean;
   meEmail: string;
+  /** Who is looking, by id: what a view of an extension keeps in this browser is theirs alone */
+  meId: number;
   /** A place in this workspace; what isn't given stays as it is, so each column keeps what it shows */
   href: (o: Partial<Omit<WorkspaceLocation, "slug">>) => string;
   /** After an action: show what it did at the top and draw the page again, with fresh data if it changed something */

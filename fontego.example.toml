@@ -10,6 +10,9 @@ dataDir = "/var/lib/fontego"               # FONTEGO_DATA_DIR: every workspace a
 publicUrl = "https://fontego.example.org"  # FONTEGO_PUBLIC_URL: the address people and their CLIs use, behind a proxy with HTTPS;
                                            # the root of an address: no path, query or fragment
 # templatesDir = "/etc/fontego/templates"  # FONTEGO_TEMPLATES_DIR: this instance's own templates, one folder each
+# extensionsDir = "/etc/fontego/extensions"  # FONTEGO_EXTENSIONS_DIR: this instance's extensions, one folder each
+                                           #   (views the web app shows in a sandboxed frame; the server only serves
+                                           #   their files, never runs them)
 # clientIpHeader = "cf-connecting-ip"      # FONTEGO_CLIENT_IP_HEADER: the header the proxy in front puts the caller's
                                            #   address in (x-real-ip for nginx). Set it behind a proxy, or every caller
                                            #   shares the proxy's address and its limits; only if all traffic comes through it
@@ -48,6 +51,12 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # maxDays = 90
 # [workspaces]
 # categories = ["Clients", "Internal", "Projects"]   # FONTEGO_WORKSPACES_CATEGORIES; empty: any text
+# [conversations]
+# enabled = false                          # FONTEGO_CONVERSATIONS_ENABLED: agents (and people) may open conversations in workspaces and talk there; on by default
+# keepDays = 90                            # FONTEGO_CONVERSATIONS_KEEP_DAYS: days a conversation stays after its last activity; 0, the default, keeps them
+# Parts in beta: each off until it is turned on, here (which pins it) or by a server admin
+# [extensions]
+# enabled = true                           # FONTEGO_EXTENSIONS_ENABLED: offer and serve the extensions of extensionsDir; in beta, off by default
 
 # --- The first run: fontego-server init (options on its command line win) ---
 

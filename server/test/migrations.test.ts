@@ -89,3 +89,43 @@ describe("a workspace's icon and tags", () => {
     }
   });
 });
+
+describe("conversations between agents", () => {
+  const at = MIGRATIONS.findIndex((m) => m.includes("CREATE TABLE conversation_reads"));
+
+  test("a database with the shared sessions of before loses them, keeps everything else, and never gives an id twice", () => {
+    expect(at).toBeGreaterThan(0);
+    const path = olderDatabase("before-agent-conversations.db", at);
+    const old = new Database(path);
+    old.run("PRAGMA foreign_keys = ON");
+    old.run("INSERT INTO users (id, email, name, is_admin, created_at) VALUES (1, 'ana@example.org', 'Ana', 1, '2026-11-01T00:00:00.000Z')");
+    old.run("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, 'notes', 'Notes', '2026-11-01T00:00:00.000Z')");
+    old.run("INSERT INTO members (workspace_id, user_id, role) VALUES (1, 1, 'admin')");
+    old.run(
+      "INSERT INTO conversations (id, workspace_id, user_id, key, status, entry_count, created_at, updated_at) VALUES (7, 1, 1, 'session-1', 'working', 1, 'now', 'now')",
+    );
+    old.run("INSERT INTO conversation_entries (conversation_id, seq, at, kind, text) VALUES (7, 1, 'now', 'person', 'hello')");
+    old.run("INSERT INTO conversation_messages (conversation_id, user_id, text, created_at) VALUES (7, 1, 'hi', 'now')");
+    old.close();
+
+    const db = openDatabase(path);
+    try {
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT slug FROM workspaces").all()).toEqual([{ slug: "notes" }]);
+      expect(db.query("SELECT role FROM members").all()).toEqual([{ role: "admin" }]);
+      expect(db.query("SELECT COUNT(*) AS n FROM conversations").get()).toEqual({ n: 0 });
+      expect(db.query("SELECT name FROM sqlite_master WHERE name = 'conversation_entries'").all()).toEqual([]);
+      expect(db.query("SELECT name, last FROM ids WHERE name LIKE 'conversation%'").all()).toEqual([{ name: "conversations", last: 7 }]);
+      db.run("INSERT INTO conversations (id, workspace_id, title, user_id, created_at, updated_at) VALUES (8, 1, 'Prices', 1, 'now', 'now')");
+      db.run("INSERT INTO conversation_messages (conversation_id, seq, user_id, text, created_at) VALUES (8, 1, 1, 'hello', 'now')");
+      expect(db.query("SELECT last FROM ids WHERE name = 'conversations'").get()).toEqual({ last: 8 });
+      // A person who goes leaves their messages without a name; their workspace takes everything with it
+      db.run("DELETE FROM users WHERE id = 1");
+      expect(db.query("SELECT user_id FROM conversation_messages").all()).toEqual([{ user_id: null }]);
+      db.run("DELETE FROM workspaces WHERE id = 1");
+      expect(db.query("SELECT COUNT(*) AS n FROM conversation_messages").get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+  });
+});

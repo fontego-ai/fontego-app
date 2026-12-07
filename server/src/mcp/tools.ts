@@ -2,7 +2,7 @@
 // from the command the operation declares for the CLI, and calling it runs that operation through the router
 // (call.ts). Nothing here is written twice: a new operation with a command is a new tool.
 
-import { roleAtLeast, z, type CommandArg, type CommandFlag, type CommandSpec, type Role } from "@fontego/core";
+import { BETA_MARK, roleAtLeast, withBetaMark, z, type BetaFeature, type CommandArg, type CommandFlag, type CommandSpec, type Role } from "@fontego/core";
 import type { Workspaces } from "../workspaces/workspaces.ts";
 import type { Principal } from "../identity.ts";
 import { apiPath } from "../http/manifest.ts";
@@ -169,6 +169,8 @@ function toolOf(op: Operation, lists: Lists): Tool | null {
   const name = toolName(command.name);
   const own = op.mcp && !("exempt" in op.mcp) ? op.mcp : {};
   const said = own.description ?? command.summary;
+  // A part in beta says so in its title and description, as fontego's help does
+  const title = command.beta ? withBetaMark(command.summary) : command.summary;
   const reads = op.method === "GET";
   // A POST adds; a PUT, PATCH or DELETE may change or take away what is there, unless the operation says otherwise.
   const destructive = own.destructive ?? op.method !== "POST";
@@ -179,8 +181,8 @@ function toolOf(op: Operation, lists: Lists): Tool | null {
     fields,
     definition: {
       name,
-      title: command.summary,
-      description: `${said.replace(/\.?$/, ".")} ${whoMay(op)} Same as: ${usage(spec)}`,
+      title,
+      description: `${command.beta ? `${BETA_MARK} ` : ""}${said.replace(/\.?$/, ".")} ${whoMay(op)} Same as: ${usage(spec)}`,
       inputSchema: {
         type: "object",
         properties: Object.fromEntries(fields.map((f) => [f.key, f.schema])),
@@ -189,7 +191,7 @@ function toolOf(op: Operation, lists: Lists): Tool | null {
         ...(defs ? { $defs: defs } : {}),
       },
       annotations: {
-        title: command.summary,
+        title,
         readOnlyHint: reads,
         ...(reads ? {} : { destructiveHint: destructive, idempotentHint: op.method === "PUT" || op.method === "DELETE" }),
         openWorldHint: false,
@@ -221,15 +223,17 @@ export function toolCatalog(operations: Operation[]): Map<string, Tool> {
 /**
  * The tools someone can use, as the CLI's help shows them: what a session may do but a credential with a scope (a
  * token, an app's access) may not stays out, as do server admins' tools for everyone else, and a workspace's tools
- * for whoever has that role in none of the workspaces they reach (one query).
+ * for whoever has that role in none of the workspaces they reach (one query). The tools of a part in beta show only
+ * while it is on here (`betaOn`).
  */
-export function visibleTools(catalog: Map<string, Tool>, me: Principal, workspaces: Workspaces): Tool[] {
+export function visibleTools(catalog: Map<string, Tool>, me: Principal, workspaces: Workspaces, betaOn: (f: BetaFeature) => boolean = () => false): Tool[] {
   const scoped = me.scope !== null;
   const admin = me.user.isAdmin && !scoped;
   let top: Role | null | undefined;
   const topRole = () => (top === undefined ? (top = workspaces.topRole(me)) : top);
   return [...catalog.values()].filter((t) => {
     const a = t.op.access;
+    if (t.spec.beta && !betaOn(t.spec.beta)) return false;
     if (t.spec.admin && !admin) return false;
     if (a === "public" || a === "user") return true;
     if (a === "session") return !scoped;

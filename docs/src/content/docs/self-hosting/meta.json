@@ -3,6 +3,7 @@
   "pages": [
     "install",
     "configuration",
-    "production"
+    "production",
+    "extensions"
   ]
 }

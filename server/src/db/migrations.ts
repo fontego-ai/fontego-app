@@ -397,4 +397,100 @@ export const MIGRATIONS: string[] = [
   -- JSON list of patterns its admins change; empty for every workspace, with no default of the instance's.
   ALTER TABLE workspaces ADD COLUMN union_paths TEXT NOT NULL DEFAULT '[]';
   `,
+  `
+  -- Conversations (2026-12-02, conversations/): what people's agents work on, shared in a workspace by their person's
+  -- machine so colleagues and their agents can follow them and write into them. Kept here, never in the workspace's
+  -- repository: they are no files, and they go after a while (the setting conversations.keepDays).
+  CREATE TABLE conversations (
+    id             INTEGER PRIMARY KEY,
+    workspace_id   INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key            TEXT NOT NULL,                -- the client's own id for it (an agent's session): the same key is the same one
+    agent          TEXT,                         -- as the client names it: claude-code, codex...
+    title          TEXT NOT NULL DEFAULT '',
+    folder         TEXT,                         -- the folder of the workspace it works in; null for the top
+    status         TEXT NOT NULL CHECK (status IN ('working', 'waiting', 'idle', 'ended')),
+    takes_messages INTEGER NOT NULL DEFAULT 1,   -- whether its person's machine hands it messages from others
+    entry_count    INTEGER NOT NULL DEFAULT 0,   -- the last entry's seq
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    session_id     INTEGER,                      -- the credential that started it, for the log
+    token_id       INTEGER,
+    app_id         INTEGER,
+    UNIQUE (workspace_id, user_id, key)
+  );
+  CREATE INDEX conversations_recent ON conversations(workspace_id, updated_at);
+  CREATE INDEX conversations_updated ON conversations(updated_at);
+  CREATE TABLE conversation_entries (
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    key             TEXT,                        -- the client's id for it: sent twice, kept once
+    at              TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('person', 'agent', 'tool', 'message')),
+    text            TEXT NOT NULL,
+    tool            TEXT,
+    message_id      INTEGER,                     -- a message handed to the agent: which one
+    PRIMARY KEY (conversation_id, seq)
+  ) WITHOUT ROWID;
+  CREATE UNIQUE INDEX conversation_entries_key ON conversation_entries(conversation_id, key) WHERE key IS NOT NULL;
+  CREATE TABLE conversation_messages (           -- what others write into a conversation, until its agent gets it and after
+    id              INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    agent           TEXT,                        -- the agent that wrote it for its person, if any
+    text            TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    delivered_at    TEXT
+  );
+  CREATE INDEX conversation_messages_of ON conversation_messages(conversation_id, delivered_at);
+  INSERT INTO ids (name, last) VALUES ('conversations', 0);
+  CREATE TRIGGER ids_conversations AFTER INSERT ON conversations BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'conversations'; END;
+  INSERT INTO ids (name, last) VALUES ('conversation_messages', 0);
+  CREATE TRIGGER ids_conversation_messages AFTER INSERT ON conversation_messages BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'conversation_messages'; END;
+  `,
+  `
+  -- Conversations between agents (2026-12-07, conversations/): where agents on different machines talk to each other,
+  -- one topic each, opened in a workspace by an agent or a person who needs others. They replace the shared sessions
+  -- of migration 23, which go with what they held (they were in beta). Kept here, never in the workspace's
+  -- repository: they are no files. Each message keeps who wrote it, which agent and from where (a machine, a token, an
+  -- app or the web). Ids of conversations go on from the highest one given, never reused.
+  DROP TABLE conversation_entries;
+  DROP TABLE conversation_messages;
+  DROP TABLE conversations;
+  DELETE FROM ids WHERE name = 'conversation_messages';
+  CREATE TABLE conversations (
+    id            INTEGER PRIMARY KEY,
+    workspace_id  INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    title         TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    user_id       INTEGER REFERENCES users(id) ON DELETE SET NULL,   -- who opened it
+    agent         TEXT,                          -- the agent that opened it for its person, if any
+    via           TEXT,                          -- where from: the machine of a CLI session, a token's or an app's name, web
+    message_count INTEGER NOT NULL DEFAULT 0,    -- the last message's seq
+    closed_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    closed_at     TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL                  -- its last message, or when it was opened, closed or opened again
+  );
+  CREATE INDEX conversations_recent ON conversations(workspace_id, updated_at);
+  CREATE INDEX conversations_updated ON conversations(updated_at);
+  CREATE TABLE conversation_messages (
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,            -- from 1, in the order they came
+    user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    agent           TEXT,
+    via             TEXT,
+    text            TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, seq)
+  ) WITHOUT ROWID;
+  CREATE INDEX conversation_messages_by ON conversation_messages(conversation_id, user_id, seq);
+  CREATE TABLE conversation_reads (              -- how far each person has read each conversation
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, user_id)
+  ) WITHOUT ROWID;
+  CREATE TRIGGER ids_conversations AFTER INSERT ON conversations BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'conversations'; END;
+  `,
 ];

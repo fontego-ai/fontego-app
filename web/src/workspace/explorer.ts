@@ -1,7 +1,9 @@
-// The files column: a bar (grid or tree, the path with a way up, and a filter by name), then the files as a grid of
-// folders to go in and out of, or as the tree of an IDE. Each person chooses, and their preferences in the API keep it.
+// The files column: a bar (grid, tree or a view an extension adds, the path with a way up, and a filter by name), then
+// the files as a grid of folders to go in and out of, as the tree of an IDE, or as the extension's page shows them,
+// in a frame as wide as the workspace (extension.ts). Each person chooses, and their preferences in the API keep it.
 
 import { api } from "../api.ts";
+import { betaMark } from "../beta.ts";
 import { clear, formatSize, h, icon, relativeTime } from "../dom.ts";
 import type { FilesView } from "../../../core/src/preferences.ts";
 import { filesView, setFilesView } from "../prefs.ts";
@@ -9,6 +11,7 @@ import { basename, copyable, dirname, messageOf, plural } from "../ui.ts";
 import { nameMatches, treePane, type Node as TreeNode, type TreePane, type WorkspaceTree } from "./tree.ts";
 import type { LastChange } from "../../../core/src/types.ts";
 import { whoOf } from "../ui.ts";
+import { extensionFrame, filesViews, type ExtensionFrame, type FilesViewOption } from "./extension.ts";
 import { lastChanges } from "./last.ts";
 import { fileNews, fileView, isMarkdown, markdownBody, searchView, type WorkspaceContext } from "./views.ts";
 
@@ -189,13 +192,29 @@ export interface Explorer {
    * the open file, if anything.
    */
   refresh: (c: WorkspaceContext, signal: AbortSignal) => Promise<FileNews | null>;
+  /** After a refresh: what changed, for a view of an extension to read again (none: read the tree again) */
+  changed: (rev: string | null, paths: string[]) => void;
   focusFilter: () => void;
+  /** Leaving the workspace: a view's frame stops listening */
+  close: () => void;
 }
 
-/** One per open workspace: the bar and the tree stay while moving between its files */
-export function explorer(first: WorkspaceContext, navigate: (href: string) => void, onError: (e: unknown) => HTMLElement): Explorer {
+const BUILT_IN_VIEWS: readonly string[] = ["grid", "tree"];
+
+/**
+ * One per open workspace: the bar and the tree stay while moving between its files, and so does a view's frame.
+ * `wide` gives the files the whole width of the workspace (the tabs on the right hide), while a view's frame shows.
+ */
+export function explorer(first: WorkspaceContext, navigate: (href: string) => void, onError: (e: unknown) => HTMLElement, wide: (on: boolean) => void): Explorer {
   let c = first;
   let mode: FilesView = filesView();
+  /** The views the extensions add, once the server said which (once per page load) */
+  let options: FilesViewOption[] | null = null;
+  /** The frame of the view chosen, and where a file or a search shows while it is hidden */
+  let ext: ExtensionFrame | null = null;
+  let extContent: HTMLElement | null = null;
+  /** A line of a file a view opened, to show once the file is drawn */
+  let target: { path: string; line: number } | null = null;
   let tree: TreePane | null = null;
   let content: HTMLElement | null = null;
   let treeBody: HTMLElement | null = null;
@@ -213,14 +232,27 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
   const path = h("div", { class: "explorer-path" });
   const body = h("div", { class: "explorer-body" });
   const modeButtons = new Map<FilesView, HTMLButtonElement>();
+  const option = (m: FilesView) => options?.find((o) => o.key === m) ?? null;
+  const pressed = () => {
+    for (const [k, x] of modeButtons) x.setAttribute("aria-pressed", String(k === mode));
+  };
+  /** Away from a view's frame: it stops listening, and the files go back to their column */
+  const dropExtension = () => {
+    ext?.close();
+    ext = null;
+    extContent = null;
+    bar.classList.remove("is-extension", "is-frame");
+    wide(false);
+  };
   const show = (m: FilesView) => {
     mode = m;
-    for (const [k, x] of modeButtons) x.setAttribute("aria-pressed", String(k === m));
+    pressed();
     tree = null;
+    dropExtension();
     redraw();
   };
-  const modeButton = (m: FilesView, label: string) => {
-    const b = h("button", { type: "button", class: "pressable", "aria-pressed": String(mode === m) }, icon(m), label);
+  const modeButton = (m: FilesView, label: string, ic: string = m, title?: string) => {
+    const b = h("button", { type: "button", class: "pressable", "aria-pressed": String(mode === m), "data-view": m, title }, icon(ic), label);
     b.addEventListener("click", () => {
       if (mode === m) return;
       const before = mode;
@@ -229,16 +261,31 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
       setFilesView(m).catch((e: unknown) => {
         if (mode !== m) return;
         show(before);
-        c.done({ ok: false, content: `Couldn't keep the ${m} view: ${messageOf(e)}` });
+        c.done({ ok: false, content: `Couldn't keep the ${label} view: ${messageOf(e)}` });
       });
     });
     modeButtons.set(m, b);
     return b;
   };
+  const switcher = h("div", { class: "view-switch", role: "group", "aria-label": "Show files as" }, modeButton("grid", "Grid"), modeButton("tree", "Tree"));
+  /**
+   * The views the extensions add, after Grid and Tree, each marked "(beta)": extensions are in beta, and while this
+   * server has them off it offers none. A view chosen that this server doesn't have (any more, or now) shows as the
+   * grid, and the choice stays as it was until the person picks another.
+   */
+  const ensureOptions = async () => {
+    if (options) return;
+    const list = await filesViews();
+    if (options) return;
+    options = list;
+    for (const o of list) switcher.appendChild(modeButton(o.key, o.view.name, "extension", `${o.view.name}, from the extension ${o.extension.name} (beta)`)).append(betaMark());
+    if (!BUILT_IN_VIEWS.includes(mode) && !option(mode)) mode = "grid";
+    pressed();
+  };
   const bar = h(
     "div",
     { class: "explorer-bar" },
-    h("div", { class: "view-switch", role: "group", "aria-label": "Show files as" }, modeButton("grid", "Grid"), modeButton("tree", "Tree")),
+    switcher,
     path,
     h("div", { class: "explorer-search" }, icon("search", "icon search-icon"), filter, h("kbd", { class: "kbd-hint", title: "Press / to find a file" }, "/")),
   );
@@ -253,6 +300,27 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     const isFolder = sel !== null && c.tree.folders.has(sel);
     const isFile = sel !== null && !isFolder;
     return { sel, isFile, dir: isFile ? dirname(sel!) : isFolder ? sel! : "" };
+  };
+
+  /** A view's frame for the view chosen, made once and kept while it stays chosen (a file shows below it, hidden) */
+  const ensureExtension = (o: FilesViewOption) => {
+    if (ext && ext.option.key === o.key && extContent && body.contains(ext.el)) return;
+    dropExtension();
+    ext = extensionFrame(o, c, where().dir, navigate, (p, line) => (target = line === null ? null : { path: p, line }));
+    extContent = h("section", { class: "content extension-content", "aria-live": "polite" });
+    bar.classList.add("is-extension");
+    clear(body);
+    body.append(ext.el, extContent);
+  };
+
+  /** The line a view asked for, once its file is drawn: in sight and marked */
+  const showTarget = (inside: HTMLElement, sel: string | null) => {
+    if (!target || target.path !== sel) return;
+    const line = inside.querySelectorAll<HTMLElement>(".code .line")[target.line - 1];
+    target = null;
+    if (!line) return;
+    line.classList.add("is-target");
+    line.scrollIntoView({ block: "center" });
   };
 
   const main = async (signal: AbortSignal): Promise<Node[]> => {
@@ -303,9 +371,35 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     }
   };
 
-  /** The column's content for what is open: the grid, or the content beside the tree */
+  /** The column's content for what is open: the grid, the content beside the tree, or a view's frame */
   const fill = async (signal: AbortSignal) => {
-    const { sel } = where();
+    const { sel, isFile, dir } = where();
+    if (ext && extContent) {
+      const view = ext;
+      const below = extContent;
+      view.update(c);
+      // A folder (or the top) is the view's: it shows them, as wide as the workspace, and hears which folder it is
+      if (!isFile && c.loc.search === null) {
+        view.setPath(dir);
+        view.el.hidden = false;
+        below.hidden = true;
+        clear(below);
+        bar.classList.add("is-frame");
+        wide(true);
+        return;
+      }
+      // A file or a search shows as always, with the way back to the view
+      const drawn = await main(signal);
+      if (signal.aborted) return;
+      view.el.hidden = true;
+      below.hidden = false;
+      bar.classList.remove("is-frame");
+      wide(false);
+      clear(below);
+      below.append(h("a", { class: "back-to-view pressable", href: c.href({ path: dir || null, search: null }) }, icon("back"), `Back to ${view.option.view.name}`), ...drawn);
+      showTarget(below, sel);
+      return;
+    }
     if (mode === "grid") {
       if (filter.value.trim()) {
         clear(body);
@@ -332,6 +426,8 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
   const update = (next: WorkspaceContext, signal: AbortSignal) =>
     run(signal, async (mine) => {
       c = next;
+      await ensureOptions();
+      mine.throwIfAborted();
       const { sel, isFile, dir } = where();
       const at = isFile ? sel! : dir;
       const up = h(
@@ -350,13 +446,14 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
       );
       clear(path);
       path.append(up, crumbs(c, c.loc.search !== null ? "" : at));
-      if (mode === "grid") tree = null;
-      else {
+      const o = option(mode);
+      if (o) ensureExtension(o);
+      else if (mode === "tree") {
         ensureTree();
         tree!.select(sel);
         const q = filter.value.trim();
         if (q) tree!.draw(q);
-      }
+      } else tree = null;
       await fill(mine);
     });
 
@@ -365,11 +462,14 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
       c = next;
       const { sel, isFile } = where();
       if (mode === "tree") tree?.update(c.tree.root, c.tree.files);
+      ext?.update(c);
       if (c.loc.search !== null) return null;
       if (isFile) {
         const news = fileNews(c.w.slug, sel!, c.tree);
         if (!news || news.editing || news.gone) return news;
       }
+      // A view's frame hears what changed (changed, below) and reads it itself
+      else if (ext) return null;
       await fill(mine);
       return null;
     }).then((r) => r ?? null);
@@ -377,6 +477,8 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
   const redraw = () => void update(c, new AbortController().signal).catch(() => {});
 
   filter.addEventListener("input", () => {
+    // A view of an extension has no filter of ours
+    if (ext) return;
     const q = filter.value.trim();
     if (mode === "tree") return tree?.draw(q);
     if (q) {
@@ -402,5 +504,14 @@ export function explorer(first: WorkspaceContext, navigate: (href: string) => vo
     }
   });
 
-  return { el: h("section", { class: "ws-left", "aria-label": "Files" }, bar, body), update, refresh, focusFilter: () => (filter.focus(), filter.select()) };
+  return {
+    el: h("section", { class: "ws-left", "aria-label": "Files" }, bar, body),
+    update,
+    refresh,
+    changed: (rev, paths) => ext?.changed(rev, paths),
+    focusFilter: () => {
+      if (!ext) filter.focus(), filter.select();
+    },
+    close: dropExtension,
+  };
 }

@@ -17,8 +17,9 @@ What the server needs before it starts lives only here, and a change needs a res
 - where workspaces are stored (`[storage]`; only `disk` exists for now) and how people sign in (`[identity]`; only
   `local`, accounts with a password);
 - the file policy (`[policy]`: the size limit and blocking secrets);
-- your own templates (`templatesDir`), the proxy's header with the caller's address (`clientIpHeader`), Git imports
-  from private networks (`[import]`) and the backups check (`[backups]`).
+- your own templates (`templatesDir`), your extensions (`extensionsDir`, [Extensions](/self-hosting/extensions/)),
+  the proxy's header with the caller's address (`clientIpHeader`), Git imports from private networks (`[import]`) and
+  the backups check (`[backups]`).
 
 A bad value stops the server at start, with a message that doesn't print the value.
 
@@ -45,6 +46,25 @@ Each setting takes its value from the first place that has one:
 
 So a deployment can fix some values for good (say, its SMTP server) and leave the rest to its admins. The
 [settings table](/reference/server/#settings) lists each one with its default, its variable and its key in the file.
+
+### Parts in beta
+
+Some parts work but may still change before they settle: they are **in beta**, and marked "(beta)" wherever they
+show (the web app, `fontego help`, the MCP's tools, these docs). Each has a setting that turns it on, off on a new
+server, and while it is off nobody sees anything of it. They are under Beta in Admin › Settings:
+
+| Part | Its setting |
+|---|---|
+| [Extensions](/self-hosting/extensions/) | `extensions.enabled` |
+
+```sh
+fontego admin settings set extensions.enabled true      # or FONTEGO_EXTENSIONS_ENABLED=true, which pins it
+```
+
+A part leaves beta in a later version: then it is on by default, and the mark goes, as
+[conversations between agents](/guides/conversations/) did (`conversations.enabled`, under Conversations in Admin ›
+Settings). Until then, what it does may
+change between versions; its changes are in the changelog.
 
 The SMTP password can be set, never read back. `FONTEGO_SMTP_PASSWORD_FILE` (or `passwordFile` in `[smtp]`) reads it
 from a file, so it stays out of the database and the environment. It only goes over TLS: from the start (port 465,

@@ -41,6 +41,8 @@ services:
       # - ./import:/import:ro
       # A config file with every key, [init] included (see fontego.example.toml); set FONTEGO_CONFIG below too:
       # - ./fontego.toml:/etc/fontego/fontego.toml:ro
+      # This instance's extensions, one folder each (views in the web app); set FONTEGO_EXTENSIONS_DIR below too:
+      # - ./extensions:/extensions:ro
     environment:
       # The port inside the container. The one on the machine is FONTEGO_BIND's.
       FONTEGO_PORT: ${FONTEGO_PORT:-8740}
@@ -49,6 +51,7 @@ services:
       # public URL of this machine with this instead of fetching it.
       FONTEGO_BIND: ${FONTEGO_BIND:-127.0.0.1:8740}
       # FONTEGO_CONFIG: /etc/fontego/fontego.toml
+      # FONTEGO_EXTENSIONS_DIR: /extensions
       # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`.
       # FONTEGO_SMTP_HOST: smtp.example.org
       # FONTEGO_SMTP_PORT: "587"

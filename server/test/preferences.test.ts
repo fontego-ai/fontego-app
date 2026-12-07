@@ -51,11 +51,17 @@ describe("the list", () => {
     expect(back.data).toMatchObject({ value: "grid", set: false, updatedAt: null });
   });
 
+  test("an extension's view, by its name, whether this server has it or not (the web app shows the grid then)", async () => {
+    const r = await s.call(ana.token, "PUT", "/v1/me/preferences/filesView", { value: "sourcecodemap.files" });
+    expect([r.status, r.data.value]).toEqual([200, "sourcecodemap.files"]);
+    await s.call(ana.token, "DELETE", "/v1/me/preferences/filesView");
+  });
+
   test("a value that doesn't fit says what it takes", async () => {
-    for (const value of ["list", ["grid"], ""]) {
+    for (const value of ["list", ["grid"], "", "Map.files", "map.", "map.files.more", "-map.files"]) {
       const r = await s.call(ana.token, "PUT", "/v1/me/preferences/filesView", { value });
       expect([r.status, r.data.error.code]).toEqual([400, "invalid_value"]);
-      expect(r.data.error.message).toStartWith("filesView: is grid or tree");
+      expect(r.data.error.message).toStartWith("filesView: is grid, tree or an extension's view (EXTENSION.VIEW)");
     }
     const r = await s.call(ana.token, "PUT", "/v1/me/preferences/filesView", { value: 3 });
     expect([r.status, r.data.error.code]).toEqual([400, "invalid_body"]);

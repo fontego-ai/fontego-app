@@ -11,11 +11,15 @@ import { TokenNotices } from "./accounts/token-notices.ts";
 import { Tokens } from "./accounts/tokens.ts";
 import { Users } from "./accounts/users.ts";
 import { Audit } from "./audit/audit.ts";
+import { betaOn, betaOnList } from "./beta.ts";
 import type { Config } from "./config.ts";
 import type { Context } from "./context.ts";
+import { Conversations } from "./conversations/conversations.ts";
+import { forgetOldConversations } from "./conversations/retention.ts";
 import { openDatabase } from "./db/database.ts";
 import { WriteQueue } from "./files/changes.ts";
 import { LastChanges } from "./files/last-change.ts";
+import { createExtensionFiles, isExtensionPath } from "./extensions/files.ts";
 import { recoverAllChanges } from "./files/write.ts";
 import { filesBodyBytes } from "./http/respond.ts";
 import { createApi } from "./http/router.ts";
@@ -85,6 +89,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     audit,
     repos,
     history: new HistoryIndex(db, repos, workspaces, audit),
+    conversations: new Conversations(db),
     lastChanges: new LastChanges(repos),
     identity,
     // This server is the authorization server of its MCP (oauth/): one for every client, the CLI included
@@ -103,10 +108,14 @@ export function startServer(ctx: Context) {
     .then(() => ctx.history.catchUpAll())
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   ctx.tokenNotices.start();
+  forgetOldConversations(ctx);
   const api = createApi(ctx, OPERATIONS);
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
   const mcp = createMcp(ctx, api, OPERATIONS);
-  const web = createWeb(() => ctx.settings.displayName());
+  const web = createWeb(() => ctx.settings.displayName(), () => betaOnList(ctx));
+  // The files of the extensions installed with the server, for the web app's sandboxed frames (extensions/), while a
+  // server admin has them on (they are in beta)
+  const extensionFiles = createExtensionFiles(ctx.config, () => betaOn(ctx, "extensions"));
   const wellKnown = oauthWellKnown(ctx.config);
   return Bun.serve({
     hostname: ctx.config.host,
@@ -118,6 +127,7 @@ export function startServer(ctx: Context) {
       const path = new URL(req.url).pathname;
       if (path === "/v1" || path.startsWith("/v1/")) return api(req, server);
       if (path === MCP_PATH) return mcp.fetch(req, server);
+      if (isExtensionPath(path)) return extensionFiles(req);
       return mcp.wellKnown(req) ?? wellKnown(req) ?? web(req);
     },
   });

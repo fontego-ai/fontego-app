@@ -10,7 +10,9 @@ import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
 import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
 import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
+import { changedPaths } from "./extension.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
+import { refreshConversations } from "./conversations.ts";
 import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
 import type { WorkspaceTree } from "./tree.ts";
@@ -67,6 +69,7 @@ let keepScroll: number | null = null;
 export function closeWorkspace() {
   frame?.leftDraw?.abort();
   frame?.rightDraw?.abort();
+  frame?.explorer.close();
   frame = null;
 }
 
@@ -217,14 +220,11 @@ async function build(host: PageHost, w: WorkspaceInfo, signal: AbortSignal): Pro
     liveNotice: h("div", {}),
   };
   const first = context(host, f, { slug: w.slug, path: null, search: null, tab: "about", only: false });
-  f.explorer = explorer(first, host.navigate, host.errorPanel);
-  f.root.append(
-    header(host, w, members, f.notice),
-    f.liveNotice,
-    f.notice,
-    w.archivedAt ? archivedNotice(host, w, first.done) : "",
-    h("div", { class: "ws-split" }, f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel)),
-  );
+  const split = h("div", { class: "ws-split" });
+  // A view of an extension takes the whole width: the tabs on the right hide while it shows
+  f.explorer = explorer(first, host.navigate, host.errorPanel, (on) => split.classList.toggle("is-wide", on));
+  split.append(f.explorer.el, h("aside", { class: "ws-right", "aria-label": "About this workspace" }, f.tabs, f.panel));
+  f.root.append(header(host, w, members, f.notice), f.liveNotice, f.notice, w.archivedAt ? archivedNotice(host, w, first.done) : "", split);
   return f;
 }
 
@@ -237,12 +237,15 @@ function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceCon
     loc,
     serverAdmin: host.me().user.isAdmin,
     meEmail: host.me().user.email,
+    meId: host.me().user.id,
     href: (o) => {
       const path = "path" in o ? (o.path ?? null) : loc.path;
       const search = "search" in o ? (o.search ?? null) : "path" in o ? null : loc.search;
       const tab = o.tab ?? loc.tab;
       const only = "only" in o ? !!o.only : path === loc.path ? loc.only : false;
-      return workspaceHref({ slug: loc.slug, path, search, tab, only });
+      // The conversation open in its tab stays while the files change; another tab, or naming none, leaves it
+      const conversation = "conversation" in o ? (o.conversation ?? null) : tab === loc.tab ? (loc.conversation ?? null) : null;
+      return workspaceHref({ slug: loc.slug, path, search, tab, only, conversation });
     },
     done: (notice: Notice, o = {}) => void finish(host, f, notice, o),
     redraw: () => void f.explorer.update(c, new AbortController().signal).catch(() => {}),
@@ -299,8 +302,10 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
     host.main.appendChild(f.root);
   }
   const manage = w.role === "admin";
-  const tab: WorkspaceTab = route.tab === "settings" && !manage ? "about" : route.tab;
-  const loc: WorkspaceLocation = { slug: w.slug, path: route.path, search: route.search, tab, only: route.only };
+  // Settings is for its admins
+  const hidden = (t: WorkspaceTab) => t === "settings" && !manage;
+  const tab: WorkspaceTab = hidden(route.tab) ? "about" : route.tab;
+  const loc: WorkspaceLocation = { slug: w.slug, path: route.path, search: route.search, tab, only: route.only, conversation: route.conversation ?? null };
   const c = context(host, f, loc);
   f.ctx = c;
   // The others see this tab here (nobody is in an archived workspace), and its changes come in by themselves.
@@ -313,7 +318,7 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
 
   clear(f.tabs);
   for (const [k, label, ic] of TAB_LABELS) {
-    if (k === "settings" && !manage) continue;
+    if (hidden(k)) continue;
     f.tabs.appendChild(
       h(
         "a",
@@ -326,7 +331,7 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
   }
 
   const left = `${loc.path}|${loc.search}`;
-  const right = `${loc.tab}|${loc.only ? loc.path : ""}`;
+  const right = `${loc.tab}|${loc.only ? loc.path : ""}|${loc.conversation ?? ""}`;
   const redo = force;
   force = false;
   const jobs: Array<Promise<void>> = [];
@@ -397,6 +402,9 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const same = now ? sameDescription(now, f.w) : !!f.w.archivedAt;
     if (!same) return host.render();
   }
+  // A conversation here changed; or people did, or the connection came back (people: true), and names or what was
+  // missed may have: the Conversations tab, if it shows, takes it where it is
+  if (change.conversations?.has(f.w.slug) || change.people) void refreshConversations(f.ctx);
   if (!change.workspaces.has(f.w.slug) || !w || w.head === f.w.head) return;
   const work = new AbortController();
   // A navigation meanwhile draws the page anew: this stops
@@ -406,12 +414,15 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const tree = await host.getTree(w.slug, w.head, work.signal);
     // A newer change came in meanwhile: its own refresh draws it, never this older one after it
     if (frame !== f || work.signal.aborted || host.workspaces().find((x) => x.slug === w.slug)?.head !== w.head) return;
+    const before = f.w.head;
     f.w = w;
     f.tree = tree;
     const c = context(host, f, f.ctx.loc);
     f.ctx = c;
     const y = host.main.scrollTop;
     const news = await f.explorer.refresh(c, work.signal);
+    // A view of an extension reads what changed (all of it, when a commit in between didn't come)
+    f.explorer.changed(w.head, changedPaths(change.commits, w.slug, before, w.head));
     if (news) fileNotice(f, news, change.commits);
     if (await refreshPanel(c)) await drawRight(host, f, c);
     if (frame === f) host.main.scrollTop = y;

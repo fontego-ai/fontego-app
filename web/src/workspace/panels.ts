@@ -1,4 +1,5 @@
-// The tabs on the right of a workspace: About, Activity, Access, Security and Settings (for those who manage it).
+// The tabs on the right of a workspace: About, Activity, Conversations (conversations.ts), Access, Security and Settings
+// (for those who manage it).
 // Every form here calls the same route as the command in the line under it.
 
 import { WORKSPACE_ICONS, type WorkspaceIcon } from "../../../core/src/icons.ts";
@@ -12,6 +13,7 @@ import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedLi
 import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
 import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
+import { conversationsTab } from "./conversations.ts";
 import { fileCount } from "./explorer.ts";
 import { manages, type WorkspaceContext } from "./views.ts";
 
@@ -786,6 +788,7 @@ function tagEditor(current: string[], inUse: string[]): { row: HTMLElement; list
 export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]> = [
   ["about", "About", "overview"],
   ["activity", "Activity", "history"],
+  ["conversations", "Conversations", "agent"],
   ["access", "Access", "members"],
   ["security", "Security", "shield"],
   ["settings", "Settings", "settings"],
@@ -796,6 +799,8 @@ export async function panel(c: WorkspaceContext, d: PanelData, signal: AbortSign
   switch (c.loc.tab) {
     case "activity":
       return activity(c, d, signal, navigate);
+    case "conversations":
+      return conversationsTab(c, signal);
     case "access":
       return access(c, d, signal);
     case "security":

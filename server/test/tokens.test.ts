@@ -485,6 +485,7 @@ describe("a database from before", () => {
       expect(db.query("SELECT name FROM sqlite_master WHERE name = 'user_ids'").get()).toBeNull();
       expect(db.query("SELECT name, last FROM ids ORDER BY name").all()).toEqual([
         { name: "apps", last: 0 },
+        { name: "conversations", last: 0 },
         { name: "sessions", last: 5 },
         { name: "tokens", last: 9 },
         { name: "users", last: 7 },
