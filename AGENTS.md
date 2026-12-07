@@ -171,7 +171,20 @@ to set their password (`--token` also prints a token), the visible name to start
 change it, unless the config pins it) and the first workspace (`--workspace SLUG` with a source, below). Each option
 has its key in `[init]` of the config file, so one file describes a whole install (`fontego.example.toml`); options
 win. Running init again changes nothing that is there, but gives a new link while the admin has no password (only
-the hash of the old one is kept), and says the old one stopped working. A running server sees at once what another process changed in
+the hash of the old one is kept), and says the old one stopped working. **The first run at start** (Joel,
+2026-12-07, for the stores that install an app in one click with no terminal): every key of `[init]` but `token` has
+its variable (`INIT_VARIABLES` in `config.ts`: `FONTEGO_INIT_ADMIN`, `FONTEGO_INIT_WORKSPACE`,
+`FONTEGO_INIT_WORKSPACE_TEMPLATE`...; empty is unset), and `serve` does the first run before it listens when the
+config names an admin (`firstRunAtStart` in `install/init.ts`), only while the server waits for that admin (nobody
+has a password, and there is no account or only that admin's; `firstRunWould`, which doctor asks too, so a server in
+use never loses an invited admin's link to its log): what is there stays, the link it prints lasts an hour
+(`LINK_SECONDS_AT_START`, not init's day: a log is read by more people and kept longer) and each start makes a new
+one, which is also how to get one without a terminal; once the password is chosen it does nothing. It never makes a
+token (it would be in the log), leaves a server set up otherwise alone with a line saying why, and a plan that fails
+stops the server with the reason. `runInit` makes the link and the token last, so a workspace that fails spends
+neither. The link goes by mail too when there is SMTP (`mailSetupLink`, after listening, never held in the outbox).
+While nobody can sign in, `GET /instance` says why (`firstAdmin`: `missing` or `waiting`, `Users.firstAdmin`) and the
+sign-in page explains where the link is; doctor's `admin` and `first run` checks say the same. A running server sees at once what another process changed in
 the settings (SQLite's `data_version`). With `--json`, `fontego-server` errors come as the API's do.
 
 **A new workspace's files** (`workspaces/import.ts`): empty, `--template NAME` (`examples/` and the instance's
@@ -361,7 +374,9 @@ config-file key: `displayName` (`FONTEGO_DISPLAY_NAME`), `smtp.host`, `.port`, `
 `conversations.keepDays` (`FONTEGO_CONVERSATIONS_*`, `[conversations]`), `extensions.enabled`
 (`FONTEGO_EXTENSIONS_ENABLED`, `[extensions]`); the switches of the parts in beta and their settings are in the group
 `beta` (below). The SMTP password can be set, never read
-back; `FONTEGO_SMTP_PASSWORD_FILE` keeps it out of the database. A bad value in the config stops the server at start
+back; `FONTEGO_SMTP_PASSWORD_FILE` keeps it out of the database. One the config pins goes only to a host and port the
+config pins too (Joel, 2026-11-29; `smtp()` in `settings/settings.ts`), else no mail goes out and `problem` says what
+to pin, so no admin can point it at a server of theirs. A bad value in the config stops the server at start
 without printing it. Settings that need a restart (address, port, data folder, public URL, storage, identity, file
 policy, templates, backups) stay in `config.ts`.
 

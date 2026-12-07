@@ -11,6 +11,12 @@
 #   PUBLISHED=1 scripts/try-docker.sh
 #                                    the published image instead, as an install pulls it (compose.yaml alone;
 #                                    FONTEGO_VERSION=0.1.0 for one version)
+#   NO_TERMINAL=1 scripts/try-docker.sh
+#                                    as a platform that installs apps in one click, with no terminal in the container:
+#                                    the first run comes from FONTEGO_INIT_* as the server starts; the link to choose
+#                                    the password is read from its log (a restart gives a new one, the old one stops),
+#                                    the password is set at it as a browser would, and that browser session approves
+#                                    the CLI's device code. Never `docker compose exec`, until doctor at the end
 #
 # Nothing here touches another install: its own compose project, port, volume and CLI config, all thrown away.
 
@@ -28,6 +34,12 @@ URL="http://127.0.0.1:$PORT"
 # server keeps its 8740 (FONTEGO_PORT stays out, so doctor has to tell the two apart).
 export FONTEGO_BIND=127.0.0.1:$PORT FONTEGO_PUBLIC_URL=$URL
 unset FONTEGO_PORT
+# Without a terminal, the first run is in the variables compose.yaml passes in
+if [[ ${NO_TERMINAL:-} == 1 ]]; then
+  export FONTEGO_INIT_ADMIN=admin@example.org FONTEGO_INIT_WORKSPACE=notes FONTEGO_INIT_WORKSPACE_TEMPLATE=demo
+else
+  unset FONTEGO_INIT_ADMIN FONTEGO_INIT_WORKSPACE FONTEGO_INIT_WORKSPACE_TEMPLATE
+fi
 if [[ ${PUBLISHED:-} == 1 ]]; then
   FILES=(-f "$APP/compose.yaml")
   # The image an install pulls, removed at the end only if this run pulled it
@@ -74,27 +86,70 @@ else
   compose up -d --build --wait --quiet-pull >"$WORK/up.log" 2>&1 || { cat "$WORK/up.log"; fail "docker compose up"; }
 fi
 
-step "first run, without questions: the admin, the name, a workspace from the demo template, a token"
-compose exec -T server fontego-server init admin@example.org --admin-name Admin --display-name "Try Fontego" \
-  --workspace notes --template demo --token --json >"$WORK/init.json" || { cat "$WORK/init.json"; fail "init"; }
-TOKEN=$(json d.token <"$WORK/init.json")
-[[ $TOKEN == fontego_* ]] || fail "init gave no token"
-[[ $(json d.workspace.imported.files <"$WORK/init.json") -gt 0 ]] || fail "the workspace came in empty"
+# The links to choose the password the server printed in its log, oldest first
+links() { compose logs --no-color server | grep -oE "$URL/#/link/[A-Za-z0-9_-]+" || true; }
+# Waits for the server to answer again after a restart (its health check, as compose up --wait does)
+restarted() { compose restart server >/dev/null 2>&1 && compose up -d --wait --quiet-pull >/dev/null 2>&1; }
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 
-step "running it again changes nothing"
-compose exec -T server fontego-server init admin@example.org --workspace notes --template demo --json >"$WORK/again.json"
-[[ $(json d.admin.created <"$WORK/again.json") == false && $(json d.workspace.created <"$WORK/again.json") == false ]] || fail "init again"
+if [[ ${NO_TERMINAL:-} == 1 ]]; then
+  step "first run as the server started (FONTEGO_INIT_*): its log has the link to choose the password"
+  FIRST=$(links | tail -1)
+  [[ -n $FIRST ]] || { compose logs server; fail "no link in the server's log"; }
+  [[ $(curl -fsS "$URL/v1/instance" | json d.firstAdmin) == waiting ]] || fail "the instance doesn't say it waits for its admin"
 
-step "fontego signs in with the token and clones the workspace"
-fontego login "$URL" --token "$TOKEN" >/dev/null
-fontego clone notes "$WORK/notes" >/dev/null
-[[ -f $WORK/notes/AGENTS.md ]] || fail "the clone has no AGENTS.md"
+  step "a restart before the password prints a new link, and the old one stops working"
+  restarted || fail "restart"
+  LINK=$(links | tail -1)
+  [[ -n $LINK && $LINK != "$FIRST" ]] || fail "no new link after the restart"
+  [[ $(status "$URL/v1/links/${FIRST##*/}") == 404 ]] || fail "the first link still works"
+  [[ $(status "$URL/v1/links/${LINK##*/}") == 200 ]] || fail "the new link doesn't work"
+
+  step "the password is chosen at the link, as the browser does, which signs that browser in"
+  JAR=$WORK/browser.cookies
+  [[ $(status -c "$JAR" -X POST -H 'content-type: application/json' -d '{"password":"a long password to try it"}' "$URL/v1/links/${LINK##*/}") == 200 ]] ||
+    fail "setting the password at the link"
+  [[ -z $(curl -fsS "$URL/v1/instance" | json 'd.firstAdmin ?? ""') ]] || fail "the instance still says it waits for its admin"
+
+  step "fontego signs in with a device code, which that browser session approves"
+  fontego login "$URL" --device --json >"$WORK/login.json" 2>"$WORK/login.err" &
+  LOGIN=$!
+  for _ in $(seq 50); do grep -q user_code "$WORK/login.json" 2>/dev/null && break; sleep 0.2; done
+  CODE=$(head -1 "$WORK/login.json" | json d.user_code) || { cat "$WORK/login.json"; fail "no device code"; }
+  [[ $(status -b "$JAR" -X POST -H 'content-type: application/json' -H 'x-requested-with: fontego-web' -d '{"approve":true}' "$URL/v1/oauth/device/$CODE") == 200 ]] ||
+    fail "approving the device code"
+  wait "$LOGIN" || { cat "$WORK/login.json" "$WORK/login.err"; fail "fontego login"; }
+  fontego clone notes "$WORK/notes" >/dev/null
+  [[ -f $WORK/notes/AGENTS.md ]] || fail "the clone has no AGENTS.md"
+
+  step "once the password is chosen, a start prints no link"
+  BEFORE=$(links | wc -l)
+  restarted || fail "restart"
+  [[ $(links | wc -l) == "$BEFORE" ]] || fail "a link after the password was chosen"
+  compose logs --no-color server | grep -q "First run: done" || fail "the log doesn't say the first run is done"
+else
+  step "first run, without questions: the admin, the name, a workspace from the demo template, a token"
+  compose exec -T server fontego-server init admin@example.org --admin-name Admin --display-name "Try Fontego" \
+    --workspace notes --template demo --token --json >"$WORK/init.json" || { cat "$WORK/init.json"; fail "init"; }
+  TOKEN=$(json d.token <"$WORK/init.json")
+  [[ $TOKEN == fontego_* ]] || fail "init gave no token"
+  [[ $(json d.workspace.imported.files <"$WORK/init.json") -gt 0 ]] || fail "the workspace came in empty"
+
+  step "running it again changes nothing"
+  compose exec -T server fontego-server init admin@example.org --workspace notes --template demo --json >"$WORK/again.json"
+  [[ $(json d.admin.created <"$WORK/again.json") == false && $(json d.workspace.created <"$WORK/again.json") == false ]] || fail "init again"
+
+  step "fontego signs in with the token and clones the workspace"
+  fontego login "$URL" --token "$TOKEN" >/dev/null
+  fontego clone notes "$WORK/notes" >/dev/null
+  [[ -f $WORK/notes/AGENTS.md ]] || fail "the clone has no AGENTS.md"
+fi
 
 step "a change goes up and the server has it"
 echo "Written from the try-docker script." >"$WORK/notes/from-docker.md"
 (cd "$WORK/notes" && fontego sync >/dev/null)
 [[ $(fontego cat notes from-docker.md) == "Written from the try-docker script." ]] || fail "the change isn't on the server"
-[[ $(curl -fsS "$URL/v1/health" | json d.name) == "Try Fontego" ]] || fail "the visible name"
+[[ ${NO_TERMINAL:-} == 1 || $(curl -fsS "$URL/v1/health" | json d.name) == "Try Fontego" ]] || fail "the visible name"
 
 step "doctor: it works (what production still needs is listed), with the port inside the container not the machine's"
 compose exec -T server fontego-server doctor --json >"$WORK/doctor.json" || true
@@ -105,6 +160,9 @@ compose exec -T server fontego-server doctor --json >"$WORK/doctor.json" || true
 compose exec -T -e FONTEGO_PUBLIC_URL=http://127.0.0.1:1 server fontego-server doctor --json >"$WORK/apart.json" || true
 [[ $(json 'd.checks.find((c) => c.check === "public URL").hint' <"$WORK/apart.json") == *"FONTEGO_BIND=127.0.0.1:1,"* ]] ||
   { cat "$WORK/apart.json"; fail "doctor with a public URL Docker doesn't publish"; }
+if [[ ${NO_TERMINAL:-} == 1 ]]; then
+  [[ $(json 'd.checks.find((c) => c.check === "first run")?.status' <"$WORK/doctor.json") == ok ]] || fail "doctor doesn't say the first run is done"
+fi
 json 'd.checks.filter((c) => c.status !== "ok").map((c) => `        ${c.status}: ${c.check}: ${c.detail}`).join("\n")' <"$WORK/doctor.json"
 
 step "done: from an empty volume to a synced change"

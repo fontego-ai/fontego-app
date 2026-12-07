@@ -14,8 +14,14 @@ for linux/amd64 and linux/arm64. Every release has a `compose.yaml` that runs it
 ```sh
 mkdir fontego-server && cd fontego-server
 curl -fsSLO https://github.com/fontego-ai/fontego-app/releases/latest/download/compose.yaml
+echo "FONTEGO_INIT_ADMIN=you@example.org" > .env
 docker compose up -d --wait
+docker compose logs server
 ```
+
+With `FONTEGO_INIT_ADMIN`, the server makes that address its admin as it starts, and its log shows a link to choose
+the password, for an hour ([The first run](#the-first-run)): no terminal inside the container is needed. Without it,
+the server starts empty, and `fontego-server init` sets it up.
 
 `compose.yaml` runs the container locked down: it writes only to its data volume and to `/tmp`, holds no Linux
 capabilities, can't gain privileges, and has a ceiling of memory, CPU and processes, so whatever happens inside stays
@@ -29,6 +35,8 @@ These variables, in the environment or in a `.env` file next to `compose.yaml`, 
 | `FONTEGO_BIND` | `127.0.0.1:8740` | Where the port is published on the machine. Keep it on `127.0.0.1` and put a proxy with HTTPS in front |
 | `FONTEGO_PUBLIC_URL` | `http://localhost:8740` | The address people and their CLIs use, the one their browser opens; it goes in every link the server sends. Only the scheme, the host and maybe the port (`https://fontego.example.org`): Fontego is served at the root of its address, so the server doesn't start with a path, a query or a fragment |
 | `FONTEGO_PORT` | `8740` | The port inside the container. You don't need to change it: the machine's port is `FONTEGO_BIND`'s |
+| `FONTEGO_INIT_ADMIN` | none | The server admin's email, for [the first run](#the-first-run) as it starts |
+| `FONTEGO_INIT_WORKSPACE`, `FONTEGO_INIT_WORKSPACE_TEMPLATE` | none | A first workspace (its id) and the template it starts from, such as `demo`. The other [first-run variables](#as-it-starts-without-a-terminal) go in its `environment` section |
 | `FONTEGO_MEMORY` | `1g` | Memory limit; raise it for big workspaces |
 | `FONTEGO_CPUS` | `1.0` | CPU limit |
 | `COMPOSE_PROJECT_NAME` | the folder's name | Which install this is, below |
@@ -122,19 +130,82 @@ The data folder is created with mode 0700: only the server's user may enter it.
 
 ## The first run
 
-`fontego-server init` sets up a new instance without asking anything, so a script or an agent can install Fontego
-from start to finish:
+A new server needs its admin, and maybe a first workspace. It sets them up without asking anything, so a script, an
+agent, or a platform that installs apps in one click can install Fontego from start to finish:
+
+- **The server admin:** an email, with a link to choose a password.
+- **The visible name** of the web app. An admin can change it later.
+- **The first workspace**, with the admin as its admin. It starts empty, or filled from a template, a folder or `.zip`
+  on the server's machine, or a Git repository.
+- **A token** for scripts and CI, only from `fontego-server init --token`.
+
+Two ways do it, the same way: the server itself as it starts, from variables, with no terminal; or
+`fontego-server init` in a terminal. Until someone has chosen a password, the web app's sign-in page says the server
+waits for its first admin, and where the link is.
+
+### As it starts, without a terminal
+
+Name the admin, and maybe a first workspace, in the server's environment (in Docker, the `.env` next to
+`compose.yaml`), then start it:
+
+```sh
+FONTEGO_INIT_ADMIN=you@example.org
+FONTEGO_INIT_WORKSPACE=notes
+FONTEGO_INIT_WORKSPACE_TEMPLATE=demo
+```
+
+The link to choose the password is in the server's log: `docker compose logs server`, or the log your platform shows.
+With mail set up, it goes to the admin's address too. How it behaves:
+
+- **Only while the server waits for that admin,** that is, while nobody has chosen a password yet and it has no
+  account, or only that admin's. Each start then does the whole first run: what is already there stays, and what
+  failed before is tried again.
+- **Each of those starts prints a new link,** which works once, for an hour, and the link before stops working. A log
+  is kept longer, and read by more people, than a terminal. To get a new one, start the server again
+  (`docker compose restart server`): the last link in the log is the one that works.
+- **Once the password is chosen, it does nothing more:** no link, and a workspace deleted later doesn't come back. The
+  variable can stay or go; `fontego-server doctor` says it is done.
+- **It never makes a token,** which would be printed in the log: make one in the web app (Your account) or with
+  `fontego account tokens create`.
+- **A server in use, or set up with another admin,** isn't touched, not even for an admin invited there who hasn't
+  accepted yet: the log and `doctor` say so, and what to do instead.
+- **A first run that can't be done** (a template that isn't there, a Git repository out of reach) stops the server,
+  with the reason in its log, as a wrong setting does. Once it is fixed, the next start does it.
+
+Every key of `[init]` in the config file but the token has a variable, which wins over the key:
+
+| Variable | `[init]` key | `init` option |
+|---|---|---|
+| `FONTEGO_INIT_ADMIN` | `admin` | `EMAIL` |
+| `FONTEGO_INIT_ADMIN_NAME` | `adminName` | `--admin-name` |
+| `FONTEGO_INIT_DISPLAY_NAME` | `displayName` | `--display-name` |
+| `FONTEGO_INIT_WORKSPACE` | `slug` in `[init.workspace]` | `--workspace` |
+| `FONTEGO_INIT_WORKSPACE_NAME` | `name` | `--workspace-name` |
+| `FONTEGO_INIT_WORKSPACE_DESCRIPTION` | `description` | `--workspace-description` |
+| `FONTEGO_INIT_WORKSPACE_CATEGORY` | `category` | `--workspace-category` |
+| `FONTEGO_INIT_WORKSPACE_ICON` | `icon` | `--workspace-icon` |
+| `FONTEGO_INIT_WORKSPACE_TAGS` | `tags` (split by commas) | `--workspace-tags` |
+| `FONTEGO_INIT_WORKSPACE_TEMPLATE` | `template` | `--template` |
+| `FONTEGO_INIT_WORKSPACE_FROM` | `from` | `--from` |
+| `FONTEGO_INIT_WORKSPACE_GIT` | `git` | `--git` |
+| `FONTEGO_INIT_WORKSPACE_BRANCH` | `branch` | `--branch` |
+| `FONTEGO_INIT_WORKSPACE_HISTORY` | `history` (`true` or `false`) | `--no-history` |
+
+An empty variable counts as unset, so `compose.yaml` passes each one through as it is.
+
+### With `fontego-server init`
 
 ```sh
 fontego-server init you@example.org --display-name "Our team" --workspace notes --template demo --token
 ```
 
-- **The server admin:** the email given, with a link to choose a password, which `init` prints.
+- **The server admin:** the email given, with a link to choose a password, which `init` prints (it works for a day),
+  and mails when the server has mail.
 - **A token** for scripts and CI, with `--token`, printed once: every workspace of the admin, reading and writing, for
   90 days. It can't administer anything: to do that from a terminal, sign in with `fontego login`, which works on a
   server too (it shows a code to type in your browser).
-- **The visible name** of the web app, with `--display-name`. An admin can change it later.
-- **The first workspace**, with `--workspace SLUG`, and the admin as its admin. It starts empty, or filled from:
+- **The visible name** of the web app, with `--display-name`.
+- **The first workspace**, with `--workspace SLUG`. It starts empty, or filled from:
   - `--template NAME`: a template. `fontego-server templates` lists them; the server ships the ones in `examples/`,
     and the config's `templatesDir` adds your own, one folder each.
   - `--from PATH`: a folder or a `.zip` on the server's machine. In Docker, mount it first (the `/import` volume in
@@ -145,9 +216,10 @@ fontego-server init you@example.org --display-name "Our team" --workspace notes 
   `--workspace-name`, `--workspace-description`, `--workspace-category`, `--workspace-icon` and `--workspace-tags`
   describe it; the icon and the tags, left out, are the template's ([Templates](/admin/templates/)).
 
-Each option has its key in the `[init]` table of the config file, so one file can describe a whole install; options on
-the command line win. Running `init` again changes nothing that is already there, with one exception: while the admin
-has no password, it prints a new link to choose one, and the link printed before stops working (`init` says so).
+Each option has its key in the `[init]` table of the config file, and its variable above, so one file (or the variables
+alone) can describe a whole install; options on the command line win. Running `init` again changes nothing that is
+already there, with one exception: while the admin has no password, it prints a new link to choose one, and the link
+printed before stops working (`init` says so).
 
 Every file brought in goes through the checks of any write (secrets, size, rejected paths) and the ignore rules the
 source carries (its `.fontegoignore` files). What is left out is listed. A failed import leaves no workspace behind.
@@ -167,7 +239,8 @@ which to change when they don't agree.
 
 ## Then
 
-- Sign in at the link `init` printed, or with the CLI: `fontego login <public URL>`.
+- Choose your password at the link the server's log or `init` printed, then sign in with the CLI too:
+  `fontego login <public URL>`.
 - Invite people: [People and accounts](/admin/people/).
 - Before others use it: [Production](/self-hosting/production/).
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the server's image as it will be published, from the outside, before anything goes to a registry. It starts
 # the image with an empty volume, waits for its health check, runs the first run without questions (an admin, a
-# workspace from the demo template, a token) and asks doctor. Given the fontego command's image too, it uses that one
+# workspace from the demo template, a token) and asks doctor; and, in another container, the first run as the server
+# starts (FONTEGO_INIT_ADMIN), with the link in its log. Given the fontego command's image too, it uses that one
 # as a CI job would: as the calling user, with FONTEGO_URL and FONTEGO_TOKEN, it clones the workspace, sends a change
 # and reads it back from the server. Everything it starts is removed at the end.
 #
@@ -30,7 +31,7 @@ cleanup() {
     echo "--- the server's log" >&2
     docker logs --tail 50 "$NAME" >&2 2>&1 || true
   fi
-  docker rm -f -v "$NAME" >/dev/null 2>&1 || true
+  docker rm -f -v "$NAME" "$NAME-start" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit $code
 }
@@ -60,6 +61,18 @@ TOKEN=$(jq -r .token "$WORK/init.json")
 step "doctor: it works"
 docker exec "$NAME" fontego-server doctor --json >"$WORK/doctor.json" || true
 jq -e .ok "$WORK/doctor.json" >/dev/null || { docker exec "$NAME" fontego-server doctor; fail "doctor"; }
+
+step "the first run as it starts, without a terminal: FONTEGO_INIT_ADMIN, and the link in its log"
+docker run -d --name "$NAME-start" -e FONTEGO_PUBLIC_URL="$URL" -e FONTEGO_INIT_ADMIN=admin@example.org \
+  -e FONTEGO_INIT_WORKSPACE=notes -e FONTEGO_INIT_WORKSPACE_TEMPLATE=demo "$SERVER_IMAGE" >/dev/null
+for _ in $(seq 120); do
+  docker logs "$NAME-start" 2>&1 | grep -q "listening on" && break
+  [[ $(docker inspect -f '{{.State.Running}}' "$NAME-start") == true ]] || { docker logs "$NAME-start"; fail "the server stopped"; }
+  sleep 0.5
+done
+docker logs "$NAME-start" 2>&1 | grep -qE "$URL/#/link/[A-Za-z0-9_-]+" || { docker logs "$NAME-start"; fail "no link in the log"; }
+docker logs "$NAME-start" 2>&1 | grep -q "Workspace notes created" || { docker logs "$NAME-start"; fail "no workspace"; }
+docker rm -f -v "$NAME-start" >/dev/null
 
 if [[ -n $CLI_IMAGE ]]; then
   # As the calling user, who owns the mounted folder and isn't the image's user, like a CI job.
