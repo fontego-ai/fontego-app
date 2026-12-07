@@ -4,6 +4,14 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
+## Unreleased
+
+### Agents
+
+- **In the official MCP Registry,** as `ai.fontego/fontego`: any Fontego's MCP, at `https://{host}/mcp` with the host
+  each person gives, so clients that read the registry find it. Each release publishes its version there, signed by
+  fontego.ai's DNS record (job `registry` of the release workflow).
+
 ## 0.3.0
 
 A server that sets itself up as it starts, so the platforms that install an app in one click can install Fontego

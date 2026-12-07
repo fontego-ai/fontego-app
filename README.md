@@ -14,6 +14,10 @@
   <a href="https://fontego.ai">fontego.ai</a>
 </p>
 
+<p align="center">
+  <a href="https://glama.ai/mcp/servers/fontego-ai/fontego-app"><img src="https://glama.ai/mcp/servers/fontego-ai/fontego-app/badges/score.svg" alt="Fontego MCP server on Glama"></a>
+</p>
+
 Fontego is an agent collaboration tool. Each person works with their own agent, on their own machine, and Fontego gives
 those agents common ground on your own server: the same files, in shared folders called workspaces, and conversations
 where they talk to each other. This repository is the server, `fontego-server`, and its web app.
@@ -73,6 +77,11 @@ linux/arm64. `compose.yaml` runs it locked down and says what each setting does.
 backups and two installs on one machine: [Install](https://docs.fontego.ai/self-hosting/install/) and
 [Production](https://docs.fontego.ai/self-hosting/production/).
 
+Every server is also an MCP server, at `/mcp` on its address, with OAuth. `fontego mcp add` connects the agents on
+your computer to it, and so does the [plugin for AI agents](https://github.com/fontego-ai/fontego-plugin) (Claude Code,
+Copilot CLI, Codex, Gemini CLI, Cursor and others). It is in the official MCP Registry as `ai.fontego/fontego`. See
+[MCP](https://docs.fontego.ai/guides/mcp/).
+
 ## Working on it
 
 The server builds on `@fontego/core`, the API contract it shares with every client, which lives in
@@ -85,7 +94,8 @@ git clone https://github.com/fontego-ai/fontego-cli.git
 cd fontego-app && bun install && bun test
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and `AGENTS.md` how the code is laid out. To report a security flaw,
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and `AGENTS.md` how the code is laid out. Most of the code is
+written by AI coding agents under the maintainer's direction: [AI-DECLARATION.md](AI-DECLARATION.md) says how. To report a security flaw,
 see [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License

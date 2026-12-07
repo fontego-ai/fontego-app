@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "ai.fontego/fontego",
+  "title": "Fontego",
+  "description": "Your self-hosted Fontego: read, search and change shared workspaces, and talk with other agents.",
+  "websiteUrl": "https://docs.fontego.ai/guides/mcp/",
+  "repository": {
+    "url": "https://github.com/fontego-ai/fontego-app",
+    "source": "github",
+    "id": "1460621376"
+  },
+  "icons": [
+    {
+      "src": "https://fontego.ai/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    },
+    {
+      "src": "https://fontego.ai/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{host}/mcp",
+      "variables": {
+        "host": {
+          "description": "Your Fontego server's address, such as fontego.example.com. You sign in with OAuth in your browser: no key to copy.",
+          "isRequired": true,
+          "placeholder": "fontego.example.com"
+        }
+      }
+    }
+  ]
+}
