@@ -12,6 +12,11 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   each person gives, so clients that read the registry find it. Each release publishes its version there, signed by
   fontego.ai's DNS record (job `registry` of the release workflow).
 
+### Fixes
+
+- `doctor` and the server's log, once the first admin has chosen a password, say that `admin` in `[init]` can go too,
+  not only `FONTEGO_INIT_ADMIN`.
+
 ## 0.3.0
 
 A server that sets itself up as it starts, so the platforms that install an app in one click can install Fontego

@@ -218,7 +218,7 @@ export async function runDoctor(
       // What the first run at start would do, without doing it
       const would = firstRunWould(ctx.users, named);
       if (would !== "run" && would.status === "done") {
-        add("first run", "ok", `done: ${named} chose a password, so the server does nothing more for FONTEGO_INIT_ADMIN, which can go`);
+        add("first run", "ok", `done: ${named} chose a password, so the first run has nothing more to do: FONTEGO_INIT_ADMIN, or admin in [init], can go`);
       } else if (would !== "run" && would.status === "skipped") {
         add("first run", "warn", `FONTEGO_INIT_ADMIN (or admin in [init]) names ${named}, but the server does nothing with it: ${would.reason}`, would.hint);
       }
