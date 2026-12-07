@@ -8,6 +8,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { BETA_FEATURES, betaTurnOn, type BetaFeature } from "../../core/src/beta.ts";
 import { BUILTINS } from "../../../fontego-cli/cli/src/builtins.ts";
 import { usageLine, type Usage, type UsageArg, type UsageFlag } from "../../../fontego-cli/cli/src/args.ts";
 import { SKILL } from "../../../fontego-cli/cli/src/commands/setup.ts";
@@ -59,7 +60,7 @@ export function commands(): DocCommand[] {
     return i === -1 ? GROUP_ORDER.length : i;
   };
   return [
-    ...BUILTINS.map((b): DocCommand => ({ name: b.name, aliases: b.aliases, summary: b.summary, group: b.group, admin: b.admin, args: b.args, flags: b.flags, builtin: true })),
+    ...BUILTINS.map((b): DocCommand => ({ name: b.name, aliases: b.aliases, summary: b.summary, group: b.group, admin: b.admin, args: b.args, flags: b.flags, beta: b.beta, builtin: true })),
     ...[...declared].sort((a, b) => order(a) - order(b)).map((c): DocCommand => ({ ...c, builtin: false })),
   ];
 }
@@ -81,8 +82,15 @@ function flagName(f: UsageFlag): string {
   return `${f.short ? `-${f.short}, ` : ""}--${f.name}${value}`;
 }
 
+/** What a command or a route of a part in beta says under its summary (its heading stays, so links to it hold) */
+function betaNote(feature: string | undefined): string[] {
+  if (!feature || !Object.hasOwn(BETA_FEATURES, feature)) return [];
+  const f = feature as BetaFeature;
+  return [`**In beta** (${BETA_FEATURES[f].name}): off until a server admin turns it on, ${code(betaTurnOn(f))} ([Parts in beta](/self-hosting/configuration/#parts-in-beta)).`, ""];
+}
+
 function commandSection(c: DocCommand): string[] {
-  const out = [`### fontego ${c.name}`, "", sentence(text(c.summary)), "", "```sh", usageLine(c), "```", ""];
+  const out = [`### fontego ${c.name}`, "", sentence(text(c.summary)), "", ...betaNote(c.beta), "```sh", usageLine(c), "```", ""];
   if (c.aliases?.length) out.push(`Also: ${c.aliases.map((a) => code(`fontego ${a}`)).join(", ")}.`, "");
   if (c.args?.length) {
     out.push("| Argument | |", "|---|---|");
@@ -172,7 +180,8 @@ function cliOf(r: Operation): string {
 
 function routeSection(r: Operation, schemas: { query?: unknown; body?: unknown }): string[] {
   const route = `${r.method} ${apiPath(r)}`;
-  const out = [`### ${route}`, "", sentence(text(r.summary)), "", `- **Who:** ${describeAccess(r.access)}`, `- **CLI:** ${cliOf(r)}`, ""];
+  const beta = "command" in r.cli ? r.cli.command.beta : undefined;
+  const out = [`### ${route}`, "", sentence(text(r.summary)), "", ...betaNote(beta), `- **Who:** ${describeAccess(r.access)}`, `- **CLI:** ${cliOf(r)}`, ""];
   if (schemas.query) out.push(...fields("Query", schemas.query as JsonSchema));
   if (schemas.body) out.push(...fields("Body (JSON)", schemas.body as JsonSchema));
   return out;

@@ -1,6 +1,6 @@
 ---
-title: Extensions
-description: Add views to the web app — another way to see a workspace's files — that run in the browser, sandboxed, and read only what the person looking may read.
+title: Extensions (beta)
+description: In beta. Add views to the web app — another way to see a workspace's files — that run in the browser, sandboxed, and read only what the person looking may read.
 ---
 
 An extension adds **views** to a workspace in the web app. Today a view is one more way to see a workspace's files,
@@ -14,6 +14,14 @@ server, in its config, and everyone on your instance can choose their views.
   what that person may read, and nothing they may not. It has no way to write to a workspace.
 - **The server never runs extension code.** It reads each extension's manifest and serves its files, as it serves
   the web app's.
+
+Extensions are **in beta**: they work, but the manifest and the bridge may still change before they settle, and their
+views are marked "(beta)" in the web app. A new server has them off: until a server admin turns them on, none is
+offered nor served, whatever `extensionsDir` holds.
+
+```sh
+fontego admin settings set extensions.enabled true   # or Admin › Settings › Beta; FONTEGO_EXTENSIONS_ENABLED=true pins it
+```
 
 ## Install one
 
@@ -51,8 +59,8 @@ In Docker, mount the folder read-only and set the variable, in `compose.yaml`:
 Check what the server found, and what is wrong with any of them:
 
 ```sh
-fontego extensions            # each one, its version and views, and its problem if it has one
-fontego-server doctor         # names every extension with a problem
+fontego extensions            # each one, its version and views, and its problem if it has one; or that they are off
+fontego-server doctor         # names every extension with a problem, and says when they are off
 ```
 
 An extension with a problem (a manifest that isn't valid, an id that isn't its folder's name, a page that isn't

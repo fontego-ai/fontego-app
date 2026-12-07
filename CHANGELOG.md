@@ -6,9 +6,16 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ## Unreleased
 
+### Parts in beta
+
+- **Some parts come out in beta:** they work, but may still change before they settle. Each is marked "(beta)"
+  wherever it shows (the web app, `fontego help`, the MCP's tools, the docs), and a new server has it off, showing
+  nothing of it, until a server admin turns it on: under Beta in Admin › Settings, or `fontego admin settings set`.
+  In this version, extensions (`extensions.enabled`). The guide: Self-hosting › Configuration, "Parts in beta".
+
 ### Extensions
 
-- **Views that extensions add to a workspace.** An instance installs extensions with the server, one folder each in
+- **Views that extensions add to a workspace (beta).** An instance installs extensions with the server, one folder each in
   the config's `extensionsDir` (`FONTEGO_EXTENSIONS_DIR`), each with its `fontego-extension.json`. A view is one more
   way to see a workspace's files, after Grid and Tree, as wide as the workspace; a file it opens shows as always, with
   the way back. It runs in the browser of whoever looks, in a sandboxed frame with an origin of its own, and reads the
@@ -16,7 +23,8 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   work in that browser), so it sees what that person may read and writes nothing. The server never runs extension
   code: it serves their files at `/x/<id>/`, under a policy that keeps them in their sandbox. `fontego extensions`
   (`GET /v1/extensions`) lists them, `fontego-server doctor` names one with a problem, and `filesView` takes a view as
-  `EXTENSION.VIEW` (`fontego preferences set filesView sourcecodemap.files`). The guide: Self-hosting › Extensions.
+  `EXTENSION.VIEW` (`fontego preferences set filesView sourcecodemap.files`). In beta: off until a server admin turns
+  them on (`extensions.enabled`); while off, none is offered nor served. The guide: Self-hosting › Extensions.
 
 ### Agents
 
