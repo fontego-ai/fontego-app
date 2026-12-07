@@ -8,10 +8,10 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ### One-click installs
 
-- **The guide One-click installs:** Fontego from the app stores of Umbrel, Runtipi and Portainer, on its way to
-  Unraid, TrueNAS, CasaOS, Cosmos, Dokploy and Easypanel, and on Render. Each store's template was tried from an empty install to a
-  synced workspace (Render's not yet on a paid instance). They live in `fontego-ai/app-stores`, which moves them to
-  each release.
+- **The guide One-click installs:** Fontego from the app stores of TrueNAS, Umbrel, Runtipi and Portainer, on its way
+  to Unraid, CasaOS, Cosmos, Dokploy and Easypanel, and on Render. Each store's template was tried from an empty
+  install to a synced workspace (Render's not yet on a paid instance). They live in `fontego-ai/app-stores`, which
+  moves them to each release.
 - **Deploy to Render,** from the button in the README and the guides: `render.yaml` runs the published image as one
   web service with its data on a disk (which needs a paid instance type), and asks only for the admin's email.
 - **The public URL from the platform:** without `FONTEGO_PUBLIC_URL` (or `publicUrl`), the server takes the address

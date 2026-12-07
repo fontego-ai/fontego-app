@@ -14,8 +14,8 @@ release.
 | [Umbrel](#umbrel) | a community app store | umbrelOS 2.0.2 |
 | [Runtipi](#runtipi) | an app store | Runtipi 4.12.0 |
 | [Portainer](#portainer) | App Templates | Portainer CE 2.45.3 |
+| [TrueNAS](#truenas) | the community train | TrueNAS's app tests |
 | [Unraid](#unraid) | Community Applications, soon | Unraid's own template code |
-| [TrueNAS](#truenas) | the community train, in review | TrueNAS's app tests |
 | [CasaOS and ZimaOS](#casaos-and-zimaos) | the official app store, in review | CasaOS 0.4.15, ZimaOS 1.8.1 |
 | [Cosmos](#cosmos) | the official market, in review | Cosmos 0.24.1 |
 | [Dokploy](#dokploy) | its templates, in review | Dokploy, December 2026 |
@@ -106,6 +106,18 @@ data folder there: keep the host's logins for yourself.
 The stack is Fontego's `compose.yaml` with one version of the image. Mail settings go in the stack's environment
 variables (`FONTEGO_SMTP_HOST` and the rest), or later in the web app.
 
+## TrueNAS
+
+1. **Apps › Discover Apps**, search for Fontego (community train), **Install**.
+2. Set the public URL (such as `http://truenas.local:30656`, or your `https://` address) and the admin's email. A first
+   workspace and mail go in **Additional Environment Variables** (`FONTEGO_INIT_WORKSPACE`, `FONTEGO_SMTP_HOST` and the
+   rest); mail can also be set later in the web app.
+3. Keep the port (30656) and the storage (an ixVolume, or a host path with Automatic Permissions), and **Install**.
+4. When it's running, the app's **Workloads › View Logs**: open the link to choose the password.
+
+The server runs as TrueNAS's apps user (568), with its data folder closed to it (0700), a read-only root filesystem
+and no Linux capabilities. TrueNAS offers each new release as an update of the app.
+
 ## Unraid
 
 Fontego's template is on its way to Community Applications. Once it's listed:
@@ -117,16 +129,6 @@ Fontego's template is on its way to Community Applications. Once it's listed:
 Unraid keeps the data in `/mnt/user/appdata/fontego`, owned by `nobody:users`, the user the container runs as, with a
 read-only root filesystem, no Linux capabilities, and at most 1 GB of memory and one CPU (raise `--memory`,
 `--memory-swap` and `--cpus` in Extra Parameters for big workspaces).
-
-## TrueNAS
-
-Fontego is in review for TrueNAS's community train. Once it's there:
-
-1. **Apps › Discover Apps**, search for Fontego, **Install**.
-2. Set the public URL (such as `http://truenas.local:30656`, or your `https://` address) and the admin's email;
-   optionally a first workspace and mail.
-3. Keep the port (30656) and the storage (an ixVolume, or a host path with Automatic Permissions), and **Install**.
-4. When it's running, the app's **Workloads › View Logs**: open the link to choose the password.
 
 ## CasaOS and ZimaOS
 
