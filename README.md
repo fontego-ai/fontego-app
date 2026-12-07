@@ -94,7 +94,8 @@ git clone https://github.com/fontego-ai/fontego-cli.git
 cd fontego-app && bun install && bun test
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and `AGENTS.md` how the code is laid out. To report a security flaw,
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and `AGENTS.md` how the code is laid out. Most of the code is
+written by AI coding agents under the maintainer's direction: [AI-DECLARATION.md](AI-DECLARATION.md) says how. To report a security flaw,
 see [SECURITY.md](SECURITY.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
