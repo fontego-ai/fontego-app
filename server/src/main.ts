@@ -5,7 +5,7 @@ import { CreateTokenBody, ROLES, TagList, type Role } from "@fontego/core";
 import { loadConfig, VERSION } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
-import { initText, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
+import { firstRunAtStart, firstRunText, initText, mailSetupLink, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
 import { buildContext, startServer } from "./server.ts";
 import { createWorkspace, sourceFrom } from "./workspaces/import.ts";
 import { listTemplates, templateInfo } from "./workspaces/templates.ts";
@@ -14,10 +14,14 @@ const HELP = `fontego-server ${VERSION}
 
 Usage: fontego-server <command> [options]
 
-  serve                                   Run the server (FONTEGO_HOST, FONTEGO_PORT, FONTEGO_DATA_DIR, FONTEGO_CONFIG)
+  serve                                   Run the server (FONTEGO_HOST, FONTEGO_PORT, FONTEGO_DATA_DIR, FONTEGO_CONFIG).
+                                          With FONTEGO_INIT_ADMIN (or admin in [init]) it does the first run as it
+                                          starts, as init does, while that admin hasn't chosen a password: the link to
+                                          choose it goes to its log (for an hour, until the next start), and by mail
   init EMAIL [options]                    First run, without questions: the server admin and a link to set their
                                           password, the visible name and the first workspace. Each option can go in
-                                          [init] of the config file instead; running it again changes nothing that is there
+                                          [init] of the config file or a FONTEGO_INIT_* variable instead; running it
+                                          again changes nothing that is there
       --admin-name NAME                   The admin's name
       --display-name NAME                 The name the web app shows (an admin can change it later)
       --token                             Also a token for scripts, shown once: every workspace of the admin, reading
@@ -120,11 +124,22 @@ async function main() {
   const ctx = buildContext(config);
 
   if (cmd === "serve") {
+    // The first run, when the config names the admin (FONTEGO_INIT_ADMIN): before listening, so a plan that can't be
+    // done stops the server with the reason, and the link is in the log before anyone can reach the server.
+    const first = await firstRunAtStart(ctx);
+    const said = firstRunText(first);
+    if (said) console.log(said);
     const server = startServer(ctx);
     console.log(`fontego-server ${VERSION} listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
-    if (ctx.users.count() === 0) console.log("No users yet. Create the admin with: fontego-server init EMAIL");
+    if (ctx.users.count() === 0) console.log("No users yet. Name the admin with FONTEGO_INIT_ADMIN=EMAIL and start the server again, or run: fontego-server init EMAIL");
+    else if (first.status === "off" && !ctx.users.anyPassword()) console.log("Nobody has chosen a password yet. A new link for the admin: fontego-server admin-link EMAIL");
     const problem = ctx.settings.mail.problem();
     if (problem) console.warn(`Mail: ${problem}. Until then, messages wait in fontego admin mail outbox.`);
+    // The link by mail too, once the server listens: a slow mail server never holds the start back
+    if (first.status === "ran") {
+      const sent = await mailSetupLink(ctx, first.report, true);
+      if (sent) console.log(sent.status === "sent" ? `First run: the link went to ${first.report.admin.email} by mail too.` : `First run: the link couldn't go by mail (${sent.reason}); it is only in this log.`);
+    }
     return;
   }
 
@@ -147,6 +162,8 @@ async function main() {
         : undefined,
     };
     const report = await runInit(ctx, mergePlans(options, planFromConfig(config.init)));
+    const mail = await mailSetupLink(ctx, report, false);
+    if (mail) report.mail = mail;
     return out(report, initText(report));
   }
 

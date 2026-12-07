@@ -45,6 +45,37 @@ export function invitationMail(o: { instance: string; url: string; to: string; l
   };
 }
 
+/**
+ * To the first admin, when the server's first run made them one and the server has mail: the same link it printed.
+ * `atStart`: made by the server when it started, which makes a new one at every start until they choose a password.
+ */
+export function firstAdminMail(o: { instance: string; url: string; to: string; link: string; expiresAt: string; atStart: boolean }): Message {
+  const url = o.url.replace(/\/+$/, "");
+  return {
+    kind: "first-admin",
+    to: o.to,
+    link: o.link,
+    subject: `Your ${o.instance} is ready: choose your password`,
+    text: [
+      `You are the admin of ${o.instance}, at ${url}.`,
+      "",
+      `Choose your password here. The link works once, until ${when(o.expiresAt)}:`,
+      o.link,
+      "",
+      o.atStart
+        ? "Each time the server starts before you choose it, it makes a new link, prints it in its log and sends it again: only the newest one works."
+        : "The server printed the same link where it was set up. Only the newest link works.",
+      "",
+      "Then work with it from your computer (npm i -g fontego, then fontego login " + url + "), or from claude.ai,",
+      `Claude Desktop or another app, with a custom connector at ${mcpResource({ publicUrl: o.url })}.`,
+      "",
+      "If you weren't expecting this, you can ignore it.",
+      "",
+      `— ${o.instance}`,
+    ].join("\n"),
+  };
+}
+
 export function resetMail(o: { instance: string; to: string; link: string; expiresAt: string }): Message {
   return {
     kind: "password-reset",

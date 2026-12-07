@@ -19,6 +19,7 @@ import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
 import { buildContext } from "../server.ts";
+import { firstRunWould, planFromConfig } from "./init.ts";
 import { readTemplates, TEMPLATE_MANIFEST } from "../workspaces/templates.ts";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -182,12 +183,46 @@ export async function runDoctor(
 
     add("database", "ok", `gate.db at schema version ${schemaVersion(ctx.db)} of ${SCHEMA_VERSION}`);
 
-    // The admin
+    // The admin, and the first run the config asks the server to do when it starts (FONTEGO_INIT_ADMIN)
     const admins = ctx.users.list().filter((u) => u.is_admin && !u.disabled);
-    if (!admins.length) add("admin", "fail", "no server admin yet", "fontego-server init EMAIL");
-    else if (!admins.some((a) => ctx!.users.byEmail(a.email)?.password_hash)) {
-      add("admin", "warn", `${admins.map((a) => a.email).join(", ")}: no password set yet`, `Open the link init printed, or get a new one: fontego-server admin-link ${admins[0]!.email}`);
+    let named: string | null = null;
+    try {
+      named = planFromConfig(config.init).admin?.trim() || null;
+    } catch (e) {
+      add("first run", "fail", (e as Error).message, "Fix [init] in the config file: the server stops at start while it is wrong.");
+    }
+    // Whether starting the server again does the first run (and prints a new link)
+    const startDoesIt = !!named && firstRunWould(ctx.users, named) === "run";
+    const restart = inContainer(config) ? "restart the container (docker compose restart server)" : "start the server again";
+    if (!admins.length) {
+      add(
+        "admin",
+        "fail",
+        "no server admin yet",
+        startDoesIt
+          ? `The server makes ${named} its admin when it starts (FONTEGO_INIT_ADMIN): ${restart}, and see what it says in its log.`
+          : "Name one: set FONTEGO_INIT_ADMIN=EMAIL and start the server again, or run fontego-server init EMAIL.",
+      );
+    } else if (!admins.some((a) => ctx!.users.byEmail(a.email)?.password_hash)) {
+      const waiting = startDoesIt ? named : null;
+      add(
+        "admin",
+        "warn",
+        `${admins.map((a) => a.email).join(", ")}: no password set yet`,
+        waiting
+          ? `Open the link the server printed in its log when it started (${inContainer(config) ? "docker compose logs server, or the platform's log" : "journalctl, when it runs under systemd"}), which also went by mail if it has mail. It works for an hour: for a new one, ${restart}, or fontego-server admin-link ${waiting}.`
+          : `Open the link init printed, or get a new one: fontego-server admin-link ${admins[0]!.email}`,
+      );
     } else add("admin", "ok", `${admins.length} server admin(s), ${ctx.users.count()} account(s)`);
+    if (named) {
+      // What the first run at start would do, without doing it
+      const would = firstRunWould(ctx.users, named);
+      if (would !== "run" && would.status === "done") {
+        add("first run", "ok", `done: ${named} chose a password, so the server does nothing more for FONTEGO_INIT_ADMIN, which can go`);
+      } else if (would !== "run" && would.status === "skipped") {
+        add("first run", "warn", `FONTEGO_INIT_ADMIN (or admin in [init]) names ${named}, but the server does nothing with it: ${would.reason}`, would.hint);
+      }
+    }
 
     // Storage: every workspace has its repository.
     const missing: string[] = [];

@@ -29,10 +29,13 @@ export const invitationWaiting = (userId: string, at: string) =>
 export class Links {
   constructor(private readonly db: Database) {}
 
-  /** A new link. Earlier links of that person that weren't used stop working: only the newest one counts. */
-  create(userId: number, purpose: LinkPurpose, createdBy?: number): { token: string; expiresAt: string } {
+  /**
+   * A new link. Earlier links of that person that weren't used stop working: only the newest one counts. `seconds`
+   * shortens it, for a link that goes where more people read it than its kind's (the server's log).
+   */
+  create(userId: number, purpose: LinkPurpose, createdBy?: number, seconds = LINK_TTL[purpose]): { token: string; expiresAt: string } {
     const token = randomBytes(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + LINK_TTL[purpose] * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + Math.min(seconds, LINK_TTL[purpose]) * 1000).toISOString();
     this.db.transaction(() => {
       this.revokeAll(userId);
       this.db

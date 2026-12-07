@@ -59,7 +59,11 @@ export interface Config {
    * VPN's range). Off by default, so a server admin can't use the server to reach what sits next to it.
    */
   importPrivateNetworks: boolean;
-  /** The [init] table of the config file: what `fontego-server init` sets up when no option says otherwise */
+  /**
+   * The first run: the [init] table of the config file, with the FONTEGO_INIT_* variables over it (INIT_VARIABLES).
+   * `fontego-server init` sets it up when no option says otherwise, and the server does it when it starts while its
+   * first admin hasn't chosen a password (install/init.ts, firstRunAtStart).
+   */
   init: Record<string, unknown>;
   /** Settings the config sets, which win over what an admin sets (settings/settings.ts) */
   pinned: Record<string, Pinned>;
@@ -126,6 +130,55 @@ function loadPinned(env: Record<string, string | undefined>, file: Record<string
     if (password) out["smtp.password"] = { value: password, from: env.FONTEGO_SMTP_PASSWORD_FILE ? "env" : "file", by: env.FONTEGO_SMTP_PASSWORD_FILE ? "FONTEGO_SMTP_PASSWORD_FILE" : "smtp.passwordFile" };
   }
   return out;
+}
+
+/**
+ * A variable for each key of [init] but `token`, so a platform that only takes variables (the stores that install an
+ * app in one click, with no terminal) can describe the whole first run. Each wins over its key in the file, as every
+ * FONTEGO_* variable does. A token has none: the server's first run at start never prints one in its log.
+ */
+export const INIT_VARIABLES: ReadonlyArray<{ key: readonly [string] | readonly ["workspace", string]; env: string; boolean?: true }> = [
+  { key: ["admin"], env: "FONTEGO_INIT_ADMIN" },
+  { key: ["adminName"], env: "FONTEGO_INIT_ADMIN_NAME" },
+  { key: ["displayName"], env: "FONTEGO_INIT_DISPLAY_NAME" },
+  { key: ["workspace", "slug"], env: "FONTEGO_INIT_WORKSPACE" },
+  { key: ["workspace", "name"], env: "FONTEGO_INIT_WORKSPACE_NAME" },
+  { key: ["workspace", "description"], env: "FONTEGO_INIT_WORKSPACE_DESCRIPTION" },
+  { key: ["workspace", "category"], env: "FONTEGO_INIT_WORKSPACE_CATEGORY" },
+  { key: ["workspace", "icon"], env: "FONTEGO_INIT_WORKSPACE_ICON" },
+  { key: ["workspace", "tags"], env: "FONTEGO_INIT_WORKSPACE_TAGS" },
+  { key: ["workspace", "template"], env: "FONTEGO_INIT_WORKSPACE_TEMPLATE" },
+  { key: ["workspace", "from"], env: "FONTEGO_INIT_WORKSPACE_FROM" },
+  { key: ["workspace", "git"], env: "FONTEGO_INIT_WORKSPACE_GIT" },
+  { key: ["workspace", "branch"], env: "FONTEGO_INIT_WORKSPACE_BRANCH" },
+  { key: ["workspace", "history"], env: "FONTEGO_INIT_WORKSPACE_HISTORY", boolean: true },
+];
+
+/** The [init] table as the first run reads it: the file's, with each FONTEGO_INIT_* variable that has a value over it. */
+function initTable(env: Record<string, string | undefined>, file: Record<string, unknown>): Record<string, unknown> {
+  const fromFile = file.init && typeof file.init === "object" ? (file.init as Record<string, unknown>) : {};
+  const table: Record<string, unknown> = { ...fromFile };
+  if (fromFile.workspace && typeof fromFile.workspace === "object") table.workspace = { ...(fromFile.workspace as Record<string, unknown>) };
+  for (const v of INIT_VARIABLES) {
+    // Empty is unset: compose.yaml passes each one through as ${FONTEGO_INIT_ADMIN:-}
+    const raw = env[v.env]?.trim();
+    if (!raw) continue;
+    let value: unknown = raw;
+    if (v.boolean) {
+      const t = raw.toLowerCase();
+      if (["true", "yes", "on", "1"].includes(t)) value = true;
+      else if (["false", "no", "off", "0"].includes(t)) value = false;
+      else throw new Error(`Invalid ${v.env}: it needs true or false.`);
+    }
+    if (v.key.length === 1) table[v.key[0]] = value;
+    else {
+      if (table.workspace !== undefined && (typeof table.workspace !== "object" || table.workspace === null)) {
+        throw new Error(`${v.env} goes in the table [init.workspace], but the config file's workspace in [init] isn't one.`);
+      }
+      table.workspace = { ...((table.workspace as Record<string, unknown>) ?? {}), [v.key[1]]: value };
+    }
+  }
+  return table;
 }
 
 /**
@@ -197,7 +250,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     backups: stamp ? { stamp: resolve(String(stamp)), maxAgeHours } : null,
     clientIpHeader: clientIpHeader || null,
     importPrivateNetworks: importPrivate !== undefined && String(importPrivate) === "true",
-    init: (file.init ?? {}) as Record<string, unknown>,
+    init: initTable(env, file),
     pinned: loadPinned(env, file),
   };
 }

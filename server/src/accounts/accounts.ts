@@ -115,12 +115,15 @@ export class Accounts {
     return { user: this.summary(this.users.byId(u.id)!), expiresAt, delivery };
   }
 
-  /** For fontego-server: a link to set up an account, or to reset its password if it has one. Printed, not mailed. */
-  manualLink(email: string): { purpose: "setup" | "reset"; link: string; expiresAt: string } {
+  /**
+   * For fontego-server: a link to set up an account, or to reset its password if it has one, to print. `seconds`
+   * makes it last less than its kind does (the first run at start prints it in the server's log).
+   */
+  manualLink(email: string, seconds?: number): { purpose: "setup" | "reset"; link: string; expiresAt: string } {
     const u = this.user(email);
     if (u.disabled) throw new ApiError(409, "disabled", `${email} is disabled.`);
     const purpose = u.password_hash ? "reset" : "setup";
-    const { token, expiresAt } = this.links.create(u.id, purpose);
+    const { token, expiresAt } = this.links.create(u.id, purpose, undefined, seconds);
     return { purpose, link: linkUrl(this.config.publicUrl, token), expiresAt };
   }
 
