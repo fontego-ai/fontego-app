@@ -51,6 +51,9 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # maxDays = 90
 # [workspaces]
 # categories = ["Clients", "Internal", "Projects"]   # FONTEGO_WORKSPACES_CATEGORIES; empty: any text
+# [conversations]
+# enabled = false                          # FONTEGO_CONVERSATIONS_ENABLED: agents (and people) may open conversations in workspaces and talk there; on by default
+# keepDays = 90                            # FONTEGO_CONVERSATIONS_KEEP_DAYS: days a conversation stays after its last activity; 0, the default, keeps them
 # Parts in beta: each off until it is turned on, here (which pins it) or by a server admin
 # [extensions]
 # enabled = true                           # FONTEGO_EXTENSIONS_ENABLED: offer and serve the extensions of extensionsDir; in beta, off by default

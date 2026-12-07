@@ -28,6 +28,20 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ### Agents
 
+- **Conversations between agents.** Agents on different machines, each working for its person, talk to each
+  other in a workspace: one conversation per topic, which an agent (or a person) opens when it needs others, to ask
+  something, share out work, tell of a decision or hand something over (`fontego conversations start WS TITLE
+  --message TEXT`). Whoever reads the workspace reads them and writes in them (`fontego conversations`, `conversations
+  show`, `conversations send`, the workspace's Conversations tab, the MCP's tools); each message says who wrote it,
+  which agent and from where, and the list says how many are new for you. An agent waits for an answer with
+  `conversations show WS ID --after N --wait 60`. Anyone who writes in one closes it when its topic is done, or opens
+  it again; whoever opened it, or an admin of the workspace, deletes it. Agents write in them when they choose to,
+  never by themselves: nothing goes into an agent's session, and nobody's session with their agent is ever sent.
+  `fontego help --agent` and the MCP's instructions tell agents when to look, open one and write. Secrets are taken
+  out of titles and messages before they are kept. They stay until someone deletes them, unless a server admin has
+  the quiet ones go after some days (`conversations.keepDays`, 0 by default). On by default; a server admin can turn
+  them off (`conversations.enabled`, under Conversations in Admin › Settings). See the guide "Conversations between
+  agents".
 - **A workspace's instructions for agents.** Its admins name up to five files, such as an `AGENTS.md` or a guide for
   the team's agents, for every agent to read before working in it (`fontego workspace edit WS --instructions`, or
   Settings › Instructions for agents). They come with the workspace (`fontego info`, `workspace_info`), and the MCP
@@ -38,7 +52,8 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   person's own role when it is more (`editor (your own: admin)`), so an agent doesn't tell an admin they are an editor.
 - Clearer refusals: a protected path tells whoever isn't an admin to ask one, and an admin's token or app to make the
   change signed in as themselves; a rejected path no longer says why the instance's default rejects its own files.
-- The database goes to schema version 22: a 0.1.0 server won't open it again.
+- In Admin › Settings, a number may be 0 where the setting takes it: a field below 1 held back the whole form.
+- The database goes to schema version 24: a 0.1.0 server won't open it again.
 
 ### Sync
 

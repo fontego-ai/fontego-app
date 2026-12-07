@@ -61,7 +61,9 @@ server, and while it is off nobody sees anything of it. They are under Beta in A
 fontego admin settings set extensions.enabled true      # or FONTEGO_EXTENSIONS_ENABLED=true, which pins it
 ```
 
-A part leaves beta in a later version: then it is on by default, and the mark goes. Until then, what it does may
+A part leaves beta in a later version: then it is on by default, and the mark goes, as
+[conversations between agents](/guides/conversations/) did (`conversations.enabled`, under Conversations in Admin ›
+Settings). Until then, what it does may
 change between versions; its changes are in the changelog.
 
 The SMTP password can be set, never read back. `FONTEGO_SMTP_PASSWORD_FILE` (or `passwordFile` in `[smtp]`) reads it
