@@ -1,5 +1,5 @@
-// What compose.yaml promises an install, read from the file itself (Docker isn't needed: scripts/try-docker.sh runs
-// it for real). Two installs on one machine are two Compose projects only if neither fixes the project's name. An
+// What compose.yaml and render.yaml promise an install, read from the files themselves (Docker isn't needed:
+// scripts/try-docker.sh runs compose.yaml for real). Two installs on one machine are two Compose projects only if neither fixes the project's name. An
 // install pulls the published image of the server's minor line; building from a checkout (compose.build.yaml) names
 // the image after the project, so a second install's build never replaces the first one's image.
 
@@ -59,5 +59,39 @@ describe("compose.build.yaml", () => {
   test("changes nothing else, and doesn't name the project either", () => {
     expect(build.name).toBeUndefined();
     expect(Object.keys(build.services.server).sort()).toEqual(["build", "image"]);
+  });
+});
+
+type Blueprint = {
+  services: {
+    type: string;
+    runtime: string;
+    image: { url: string };
+    plan: string;
+    healthCheckPath: string;
+    disk: { mountPath: string };
+    envVars: { key: string; value?: string; sync?: boolean }[];
+  }[];
+};
+const render = Bun.YAML.parse(await Bun.file(join(import.meta.dir, "../..", "render.yaml")).text()) as Blueprint;
+const [service] = render.services;
+
+describe("render.yaml (the Deploy to Render button)", () => {
+  test("deploys this release's image, pinned, so the release commit bumps it (Render pulls no newer one by itself)", () => {
+    expect(render.services).toHaveLength(1);
+    expect(service!.runtime).toBe("image");
+    expect(service!.image.url).toBe(`ghcr.io/fontego-ai/fontego-server:${version}`);
+  });
+
+  test("keeps the data on a disk at /data, which needs a paid instance type, and checks the server's health", () => {
+    expect(service!.disk.mountPath).toBe("/data");
+    expect(service!.plan).not.toBe("free");
+    expect(service!.healthCheckPath).toBe("/v1/health");
+  });
+
+  test("sends traffic to the server's port and asks for the admin, leaving the public URL to Render's address", () => {
+    expect(service!.envVars).toContainEqual({ key: "PORT", value: "8740" });
+    expect(service!.envVars).toContainEqual({ key: "FONTEGO_INIT_ADMIN", sync: false });
+    expect(service!.envVars.map((v) => v.key)).not.toContain("FONTEGO_PUBLIC_URL");
   });
 });

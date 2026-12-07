@@ -13,6 +13,22 @@ describe("config", () => {
     expect(loadConfig({ FONTEGO_HOST: "0.0.0.0", FONTEGO_PUBLIC_URL: "https://fontego.example.org" }).publicUrl).toBe("https://fontego.example.org");
   });
 
+  test("on a hosting platform that names the service's address (Render), that is the public URL unless one is set", () => {
+    const render = { FONTEGO_HOST: "0.0.0.0", RENDER_EXTERNAL_URL: "https://fontego-x1y2.onrender.com" };
+    expect(loadConfig(render).publicUrl).toBe("https://fontego-x1y2.onrender.com");
+    expect(loadConfig({ ...render, FONTEGO_PUBLIC_URL: "https://fontego.example.org" }).publicUrl).toBe("https://fontego.example.org");
+    const dir = tempDir();
+    try {
+      const file = join(dir, "fontego.toml");
+      writeFileSync(file, 'publicUrl = "https://from-the-file.example.org"\n');
+      expect(loadConfig({ ...render, FONTEGO_CONFIG: file }).publicUrl).toBe("https://from-the-file.example.org");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // An empty one is no address: the server's own
+    expect(loadConfig({ FONTEGO_HOST: "0.0.0.0", FONTEGO_PORT: "8740", RENDER_EXTERNAL_URL: " " }).publicUrl).toBe("http://localhost:8740");
+  });
+
   test("the public URL is the root of an address: a path, a query or a fragment stops the server, saying what to give", () => {
     expect(loadConfig({ FONTEGO_PUBLIC_URL: "https://fontego.example.org/" }).publicUrl).toBe("https://fontego.example.org/");
     expect(loadConfig({ FONTEGO_PUBLIC_URL: "https://fontego.example.org:8443" }).publicUrl).toBe("https://fontego.example.org:8443");

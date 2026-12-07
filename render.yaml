@@ -1,0 +1,35 @@
+# Fontego on Render, for the "Deploy to Render" button (README, and docs.fontego.ai › Self-hosting › One-click
+# installs): the published image as one web service, with its data on a persistent disk.
+#
+# A disk needs a paid instance type (Starter or above): Render's free one has none, and Fontego keeps every workspace,
+# its history and the accounts in /data, so without a disk they would be lost at each deploy. The disk is billed apart.
+#
+# Render asks for the admin's email when the Blueprint is created. As it starts, the server makes them its admin and
+# prints, in the service's Logs, a link to choose the password: it works once, for an hour, and each deploy or restart
+# before it is used prints a new one. The public URL is the service's onrender.com address (RENDER_EXTERNAL_URL);
+# with a domain of your own, set FONTEGO_PUBLIC_URL to it in the service's Environment.
+#
+# The image is pinned to this release; to update, change the tag in the service's Settings › Image and deploy (Render
+# doesn't pull a new image by itself). The release commit bumps it here (server/test/docker.test.ts checks it).
+services:
+  - type: web
+    name: fontego
+    runtime: image
+    image:
+      url: ghcr.io/fontego-ai/fontego-server:0.3.0
+    plan: starter
+    healthCheckPath: /v1/health
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # Where Render sends the service's traffic: the port the server listens on in the image.
+      - key: PORT
+        value: "8740"
+      # The server admin's email, asked for when the Blueprint is created.
+      - key: FONTEGO_INIT_ADMIN
+        sync: false
+      # Mail for invitations and new passwords is optional: add FONTEGO_SMTP_HOST, FONTEGO_SMTP_PORT,
+      # FONTEGO_SMTP_USER, FONTEGO_SMTP_PASSWORD and FONTEGO_SMTP_FROM in the Environment, or set it later in the web
+      # app (Admin › Settings › Mail).

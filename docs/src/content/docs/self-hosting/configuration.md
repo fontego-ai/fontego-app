@@ -12,7 +12,8 @@ in the file. The [server reference](/reference/server/#the-config-file) has the 
 
 What the server needs before it starts lives only here, and a change needs a restart:
 
-- where it listens (`host`, `port`) and its public address (`publicUrl`);
+- where it listens (`host`, `port`) and its public address (`publicUrl`). Without one, the server takes the address
+  its platform gives it, on Render the service's own (`RENDER_EXTERNAL_URL`), or else where it listens;
 - the data folder (`dataDir`);
 - where workspaces are stored (`[storage]`; only `disk` exists for now) and how people sign in (`[identity]`; only
   `local`, accounts with a password);
