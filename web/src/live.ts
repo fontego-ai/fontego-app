@@ -13,6 +13,7 @@
 // Where this tab is goes to the server as an announcement (PUT /workspaces/{ws}/presence) when it changes and every
 // RENEW_MS while the tab is seen, never per key. Hidden for GRACE_MS, or closed, the tab takes it back.
 
+import type { ConversationEvent } from "../../core/src/conversations.ts";
 import type { CommitEvent, PresenceActivity, PresenceEntry, ReadyEvent } from "../../core/src/types.ts";
 import { api } from "./api.ts";
 
@@ -52,6 +53,8 @@ export interface LiveChange {
   list?: boolean;
   /** An account people see changed, or the connection came back and something may have: People and a person read again */
   people?: boolean;
+  /** The workspaces where a conversation started, went on, got a message or was deleted */
+  conversations?: Set<string>;
 }
 
 type Message =
@@ -110,13 +113,13 @@ export function setLiveView(fn: ((c: LiveChange) => void) | null) {
 
 /** Tells the open page now, outside a burst (after the app read the list again) */
 export function liveChanged(c: LiveChange) {
-  if (c.workspaces.size || c.commits.length || c.list || c.people) view?.(c);
+  if (c.workspaces.size || c.commits.length || c.list || c.people || c.conversations?.size) view?.(c);
 }
 
-function queue(e: CommitEvent) {
+/** What happened goes into the burst being gathered; a hidden tab keeps it for when it is seen */
+function later(fill: (c: LiveChange) => void) {
   batch ??= { workspaces: new Set(), commits: [] };
-  batch.workspaces.add(e.workspace);
-  batch.commits.push(e);
+  fill(batch);
   if (batchTimer) return;
   batchTimer = setTimeout(() => {
     batchTimer = undefined;
@@ -126,7 +129,15 @@ function queue(e: CommitEvent) {
     held ??= { workspaces: new Set(), commits: [] };
     for (const w of c.workspaces) held.workspaces.add(w);
     held.commits.push(...c.commits);
+    for (const w of c.conversations ?? []) (held.conversations ??= new Set()).add(w);
   }, BATCH_MS);
+}
+
+function queue(e: CommitEvent) {
+  later((b) => {
+    b.workspaces.add(e.workspace);
+    b.commits.push(e);
+  });
 }
 
 // --- events, from this tab's connection or from the tab that has it ---
@@ -144,6 +155,8 @@ function handle(type: string, data: unknown) {
     const e = data as CommitEvent;
     hooks.commit(e);
     queue(e);
+  } else if (type === "conversation") {
+    later((b) => (b.conversations ??= new Set()).add((data as ConversationEvent).workspace));
   } else if (type === "presence") {
     const p = data as { workspace: string; here: PresenceEntry[] };
     if (p.here.length) presence.set(p.workspace, p.here);

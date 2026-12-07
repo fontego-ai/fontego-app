@@ -54,6 +54,15 @@ import type {
   UserSummary,
   WorkspaceInfo,
 } from "../../core/src/types.ts";
+import type {
+  ConversationDeleted,
+  ConversationDetail,
+  ConversationsResponse,
+  ConversationStarted,
+  ConversationSummary,
+  MessageSent,
+  StartConversationRequest,
+} from "../../core/src/conversations.ts";
 import type { FilesView } from "../../core/src/preferences.ts";
 import type { SetPresenceRequest } from "../../core/src/schemas.ts";
 
@@ -186,6 +195,16 @@ export const api = {
       }).catch(() => {});
     },
   },
+  /** The conversations of a workspace, most recently active first: open ones, or closed ones too with `all` */
+  conversations: (ws: string, all: boolean, signal?: AbortSignal) => get<ConversationsResponse>(`/v1/conversations?workspace=${enc(ws)}${all ? "&all=1" : ""}`, signal),
+  /** One conversation: its last `last` messages, or those after message `after`; reading counts as read */
+  conversation: (ws: string, id: number, o: { last?: number; after?: number } = {}, signal?: AbortSignal) =>
+    get<ConversationDetail>(`/v1/workspaces/${enc(ws)}/conversations/${id}${o.after !== undefined ? `?after=${o.after}` : o.last ? `?last=${o.last}` : ""}`, signal),
+  startConversation: (ws: string, body: StartConversationRequest) => call<ConversationStarted>("POST", `/v1/workspaces/${enc(ws)}/conversations`, body),
+  sendToConversation: (ws: string, id: number, text: string) => call<MessageSent>("POST", `/v1/workspaces/${enc(ws)}/conversations/${id}/messages`, { text }),
+  /** Closes a conversation whose topic is done, or opens it again */
+  closeConversation: (ws: string, id: number, closed: boolean) => call<ConversationSummary>(closed ? "PUT" : "DELETE", `/v1/workspaces/${enc(ws)}/conversations/${id}/closed`),
+  deleteConversation: (ws: string, id: number) => call<ConversationDeleted>("DELETE", `/v1/workspaces/${enc(ws)}/conversations/${id}`),
   search: (ws: string, q: string, signal?: AbortSignal) => get<{ hits: SearchHit[] }>(`/v1/workspaces/${enc(ws)}/search?q=${enc(q)}`, signal).then((r) => r.hits),
   /** Server admins only: the same routes `fontego admin ...` calls */
   admin: {
