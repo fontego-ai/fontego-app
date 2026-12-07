@@ -66,16 +66,36 @@ describe("settings an admin changes while the server runs", () => {
     expect((await set("smtp.secure", "no")).data.value).toBe(false);
   });
 
-  test("SMTP from the admin settings, with the password from the environment; a host without a sender says so", async () => {
+  test("a password the config pins goes only to a server the config pins too: set by an admin, no mail goes out", async () => {
+    // Joel, 2026-11-29: otherwise an admin (or whoever took an admin's session) could point smtp.host at their own
+    // listener and have the password nobody may read sent there
     await set("smtp.host", "smtp.example.org");
-    let mail = (await s.call(s.adminToken, "GET", "/v1/admin/mail")).data;
-    expect(mail).toMatchObject({ transport: "none", problem: "an SMTP server is set but no sender: set smtp.from" });
-    expect((await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "ana@example.org" })).data.reason).toBe("an SMTP server is set but no sender: set smtp.from");
     await set("smtp.from", "Crumb <no-reply@example.org>");
-    mail = (await s.call(s.adminToken, "GET", "/v1/admin/mail")).data;
-    expect(mail).toMatchObject({ transport: "smtp", host: "smtp.example.org", port: 2525, from: "Crumb <no-reply@example.org>", source: "the environment and the admin settings" });
-    expect(mail.problem).toBeUndefined();
-    expect(s.ctx.settings.mail.current()).toMatchObject({ host: "smtp.example.org", port: 2525, secure: false, password: SECRET });
+    const mail = (await s.call(s.adminToken, "GET", "/v1/admin/mail")).data;
+    expect(mail.transport).toBe("none");
+    expect(mail.problem).toContain("the config sets the SMTP password but not smtp.host and smtp.port");
+    expect(mail.problem).toContain("FONTEGO_SMTP_HOST and FONTEGO_SMTP_PORT");
+    expect((await s.call(s.adminToken, "POST", "/v1/admin/mail/test", { to: "ana@example.org" })).data.reason).toBe(mail.problem);
+    expect(s.ctx.settings.mail.current()).toBeNull();
+    expect(JSON.stringify(mail)).not.toContain(SECRET);
+  });
+
+  test("SMTP with the server and password from the environment, the sender from the admin settings; a host without a sender says so", async () => {
+    const t = startTestServer({ env: { FONTEGO_SMTP_HOST: "smtp.example.org", FONTEGO_SMTP_PORT: "2525", FONTEGO_SMTP_PASSWORD: SECRET } });
+    try {
+      let mail = (await t.call(t.adminToken, "GET", "/v1/admin/mail")).data;
+      expect(mail).toMatchObject({ transport: "none", problem: "an SMTP server is set but no sender: set smtp.from" });
+      expect((await t.call(t.adminToken, "POST", "/v1/admin/mail/test", { to: "ana@example.org" })).data.reason).toBe("an SMTP server is set but no sender: set smtp.from");
+      await t.call(t.adminToken, "PUT", "/v1/admin/settings/smtp.from", { value: "Crumb <no-reply@example.org>" });
+      // Pinned, the server can't be moved: the password stays with it
+      expect((await t.call(t.adminToken, "PUT", "/v1/admin/settings/smtp.host", { value: "elsewhere.example.org" })).status).toBe(409);
+      mail = (await t.call(t.adminToken, "GET", "/v1/admin/mail")).data;
+      expect(mail).toMatchObject({ transport: "smtp", host: "smtp.example.org", port: 2525, from: "Crumb <no-reply@example.org>", source: "the environment and the admin settings" });
+      expect(mail.problem).toBeUndefined();
+      expect(t.ctx.settings.mail.current()).toMatchObject({ host: "smtp.example.org", port: 2525, password: SECRET });
+    } finally {
+      t.stop();
+    }
   });
 
   test("the SMTP password is set, never read back", async () => {

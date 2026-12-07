@@ -54,12 +54,13 @@ One container with its data in one volume. You need Docker with Compose.
 ```sh
 mkdir fontego-server && cd fontego-server
 curl -fsSLO https://github.com/fontego-ai/fontego-app/releases/latest/download/compose.yaml
-docker compose up -d --wait
-docker compose exec server fontego-server init you@example.org --workspace notes --template demo
+FONTEGO_INIT_ADMIN=you@example.org FONTEGO_INIT_WORKSPACE=notes FONTEGO_INIT_WORKSPACE_TEMPLATE=demo docker compose up -d --wait
+docker compose logs server
 ```
 
-`init` creates the server admin and a first workspace, and prints a link to choose your password. The server listens
-on `http://localhost:8740`, only on this machine. Then, on your computer:
+As it starts, the server makes you its admin and creates a first workspace, and its log shows a link to choose your
+password (or, from a terminal: `docker compose exec server fontego-server init you@example.org --workspace notes
+--template demo`). It listens on `http://localhost:8740`, only on this machine. Then, on your computer:
 
 ```sh
 npm i -g fontego             # or: curl -fsSL https://fontego.ai/install.sh | sh

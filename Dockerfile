@@ -32,7 +32,8 @@ COPY web web
 # The sample workspaces, which are also the templates that ship with the server (init --template demo).
 COPY examples examples
 ENV FONTEGO_DATA_DIR=/data FONTEGO_HOST=0.0.0.0 FONTEGO_PORT=8740
-# `fontego-server` inside the container, e.g. docker compose exec server fontego-server init you@example.org --workspace notes --template demo
+# `fontego-server` inside the container, e.g. docker compose exec server fontego-server init you@example.org --workspace notes --template demo.
+# Without a terminal, FONTEGO_INIT_ADMIN=you@example.org makes the server do that first run when it starts.
 RUN printf '#!/bin/sh\nexec bun /src/fontego-app/server/src/main.ts "$@"\n' > /usr/local/bin/fontego-server \
     && chmod 755 /usr/local/bin/fontego-server
 # Only the server's user may enter the data folder; a new volume takes these permissions from the image.

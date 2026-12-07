@@ -1,7 +1,10 @@
-# Fontego in one container, from the published image. From an empty volume to a working workspace:
+# Fontego in one container, from the published image. From an empty volume to a working workspace, with no terminal
+# inside the container: name the admin (here, or in the .env next to this file) and start it,
+#   FONTEGO_INIT_ADMIN=you@example.org FONTEGO_INIT_WORKSPACE=notes FONTEGO_INIT_WORKSPACE_TEMPLATE=demo docker compose up -d --wait
+#   docker compose logs server     # the link to choose your password
+# then, on your machine: fontego login <public URL>, and fontego clone notes. Or, the same by hand:
 #   docker compose up -d --wait
 #   docker compose exec server fontego-server init you@example.org --workspace notes --template demo --token
-# then, on your machine: fontego login <public URL>, and fontego clone notes.
 #
 # This file is all an install needs: every release has it (https://github.com/fontego-ai/fontego-app/releases/latest/
 # download/compose.yaml), with the image of its minor line. To pin one exact version, set FONTEGO_VERSION=0.2.0 in the
@@ -50,9 +53,20 @@ services:
       # Where the port is published, as above: inside, 127.0.0.1 is the container, so fontego-server doctor compares a
       # public URL of this machine with this instead of fetching it.
       FONTEGO_BIND: ${FONTEGO_BIND:-127.0.0.1:8740}
+      # The first run, without a terminal: the server admin's email. While they haven't chosen a password, each start
+      # makes them the admin (and the workspace below), and prints a link to choose it in the log (docker compose logs
+      # server), which works for an hour, until the next start; with mail set up, it mails it too. Once they have,
+      # it does nothing more. Every key of [init] but the token has its FONTEGO_INIT_* variable (fontego.example.toml).
+      FONTEGO_INIT_ADMIN: ${FONTEGO_INIT_ADMIN:-}
+      # A first workspace (its id), with the admin as its admin, from a template (demo is the sample one)
+      FONTEGO_INIT_WORKSPACE: ${FONTEGO_INIT_WORKSPACE:-}
+      FONTEGO_INIT_WORKSPACE_TEMPLATE: ${FONTEGO_INIT_WORKSPACE_TEMPLATE:-}
       # FONTEGO_CONFIG: /etc/fontego/fontego.toml
       # FONTEGO_EXTENSIONS_DIR: /extensions
-      # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`.
+      # Mail for invitations and new passwords. Without it, messages wait in `fontego admin mail outbox`, and an
+      # admin can set it later from the web app (Admin › Settings › Mail). The password, from a file (a Docker secret);
+      # FONTEGO_SMTP_PASSWORD takes it as a variable instead, for platforms that only take variables, but then whoever
+      # can read the container's settings reads it. With the password here, the host and the port go here too.
       # FONTEGO_SMTP_HOST: smtp.example.org
       # FONTEGO_SMTP_PORT: "587"
       # FONTEGO_SMTP_USER: fontego@example.org

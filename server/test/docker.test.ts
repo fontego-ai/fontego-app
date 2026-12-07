@@ -39,6 +39,12 @@ describe("compose.yaml", () => {
     expect(server.ports).toEqual(["${FONTEGO_BIND:-127.0.0.1:8740}:${FONTEGO_PORT:-8740}"]);
     expect(server.environment?.FONTEGO_BIND).toBe("${FONTEGO_BIND:-127.0.0.1:8740}");
   });
+
+  test("passes the first run's admin and workspace through, empty when unset, so `up` alone sets a server up", () => {
+    for (const name of ["FONTEGO_INIT_ADMIN", "FONTEGO_INIT_WORKSPACE", "FONTEGO_INIT_WORKSPACE_TEMPLATE"]) {
+      expect(server.environment?.[name]).toBe(`\${${name}:-}`);
+    }
+  });
 });
 
 describe("compose.build.yaml", () => {

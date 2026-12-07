@@ -1,6 +1,7 @@
 # A config file for fontego-server: point FONTEGO_CONFIG at it. Everything is optional, and a FONTEGO_* variable
 # wins over the same key here. One file can describe a whole install: how the server runs (the top, read at every
-# start) and what `fontego-server init` sets up the first time ([init], read only by init).
+# start) and its first run ([init]), which `fontego-server init` does, and the server itself as it starts while the
+# admin [init] names hasn't chosen a password.
 
 # --- How the server runs (a restart applies a change) ---
 
@@ -44,7 +45,8 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # host = "smtp.example.org"                # FONTEGO_SMTP_HOST, _PORT, _SECURE, _USER, _FROM
 # port = 587
 # user = "fontego@example.org"
-# passwordFile = "/run/secrets/smtp_password"   # FONTEGO_SMTP_PASSWORD_FILE
+# passwordFile = "/run/secrets/smtp_password"   # FONTEGO_SMTP_PASSWORD_FILE; or password = "..." (FONTEGO_SMTP_PASSWORD).
+                                                #   With the password here, host and port go here too, or no mail goes out
 # from = "Fontego <fontego@example.org>"
 # [sessions.web]
 # idleDays = 30
@@ -58,21 +60,25 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # [extensions]
 # enabled = true                           # FONTEGO_EXTENSIONS_ENABLED: offer and serve the extensions of extensionsDir; in beta, off by default
 
-# --- The first run: fontego-server init (options on its command line win) ---
+# --- The first run: fontego-server init, or the server as it starts (options on init's command line win) ---
+# While the admin named here hasn't chosen a password, each start of the server does this first run (what is there
+# stays) and prints a new link to choose it in its log, for an hour; with mail, it mails it too. Once they have, the
+# server does nothing more with [init]. Each key but token has its variable, FONTEGO_INIT_*, which wins over it.
 
 [init]
-admin = "you@example.org"                  # init EMAIL: the server admin, who gets a link to choose a password
-# adminName = "Your Name"                  # --admin-name
-# displayName = "Our team"                 # --display-name: the name to start with; an admin can change it later
-# token = true                             # --token: also a token for the CLI, shown once
+admin = "you@example.org"                  # init EMAIL, FONTEGO_INIT_ADMIN: the server admin, who gets a link to choose a password
+# adminName = "Your Name"                  # --admin-name, FONTEGO_INIT_ADMIN_NAME
+# displayName = "Our team"                 # --display-name, FONTEGO_INIT_DISPLAY_NAME: the name to start with; an admin can change it later
+# token = true                             # --token: also a token for the CLI, shown once; only fontego-server init makes it,
+                                           #   never the server as it starts (its log isn't the place for a token)
 
-[init.workspace]                           # --workspace SLUG: the first workspace, with the admin as its admin
+[init.workspace]                           # --workspace SLUG, FONTEGO_INIT_WORKSPACE: the first workspace, with the admin as its admin
 slug = "notes"
-# name = "Notes"
-# icon = "book"                            # --workspace-icon: one of fontego workspace icons, or "none"; else the template's
-# tags = ["team", "notes"]                 # --workspace-tags: a list, or text split by commas; else the template's
-template = "demo"                          # --template NAME, or one of:
-# from = "/srv/import/notes"               #   --from: a folder or a .zip on this machine
-# git = "https://example.org/notes.git"    #   --git: a Git URL or a repository on this machine, with its history
-# branch = "main"                          #   --branch
-# history = false                          #   --no-history: only its last version
+# name = "Notes"                           # FONTEGO_INIT_WORKSPACE_NAME (and _DESCRIPTION, _CATEGORY for description, category)
+# icon = "book"                            # --workspace-icon, FONTEGO_INIT_WORKSPACE_ICON: one of fontego workspace icons, or "none"; else the template's
+# tags = ["team", "notes"]                 # --workspace-tags, FONTEGO_INIT_WORKSPACE_TAGS: a list, or text split by commas; else the template's
+template = "demo"                          # --template NAME, FONTEGO_INIT_WORKSPACE_TEMPLATE, or one of:
+# from = "/srv/import/notes"               #   --from, FONTEGO_INIT_WORKSPACE_FROM: a folder or a .zip on this machine
+# git = "https://example.org/notes.git"    #   --git, FONTEGO_INIT_WORKSPACE_GIT: a Git URL or a repository on this machine, with its history
+# branch = "main"                          #   --branch, FONTEGO_INIT_WORKSPACE_BRANCH
+# history = false                          #   --no-history, FONTEGO_INIT_WORKSPACE_HISTORY: only its last version

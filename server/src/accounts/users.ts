@@ -1,7 +1,7 @@
 // People with an account on this server. A server admin invites them (accounts.ts); each sets their own password.
 
 import type { Database } from "bun:sqlite";
-import { EMAIL } from "@fontego/core";
+import { EMAIL, type FirstAdmin } from "@fontego/core";
 import { now } from "../db/database.ts";
 import { nextId } from "../db/ids.ts";
 
@@ -103,5 +103,19 @@ export class Users {
 
   count(): number {
     return (this.db.query("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
+  }
+
+  /** Whether anyone has chosen a password, so someone can sign in. */
+  anyPassword(): boolean {
+    return (this.db.query("SELECT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL) AS yes").get() as { yes: number }).yes === 1;
+  }
+
+  /**
+   * Why nobody can sign in yet, while that is so (core's FirstAdmin): no account at all, or one that has never chosen a
+   * password. Null ever after, which takes one query that stops at the first account with a password.
+   */
+  firstAdmin(): FirstAdmin | null {
+    if (this.anyPassword()) return null;
+    return this.count() === 0 ? "missing" : "waiting";
   }
 }

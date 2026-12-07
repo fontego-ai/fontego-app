@@ -90,6 +90,8 @@ export const sessionOperations = [
     mcp: { exempt: "signing in, which the CLI does for its machine" },
     handler: ({ ctx }): InstanceInfo => {
       const base = ctx.config.publicUrl.replace(/\/+$/, "");
+      // While nobody can sign in yet, the sign-in page says why and where the admin's link is
+      const firstAdmin = ctx.users.firstAdmin();
       return {
         name: ctx.settings.displayName(),
         software: "fontego",
@@ -103,6 +105,7 @@ export const sessionOperations = [
           revocationEndpoint: `${base}/v1/oauth/revoke`,
           clientId: CLI_CLIENT_ID,
         },
+        ...(firstAdmin ? { firstAdmin } : {}),
       };
     },
   }),

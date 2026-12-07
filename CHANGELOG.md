@@ -4,6 +4,32 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
+## Unreleased
+
+### The first run without a terminal
+
+- **The server sets itself up as it starts,** for platforms that install an app in one click and give no terminal:
+  `FONTEGO_INIT_ADMIN=you@example.org` (or `admin` in `[init]` of the config file) makes that address its admin, and
+  its log shows a link to choose the password. Every key of `[init]` but the token has its variable
+  (`FONTEGO_INIT_WORKSPACE`, `FONTEGO_INIT_WORKSPACE_TEMPLATE`...), which `fontego-server init` reads too. It runs
+  only while the server waits for that admin: each start before the password is chosen does the first run again and
+  prints a new link, which works once, for an hour (the one before stops working); once it is chosen, nothing more.
+  It never makes a token, mails the link when there is mail, never keeps it in the outbox, leaves a server set up
+  otherwise alone, and stops the server with the reason when the first run can't be done. `compose.yaml` passes the
+  admin and a first workspace through, so `FONTEGO_INIT_ADMIN=you@example.org docker compose up -d --wait` and
+  `docker compose logs server` are a whole install. The guide: Self-hosting › Install, "The first run".
+- **The sign-in page of a server nobody can sign in to yet** says whether it has no admin, or waits for its admin to
+  choose a password, and where that link is (`firstAdmin` in `GET /v1/instance`). `fontego-server doctor` says it too,
+  and whether the first run the config asks for is done.
+- `fontego-server init` mails the link to the admin as well, when the server has mail.
+
+### Mail
+
+- **An SMTP password the server's config sets goes only to a host and port the config sets too** (`FONTEGO_SMTP_HOST`
+  and `FONTEGO_SMTP_PORT`, or `[smtp]`): otherwise no mail goes out, and doctor and Admin › Settings › Mail say what to
+  set. Before, a server admin could point it at another server. `FONTEGO_SMTP_PASSWORD`, which takes it as a variable,
+  is now in the guides, for platforms that only take variables.
+
 ## 0.2.0
 
 Agents live on different machines; this version lets them talk to each other. Made and tested with `fontego`
