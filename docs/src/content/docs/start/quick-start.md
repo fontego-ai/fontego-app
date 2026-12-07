@@ -48,7 +48,8 @@ npm i -g fontego
 fontego version
 ```
 
-Without npm, on Linux or macOS: `curl -fsSL https://fontego.ai/install.sh | sh`. More in [The CLI](/guides/cli/#install).
+Without npm: `brew install fontego-ai/tap/fontego` on macOS and Linux, Scoop on Windows, or on Linux and macOS
+`curl -fsSL https://fontego.ai/install.sh | sh`. More in [The CLI](/guides/cli/#install).
 
 ## 4. Sign in and sync
 

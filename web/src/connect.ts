@@ -40,7 +40,19 @@ export const firstTimeSteps = () =>
     copyable(`fontego login ${here()}`),
     h("span", { class: "small" }, "3. Teach the AI agents on this computer to use it"),
     copyable("fontego setup"),
-    h("p", { class: "muted small" }, "Without npm, on Linux or macOS: ", h("code", {}, "curl -fsSL https://fontego.ai/install.sh | sh")),
+    h(
+      "p",
+      { class: "muted small" },
+      "Without npm, on macOS and Linux: ",
+      h("code", {}, "brew install fontego-ai/tap/fontego"),
+      " or ",
+      h("code", {}, "curl -fsSL https://fontego.ai/install.sh | sh"),
+      ". On Windows, with Scoop: ",
+      h("code", {}, "scoop bucket add fontego https://github.com/fontego-ai/scoop-bucket"),
+      " and ",
+      h("code", {}, "scoop install fontego/fontego"),
+      ".",
+    ),
   );
 
 export function connectPopover(w: WorkspaceInfo, anchor: HTMLElement) {

@@ -74,6 +74,8 @@ describe("the hand-written pages", () => {
     const problems: string[] = [];
     for (const page of written) {
       for (const inv of invocations(page.text, "fontego")) {
+        // `scoop bucket add fontego <url>`: there fontego names a bucket, and no command of fontego starts with a URL.
+        if (/^\S*:\/\//.test(inv)) continue;
         const words = inv.split(/\s+/).filter((w) => /^[a-z][a-z-]*$/.test(w));
         const spec = commandOf(words);
         if (!spec) {
