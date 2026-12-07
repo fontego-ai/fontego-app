@@ -22,6 +22,18 @@ The skill tells the agent when to reach for Fontego and to run `fontego help --a
 stays right when the CLI or your server changes. `fontego setup --remove` takes it away, and `fontego setup --print`
 prints it, to put it wherever another agent reads its skills. [For agents](/reference/agents/) shows it whole.
 
+On a computer without the CLI, the same skill comes with Fontego's
+[plugin for agents](/guides/mcp/#the-plugin-for-agents), through
+[skills.sh](https://skills.sh/fontego-ai/fontego-plugin/fontego):
+
+```sh
+npx skills add fontego-ai/fontego-plugin -g
+```
+
+puts it in `~/.agents/skills/` and links it for Claude Code (without `-g`, only for the project you are in), and
+`npx skills update` brings each new version. Where there is no `fontego` to run, the skill has the agent use
+Fontego's MCP tools if it has them, or tell you how to install the CLI.
+
 ## Give your agent the guide
 
 ```sh

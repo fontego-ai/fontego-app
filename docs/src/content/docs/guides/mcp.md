@@ -116,6 +116,27 @@ of your Fontego, where you choose what it reaches and until when, and it becomes
 [connected apps](/guides/connected-apps/), which you see and disconnect in Your account. claude.ai calls from
 Anthropic's servers, so for it the Fontego must be reachable from the internet, over HTTPS on port 443.
 
+## The plugin for agents
+
+[Fontego's plugin](https://github.com/fontego-ai/fontego-plugin) brings this MCP and the
+[skill](/guides/agents/#teach-your-agents) together, for agents that install plugins: Claude Code, GitHub Copilot CLI,
+Codex, Gemini CLI, Cursor, Kiro and Antigravity. In Claude Code:
+
+```sh
+claude plugin marketplace add fontego-ai/fontego-plugin
+claude plugin install fontego@fontego
+```
+
+It asks for your Fontego's MCP address (`https://fontego.example.org/mcp`) and signs in by itself, as above: no key
+to copy. In the other agents the plugin runs `npx -y fontego mcp proxy` with this computer's session, so sign in once
+with `npx -y fontego login https://fontego.example.org`. Its README says how to install it in each one.
+
+For the skill alone, in any agent that reads skills:
+
+```sh
+npx skills add fontego-ai/fontego-plugin -g
+```
+
 ## What a tool answers
 
 - **The data**, as the API gives it (the tool's structured content), **and the text** the CLI prints for it, which
