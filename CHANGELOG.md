@@ -95,6 +95,12 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 - **The line of a top folder comes in live:** a `folders` event (`fontego events` prints it) when one is set or taken
   away, and the open workspace's tiles take it where they are.
 
+### Contributing
+
+- **A bot for the contributor agreement,** here and in `fontego-cli`: each pull request's check `cla` waits until
+  everyone who wrote its commits has accepted `CLA.md`, by posting the sentence `CONTRIBUTING.md` gives, and says who
+  still has to. An acceptance is recorded on the branch `cla-signatures` and counts in both repositories.
+
 ### Fixes
 
 - **A workspace page shows one revision:** its tree, its files, the README under the grid and its images are read at

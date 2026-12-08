@@ -30,8 +30,12 @@ sync, made so that each person works with their own agent. This repo is the serv
   their manifests and serves their static files, and never runs their code.
 - **Copyright and contributions.** The copyright holder is Joel Kassim Moratalla, Fontego's creator: keep `NOTICE`
   and the copyright lines as they are. Don't merge a contribution from anyone else until they have accepted the
-  contributor agreement (`CLA.md`): until there is a CLA bot, by posting on their pull request the sentence
-  `CONTRIBUTING.md` gives.
+  contributor agreement (`CLA.md`), by posting on a pull request the sentence `CONTRIBUTING.md` gives. The CLA bot
+  checks it (`.github/workflows/cla.yml`, which runs fontego-cli's `scripts/cla.ts` from its `main`): the status
+  `cla` on each pull request, which `main` requires, waits until everyone who wrote one of its commits has accepted
+  it, except the owner (`joelkm`) and bots, and an acceptance is recorded on the branch `cla-signatures`
+  (`signatures.json`, written only by the bot), where it counts for both repositories. After a change to `CLA.md`'s
+  version, everyone accepts it again: run the workflow by hand to check every open pull request again.
 - **English** for code, API, commands and docs.
 
 ## Layout
