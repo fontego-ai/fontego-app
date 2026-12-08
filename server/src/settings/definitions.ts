@@ -3,7 +3,15 @@
 // can have, and the switches of the parts in beta. One list says, for each, its type, its default, and where the server's own config can pin it.
 // Settings that need a restart (address, port, data folder, storage...) stay in config.ts.
 
-import { MAX_CATEGORY, MAX_PATH_PATTERNS, pathPatternError, type SettingEntry, type SettingValue } from "@fontego/core";
+import {
+  DEFAULT_PROTECTED_PATHS,
+  DEFAULT_REJECTED_PATHS,
+  MAX_CATEGORY,
+  MAX_PATH_PATTERNS,
+  pathPatternError,
+  type SettingEntry,
+  type SettingValue,
+} from "@fontego/core";
 
 export interface SettingDef {
   key: string;
@@ -44,50 +52,6 @@ const patterns = (v: SettingValue) => {
   }
   return null;
 };
-
-/**
- * The default path rules: data an admin can change or empty, never something the server knows about. They keep
- * what instructs people's agents (their instructions, skills, rules and commands) to workspace admins, and keep out
- * the files that make an agent or editor run code or start servers on its own: Claude Code's settings (hooks), MCP
- * server lists, OpenCode's config and plugins.
- */
-const DEFAULT_PROTECTED = [
-  "**/AGENTS.md",
-  "**/CLAUDE.md",
-  "**/.agents/**",
-  "**/.claude/**",
-  "**/.github/copilot-instructions.md",
-  "**/.github/instructions/**",
-  "**/.opencode/**",
-  "**/.cursor/rules/**",
-];
-const DEFAULT_REJECTED = [
-  "**/.claude/settings*.json",
-  "**/.mcp.json",
-  "**/.vscode/mcp.json",
-  "**/.cursor/mcp.json",
-  "**/opencode.json",
-  "**/opencode.jsonc",
-  "**/.opencode/plugin/**",
-  "**/.opencode/plugins/**",
-  // Codex's and Gemini CLI's project settings (MCP servers, hooks), and Bun's, whose preload runs code with any bun
-  // command in that folder (2026-11-25)
-  "**/.codex/config.toml",
-  "**/.gemini/settings.json",
-  "**/bunfig.toml",
-  // Other agents' hooks and MCP server lists, each as its own docs give it (2026-11-28): Cursor's project hooks,
-  // Copilot's repository hooks (CLI and cloud agent), and the project MCP lists of Roo Code, Kiro and Amazon Q
-  "**/.cursor/hooks.json",
-  "**/.github/hooks/*.json",
-  "**/.roo/mcp.json",
-  "**/.kiro/settings/mcp.json",
-  "**/.amazonq/mcp.json",
-  "**/.amazonq/default.json",
-  // npm's node-options reach every lifecycle script (`--require ./x.js`), and Yarn runs the binary yarnPath names in
-  // place of its own for any command in that folder
-  "**/.npmrc",
-  "**/.yarnrc.yml",
-];
 
 /** At most this many categories, each a name of at most MAX_CATEGORY characters (the API's limit on a category). */
 export const MAX_CATEGORIES = 100;
@@ -180,12 +144,15 @@ export const SETTINGS: SettingDef[] = [
   sessions("web", "max"),
   sessions("cli", "idle"),
   sessions("cli", "max"),
+  // The default path rules live in core, beside the path matching: data an admin can change or empty, never something
+  // the server reads anything into. The rejected list is also the floor of every fontego, which never writes those
+  // files on the machine that syncs, whatever this server's rules say: one list, so the two never drift apart.
   {
     key: "paths.protected",
     group: "workspaces",
     type: "list",
     description: "Paths only a workspace's admins can change, for workspaces without their own list (fontego workspace paths)",
-    default: DEFAULT_PROTECTED,
+    default: [...DEFAULT_PROTECTED_PATHS],
     env: "FONTEGO_PATHS_PROTECTED",
     file: ["paths", "protected"],
     check: patterns,
@@ -195,7 +162,7 @@ export const SETTINGS: SettingDef[] = [
     group: "workspaces",
     type: "list",
     description: "Paths nobody can write, because those files would run code on the machines of everyone who syncs, for workspaces without their own list",
-    default: DEFAULT_REJECTED,
+    default: [...DEFAULT_REJECTED_PATHS],
     env: "FONTEGO_PATHS_REJECTED",
     file: ["paths", "rejected"],
     check: patterns,

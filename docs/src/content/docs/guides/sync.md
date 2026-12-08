@@ -122,6 +122,24 @@ points: `fontego status` and `fontego sync` name it, and it stays in your folder
 that can't be written in your folder (one of your folders has its name, or your system doesn't take the name) is
 named the same way, and comes down by itself once nothing is in its way.
 
+## Files that run code
+
+Some files make an agent, an editor or a package tool run code by themselves in the folder they are in: Claude Code's
+settings with their hooks (`.claude/settings.json`), the MCP server lists of a project (`.mcp.json`,
+`.vscode/mcp.json`, ...), OpenCode's plugins, and the settings of Bun, npm and Yarn that run a program with any
+command there (`bunfig.toml`, `.npmrc`, `.yarnrc.yml`). They are the server's default
+[rejected paths](/admin/paths/), and `fontego` itself never syncs them either, whatever a server's rules say:
+
+- **The workspace's** (a server whose admins emptied the list, or one you don't trust) never come down: `fontego sync`
+  names each one the first time, `fontego status` keeps naming it, and it stays in the workspace, where
+  `fontego cat` reads it.
+- **Yours** never go up: `fontego status` lists them as `not synced`, and `fontego sync` names them in one line
+  (`codeFiles` with `--json`). Neither makes a sync fail.
+
+Nothing is deleted on either side: a copy that synced one with an older `fontego` keeps its file as it is, and so does
+the workspace. `fontego check-ignore PATH` says when a path is one of them. The list is in `fontego`'s code, the same
+one the server starts with, so it grows with each version.
+
 ## Folders that can't be read
 
 When `fontego` can't read a folder or a file in your copy (its permissions, a disk error), it leaves it as it was:

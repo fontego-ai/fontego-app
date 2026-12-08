@@ -14,7 +14,10 @@ patterns to keep that safe, and a third for files that everyone adds to:
   CLI's project settings, Cursor's and Copilot's hooks, and what makes a package manager run code from the folder:
   `bunfig.toml` (its preload), `.npmrc` (its `node-options` reach every script) and `.yarnrc.yml` (its `yarnPath`).
   A rejected file already in a workspace is never handed to anyone's sync. A workspace may also reject anything else
-  it keeps out, such as the code folders of a project that lives next to its notes.
+  it keeps out, such as the code folders of a project that lives next to its notes. The default list is also the
+  floor of `fontego` itself: [whatever a server's rules say](/guides/sync/#files-that-run-code), it never writes one
+  of those files on the machine that syncs, nor sends one up, so emptying the list on a server doesn't put them on
+  anyone's machine.
 - **Union paths** are where two people adding lines at the same place of a file at once both keep theirs, instead of
   a [conflict copy](/guides/sync/#conflict-copies) (below). Empty unless the workspace's admins list some.
 

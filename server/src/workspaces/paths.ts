@@ -13,7 +13,7 @@
 // Changing a workspace's protected and union lists takes one of its admins; its rejected list, a server admin.
 
 import type { Database } from "bun:sqlite";
-import { MAX_PATH_PATTERNS, matchPath, pathPatternError, patternReachesBelow, type PathRule, type Role } from "@fontego/core";
+import { MAX_PATH_PATTERNS, matchPath, pathPatternError, patternFor, type PathRule, type Role } from "@fontego/core";
 import { ApiError, badRequest } from "../errors.ts";
 import type { Settings } from "../settings/settings.ts";
 import { instructionsOf } from "./instructions.ts";
@@ -89,8 +89,6 @@ export class PathRules {
     const rejected = this.of(row, "rejected").patterns;
     const protectedPaths = this.of(row, "protected").patterns;
     const instructions = instructionsOf(row);
-    // A symlink also stands for every path below it on the machines that sync it.
-    const hit = (patterns: string[], path: string, symlink: boolean) => patterns.find((p) => matchPath(p, path) || (symlink && patternReachesBelow(p, path)));
     const where = `fontego workspace paths ${row.slug}`;
     // What the person can do about it: an admin, through a token or an app, makes the change signed in as themselves
     const credential = opts.scoped === "app" ? "A connected app" : "A token";
@@ -99,7 +97,8 @@ export class PathRules {
         ? `${credential} never writes a protected path, not even an admin's: make this change signed in as yourself, in the web app or with fontego.`
         : "Ask an admin of the workspace to make this change.";
     return (path, how, symlink) => {
-      const reject = hit(rejected, path, symlink);
+      // A symlink also stands for every path below it on the machines that sync it (patternFor).
+      const reject = patternFor(rejected, path, symlink);
       if (reject && how === "write") {
         // Why it is rejected is the workspace's: its own list may keep out anything (someone's code folder), not only
         // the instance's default of what would run code
@@ -112,8 +111,8 @@ export class PathRules {
         );
       }
       if (role === "admin") return;
-      const guarded = reject ?? hit(protectedPaths, path, symlink);
-      const told = guarded ? undefined : hit(instructions, path, symlink);
+      const guarded = reject ?? patternFor(protectedPaths, path, symlink);
+      const told = guarded ? undefined : patternFor(instructions, path, symlink);
       if (guarded || told) {
         const why = guarded ? `It matches "${guarded}" (${where}).` : `It is one of the workspace's instructions for agents (fontego workspace info ${row.slug}).`;
         throw new ApiError(
@@ -130,7 +129,7 @@ export class PathRules {
   /** Whether sync should leave a file out: nobody gets a rejected file on their machine, nor a link to one. */
   hidden(row: WorkspaceRow): (path: string, mode?: string) => boolean {
     const rejected = this.of(row, "rejected").patterns;
-    return (path, mode) => rejected.some((p) => matchPath(p, path) || (mode === "120000" && patternReachesBelow(p, path)));
+    return (path, mode) => patternFor(rejected, path, mode === "120000") !== undefined;
   }
 
   private save(row: WorkspaceRow, kind: PathKind, patterns: string[]) {
