@@ -46,12 +46,19 @@ away with `xattr -d com.apple.quarantine fontego` (Homebrew, npm and the script 
 `npm i -g fontego`, or the script again. Homebrew and Scoop have each version minutes after its release.
 
 In a container, for CI jobs and machines without Node, the image `ghcr.io/fontego-ai/fontego` has the same executable
-(Linux, x64 and arm64) and works in `/work`; give it the address and a token ([Tokens](/guides/tokens/)):
+(Linux, x64 and arm64) and works in `/work`; give it the address and a token ([Tokens](/guides/tokens/)). It keeps its
+configuration in `/config`, the record of this machine's copies included, and `sync` and `watch` only run in those.
+Each run is a new container, so give it a volume there, or a copy cloned in one run won't sync in the next:
 
 ```sh
-docker run --rm -e FONTEGO_URL=https://fontego.example.org -e FONTEGO_TOKEN -v "$PWD:/work" \
+docker run --rm -e FONTEGO_URL=https://fontego.example.org -e FONTEGO_TOKEN -v fontego:/config -v "$PWD:/work" \
   ghcr.io/fontego-ai/fontego clone handbook
+docker run --rm -e FONTEGO_URL=https://fontego.example.org -e FONTEGO_TOKEN -v fontego:/config -v "$PWD:/work" \
+  -w /work/handbook ghcr.io/fontego-ai/fontego sync
 ```
+
+It runs as any user, as the owner of the folder it mounts in a CI job (`--user "$(id -u):$(id -g)"`), with the image
+0.4.1 or later.
 
 Then teach the AI agents on your machine to use it, with `fontego setup` (see [Agents](/guides/agents/)).
 
