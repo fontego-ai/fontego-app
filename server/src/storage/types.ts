@@ -111,6 +111,99 @@ export interface WalkOptions {
   files?: number;
 }
 
+/** What taking paths out of a whole history takes, or would take (removalPlan, removeFromHistory). */
+export interface RemovalPlan {
+  /** The head it was read at */
+  head: string;
+  /** Paths asked for that no commit has */
+  missing: string[];
+  /** Every path taken out, sorted */
+  files: string[];
+  /** Every content each of them had */
+  versions: number;
+  /**
+   * The blobs only those paths ever had, with their size: what the disk gets back, and what may never come in again.
+   * A content another path still has stays (and the empty file is never one).
+   */
+  blobs: Map<string, number>;
+  bytes: number;
+  /** Commits whose id changes */
+  commits: number;
+  /** Of those, the ones that go: they only changed what was taken out */
+  dropped: number;
+  /** Commits in the history */
+  total: number;
+}
+
+/** A commit whose id a rewrite changed: what it is now (null: nothing before it is left), and whether it stayed. */
+export interface RewrittenCommit {
+  old: string;
+  new: string | null;
+  kept: boolean;
+}
+
+/** A history written again without some paths, with the commit on top that says so. */
+export interface HistoryRewrite extends RemovalPlan {
+  oldHead: string;
+  /** The last commit of the new history: the old head without the paths */
+  tip: string;
+  newHead: string;
+  /** Every commit whose id changed, oldest first */
+  map: RewrittenCommit[];
+}
+
+/** The commit a removal (or putting one back) leaves on top: empty, saying what and who */
+export type MarkerCommit = Omit<CommitInput, "parent" | "changes">;
+
+export interface RemoveFromHistoryInput {
+  paths: string[];
+  /** Where the copy of the repository from before goes, whole (a Git bundle) */
+  copy: string;
+  /** The commit on top, from what was found to take out */
+  marker(plan: RemovalPlan): MarkerCommit;
+  /** The new history is written and checked, main still at the old one: if this throws, nothing changes */
+  ready(r: HistoryRewrite): Promise<void> | void;
+  /** Main is at the new history; the old objects are still on disk */
+  moved(r: HistoryRewrite): Promise<void> | void;
+}
+
+export interface RemovalOutcome {
+  rewrite: HistoryRewrite;
+  /** What the repository took on disk before, and after */
+  before: number;
+  after: number;
+}
+
+export interface PutBackInput {
+  /** The copy removeFromHistory left */
+  copy: string;
+  /** The head in the copy: main before the removal */
+  oldHead: string;
+  /** The removal's own commit: what was written after it goes back on top of oldHead */
+  marker: string;
+  putBack: MarkerCommit;
+  ready(r: PutBack): Promise<void> | void;
+}
+
+export interface PutBack {
+  head: string;
+  /** The last commit put back, under newHead */
+  parent: string;
+  newHead: string;
+  /** The commits written after the removal, and what each is now */
+  map: RewrittenCommit[];
+}
+
+/** Not enough free disk for a job that writes before it frees (a removal's copy and new pack, a put back). */
+export class NoRoomError extends Error {
+  constructor(
+    readonly need: number,
+    readonly free: number,
+  ) {
+    super(`It needs ${need} bytes free on the disk, and there are ${free}.`);
+  }
+}
+
 export interface RepoStore {
   readonly kind: string;
   create(ws: string): Promise<void>;
@@ -181,4 +274,25 @@ export interface RepoStore {
   bundle(ws: string, file: string): Promise<Record<string, string> | null>;
   /** Makes a workspace's repository, which must not exist yet, from a file `bundle` wrote (null: an empty one). Its refs. */
   fromBundle(ws: string, file: string | null): Promise<Record<string, string>>;
+
+  // Taking paths out of a whole history (removals/), and putting them back.
+
+  /** What taking these paths out of every commit would take; null when the workspace has no commits. Nothing changes. */
+  removalPlan(ws: string, paths: string[]): Promise<RemovalPlan | null>;
+  /**
+   * Takes paths out of every commit, the one exception to never dropping anything: first a copy of the whole
+   * repository, then the new history apart, checked, then main moves to it (compare-and-swap), and what only the old
+   * history reached goes from the disk. Holds the repository's pack lock throughout (RepoBusyError if another holds
+   * it); the caller holds its writes. NoRoomError, before anything, if the copy and the new pack don't fit.
+   */
+  removeFromHistory(ws: string, input: RemoveFromHistoryInput): Promise<RemovalOutcome>;
+  /** Undoes a removal from its copy: the history from before, with every commit written since on top. */
+  putBack(ws: string, input: PutBackInput): Promise<PutBack>;
+  /**
+   * What a removal left on disk goes now (after one that stopped before it could): the reflogs, then everything no ref
+   * reaches. Holds the pack lock; the caller holds the writes. Returns what the objects take after.
+   */
+  forgetUnreachable(ws: string): Promise<number>;
+  /** Takes away what a removal cut short left in the repository: its refs apart. Nothing else changes. */
+  dropRewriteRefs(ws: string): Promise<void>;
 }

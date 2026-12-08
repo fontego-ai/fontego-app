@@ -5,13 +5,13 @@
 import type { Role } from "../../../core/src/schemas.ts";
 import { MAX_TAGS } from "../../../core/src/tags.ts";
 import { MAX_INSTRUCTIONS, normalizeInstructions } from "../../../core/src/instructions.ts";
-import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
+import type { CategoriesResponse, FolderInfo, HistoryRemoval, HistoryRemovalStatus, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
 import { clear, h, relativeTime } from "../dom.ts";
 import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedList } from "../feed.ts";
 import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
-import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
+import { avatar, button, categoryControl, cliLine, dateText, dateTimeText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { conversationsTab } from "./conversations.ts";
 import { fileCount } from "./explorer.ts";
 import { iconPicker, tagEditor } from "./icon-tags.ts";
@@ -579,6 +579,7 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     const folders = topFolders(c, d);
     if (folders) parts.push(folders);
   }
+  if (c.serverAdmin) parts.push(historySection(c, redraw));
   if (!c.serverAdmin) {
     parts.push(section("Archive and delete", h("p", { class: "muted small" }, "Only a server admin can archive or delete a workspace.")));
   } else if (!c.w.archivedAt) {
@@ -659,6 +660,166 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     );
   }
   return parts;
+}
+
+// --- Settings › Remove from the history (server admins) ---
+
+/** What is being taken out, kept while the page draws again: the paths typed and what the server said it would take */
+let removing: { slug: string; paths: string; plan: HistoryRemoval | null; keepDays: string } | null = null;
+/** The undo or the drop of a copy asked for once, waiting for the second click */
+let armed: string | null = null;
+
+const REMOVAL_STATUS: Record<HistoryRemovalStatus, string> = {
+  check: "Not done",
+  running: "Running",
+  freeing: "Freeing the space",
+  done: "Done",
+  failed: "Failed",
+  undoing: "Being undone",
+  undone: "Undone",
+};
+
+/**
+ * Taking files or folders out of every commit, for good: the paths, what it would take (nothing is done until the
+ * workspace's id is typed), and the removals before, with their undo while the copy from before is kept.
+ */
+function historySection(c: WorkspaceContext, redraw: () => void): Node {
+  const slug = c.w.slug;
+  const draft = removing?.slug === slug ? removing : (removing = { slug, paths: "", plan: null, keepDays: "7" });
+  const paths = h("textarea", { id: "rh-paths", name: "paths", rows: "2", placeholder: "config/secrets.env\nprivate/", autocomplete: "off", spellcheck: "false" });
+  paths.value = draft.paths;
+  const asked = () => paths.value.split("\n").map((p) => p.trim()).filter(Boolean);
+  const check = h("button", { class: "small-button pressable", type: "submit" }, "See what it would take");
+  const form = h(
+    "form",
+    { class: "settings-form" },
+    h("div", { class: "setting" }, h("label", { for: "rh-paths" }, "Files or folders, one a line"), paths, h("div", { class: "setting-actions" })),
+    h("div", { class: "setting-save" }, check),
+  );
+  let plan: HTMLElement | null = null;
+  // What it would take was for the paths as they were: typing anything else asks again
+  paths.addEventListener("input", () => {
+    draft.paths = paths.value;
+    if (!draft.plan) return;
+    draft.plan = null;
+    plan?.remove();
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const list = asked();
+    if (!list.length) return c.done({ ok: false, content: "Name at least one file or folder." });
+    check.disabled = true;
+    try {
+      draft.plan = await api.admin.checkRemoval(slug, list);
+      redraw();
+    } catch (err) {
+      check.disabled = false;
+      c.done({ ok: false, content: messageOf(err) });
+    }
+  });
+  if (draft.plan) {
+    const p = draft.plan;
+    const typed = h("input", { id: "rh-confirm", name: "confirm", placeholder: slug, autocomplete: "off" });
+    const days = h("input", { id: "rh-days", name: "keepDays", type: "number", min: "0", max: "30", step: "1", value: draft.keepDays });
+    days.addEventListener("input", () => (draft.keepDays = days.value));
+    const go = h("button", { class: "small-button danger-solid pressable", type: "submit" }, "Take them out of every commit");
+    const doIt = h(
+      "form",
+      { class: "inline-form" },
+      h("label", { for: "rh-days" }, "Keep a copy to undo it (days)", days),
+      h("label", { for: "rh-confirm" }, `Type ${slug} to do it`, typed),
+      go,
+    );
+    doIt.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (typed.value.trim() !== slug) return c.done({ ok: false, content: `That isn't ${slug}: nothing changed.` });
+      go.disabled = true;
+      try {
+        const r = await api.admin.removeFromHistory(slug, p.paths, Number(days.value || "0"));
+        removing = null;
+        c.done({ ok: r.status !== "failed", content: r.summary }, { changed: true });
+      } catch (err) {
+        go.disabled = false;
+        c.done({ ok: false, content: messageOf(err) });
+      }
+    });
+    plan = h(
+      "div",
+      { class: "danger-zone removal-plan" },
+      h(
+        "div",
+        {},
+        h(
+          "div",
+          {},
+          h("p", {}, p.summary),
+          p.missing.length ? h("p", { class: "muted small" }, `Not in its history, so nothing of them: ${p.missing.join(", ")}`) : null,
+          p.sample.length ? h("p", { class: "muted small" }, `Some of the files: ${p.sample.join(", ")}`) : null,
+          h("p", { class: "muted small" }, "Every commit from the first that had them on gets a new id. Copies synced on people’s machines keep their files of them, never sent again."),
+        ),
+      ),
+      h("div", {}, doIt),
+    );
+    setTimeout(() => typed.focus(), 0);
+  }
+  const done = h("div", { class: "removals" }, h("p", { class: "muted small" }, "Reading what was taken out before…"));
+  void api.admin.removals(slug).then(
+    (list) => done.replaceChildren(...removalRows(c, list, redraw)),
+    (err) => done.replaceChildren(h("p", { class: "muted small" }, messageOf(err))),
+  );
+  const shownPaths = asked().length ? asked().map((x) => (/^[\w./@%+=:,-]+$/.test(x) ? x : `'${x.replace(/'/g, `'\\''`)}'`)).join(" ") : "PATH...";
+  return section(
+    "Remove from the history",
+    h("p", { class: "muted small" }, "Takes files or folders out of every commit, for good: a secret, or what should never have gone in. Nobody can write meanwhile."),
+    form,
+    plan,
+    done,
+    cliLine(`fontego admin history remove ${slug} ${shownPaths} --check`),
+  );
+}
+
+function removalRows(c: WorkspaceContext, list: HistoryRemoval[], redraw: () => void): Node[] {
+  if (!list.length) return [h("p", { class: "muted small" }, "Nothing was ever taken out of its history.")];
+  const slug = c.w.slug;
+  const twice = (key: string, first: string, then: string, act: (b: HTMLButtonElement) => Promise<HistoryRemoval>) =>
+    armed === key
+      ? button(then, async (b) => {
+          b.disabled = true;
+          try {
+            const r = await act(b);
+            armed = null;
+            c.done({ ok: r.status !== "failed", content: r.summary }, { changed: true });
+          } catch (err) {
+            armed = null;
+            c.done({ ok: false, content: messageOf(err) });
+          }
+        }, "danger-solid")
+      : button(first, () => {
+          armed = key;
+          redraw();
+        }, "danger");
+  return list.map((r) => {
+    const who = r.by ? r.by.name || r.by.email : "someone no longer here";
+    const when = r.at ? dateTimeText(r.at) : "";
+    return h(
+      "div",
+      { class: "removal" },
+      h(
+        "div",
+        {},
+        h("strong", {}, `${r.id}. ${REMOVAL_STATUS[r.status]}`),
+        h("p", { class: "small" }, r.summary),
+        h("p", { class: "muted small" }, `By ${who}${when ? `, ${when}` : ""}.${r.copy ? ` The copy from before stays until ${dateText(r.copy.until)}.` : ""}`),
+        r.error && r.status !== "failed" ? h("p", { class: "muted small" }, r.error) : null,
+      ),
+      h(
+        "div",
+        { class: "removal-actions" },
+        r.undoable && r.id !== null ? twice(`${slug}:${r.id}:undo`, "Undo…", "Put them back", () => api.admin.undoRemoval(slug, r.id!)) : null,
+        r.copy && r.status === "done" && r.id !== null ? twice(`${slug}:${r.id}:drop`, "Drop the copy…", "Drop it: no undo after", () => api.admin.dropRemovalCopy(slug, r.id!)) : null,
+      ),
+    );
+  });
 }
 
 export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]> = [

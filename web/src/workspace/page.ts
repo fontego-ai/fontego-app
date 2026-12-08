@@ -441,6 +441,9 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const same = now ? sameDescription(now, f.w) : !!f.w.archivedAt;
     if (!same) return host.render();
   }
+  // Its history was rewritten (paths taken out of every commit, or put back): every commit it shows has another id now,
+  // so the page again, unless someone is in the middle of an edit (saving it then merges as any other)
+  if (change.history?.has(f.w.slug) && !editingIn(f.w.slug)) return host.render();
   // A conversation here changed; or people did, or the connection came back (people: true), and names or what was
   // missed may have: the Conversations tab, if it shows, takes it where it is
   if (change.conversations?.has(f.w.slug) || change.people) void refreshConversations(f.ctx);

@@ -43,6 +43,7 @@ import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
 import { RepoUpkeep } from "./storage/upkeep.ts";
 import { openStorage } from "./storage/storage.ts";
+import { HistoryRemovals } from "./removals/removals.ts";
 import { createWeb } from "./web.ts";
 import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
@@ -139,6 +140,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     history: new HistoryIndex(db, repos, workspaces, audit),
     conversations: new Conversations(db),
     lastChanges: new LastChanges(repos),
+    removals: new HistoryRemovals(db, config.dataDir),
     identity,
     // This server is the authorization server of its MCP (oauth/): one for every client, the CLI included
     authorization: authorizationOf(config),
@@ -150,14 +152,20 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
 }
 
 export function startServer(ctx: Context) {
-  // If it stopped between a commit and its row in the change log, the row comes back from the commit's ids; then
-  // every workspace's commits are brought up to its history, which needs the log to say who wrote each.
-  void recoverAllChanges(ctx)
+  // A history a server admin was rewriting when it stopped is finished, or left as it was, first (its workspace takes
+  // no writes until then). If it stopped between a commit and its row in the change log, the row comes back from the
+  // commit's ids; then every workspace's commits are brought up to its history, which needs the log to say who wrote each.
+  void ctx.removals
+    .recover(ctx)
+    .catch((e) => console.error(`removals left halfway: ${(e as Error).message}`))
+    .then(() => recoverAllChanges(ctx))
     .then(() => ctx.history.catchUpAll())
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   ctx.tokenNotices.start();
   // Every repository a minute from now, and each a while after it is written to (storage/upkeep.ts)
   ctx.upkeep.start();
+  // The copies kept to undo a removal from a history, until their date, and a removal left halfway finished
+  ctx.removals.start(ctx);
   forgetOldConversations(ctx);
   const api = createApi(ctx, OPERATIONS);
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).

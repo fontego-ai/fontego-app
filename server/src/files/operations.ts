@@ -78,18 +78,29 @@ async function historyPlace(ctx: Context, slug: string, raw: string, rev: string
     const of = (p: string) => (p ? p.replace(/\/$/, "") : "the whole workspace");
     throw badRequest("invalid_cursor", `That cursor is for the history of ${of(c.path)}, not of ${of(path)}.`, again);
   }
-  if (!(await ctx.repos.resolve(slug, c.rev))) {
-    throw badRequest("invalid_cursor", `The history that cursor reads isn't in "${slug}" any more.`, "Leave the cursor out for the newest commits.");
+  const at = await revisionNow(ctx, slug, c.rev);
+  // Pages counted from a commit a removal rewrote don't count the same any more
+  if (at?.removals.length) {
+    throw badRequest("history_rewritten", `Paths were taken out of the history of "${slug}" since that cursor's first page, so its pages count differently now.`, "Leave the cursor out and start again from the newest commits.");
   }
-  return { rev: c.rev, skip: c.skip };
+  if (!at?.rev) throw badRequest("invalid_cursor", `The history that cursor reads isn't in "${slug}" any more.`, "Leave the cursor out for the newest commits.");
+  return { rev: at.rev, skip: c.skip };
+}
+
+/** What a revision a client holds is now: one from before a removal from the history leads to the commit it became. */
+function revisionNow(ctx: Context, slug: string, asked: string) {
+  const row = ctx.workspaces.get(slug);
+  return row ? ctx.removals.translate(ctx, row, asked) : Promise.resolve(null);
 }
 
 /** The revision asked for, or the head; 404 if it doesn't exist. */
 async function revision(ctx: Context, slug: string, asked: string | undefined): Promise<string | null> {
   if (!asked) return ctx.repos.head(slug);
-  const r = await ctx.repos.resolve(slug, asked);
+  const r = await revisionNow(ctx, slug, asked);
   if (!r) throw notFound(`Revision ${asked} doesn't exist in "${slug}".`);
-  return r;
+  // Everything before it was taken out of the history: there was nothing then
+  if (!r.rev) throw notFound(`Revision ${asked} of "${slug}" had only paths that were taken out of its history since.`);
+  return r.rev;
 }
 
 export const fileOperations = [
@@ -286,15 +297,22 @@ export const fileOperations = [
       if (!head) return { head: null, since, reset: since !== null, changes: [] };
       if (since === head) return { head, since, reset: false, changes: [] };
       let from: string | null = null;
+      let reset = since !== null;
+      let removed: string[] = [];
       if (since) {
-        const known = await ctx.repos.resolve(slug, since);
-        if (known && (await ctx.repos.isAncestor(slug, known, head))) from = known;
+        // A base from before a removal from the history is the commit it became (null: nothing before it is left, so
+        // everything is new): the copy gets what changed, never a reset that would take its files of those paths away
+        const known = await ctx.removals.translate(ctx, workspace.row, since);
+        if (known && (known.rev === null || (await ctx.repos.isAncestor(slug, known.rev, head)))) {
+          from = known.rev;
+          reset = false;
+          removed = ctx.removals.removedPaths(workspace.row.id, known.removals);
+        }
       }
-      const reset = since !== null && from === null;
       // Rejected files never reach anyone's machine, even one that was in the workspace before the rule.
       const hidden = ctx.pathRules.hidden(workspace.row);
       const changes = (await ctx.repos.diff(slug, from, head)).filter((c) => !hidden(c.path, c.mode));
-      return { head, since, reset: reset || since === null, changes };
+      return { head, since, reset: reset || since === null, changes, ...(removed.length ? { removed } : {}) };
     },
   }),
 

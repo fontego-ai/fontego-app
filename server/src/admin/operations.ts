@@ -405,6 +405,9 @@ export const adminOperations = [
       if (body.confirm !== row.slug) {
         throw badRequest("confirm", `Deleting "${row.slug}" can't be undone: type its id to confirm.`, `fontego admin workspaces delete ${row.slug} --confirm ${row.slug}`);
       }
+      if (ctx.removals.rewriting(row.slug)) {
+        throw new ApiError(409, "history_rewriting", `The history of "${row.slug}" is being rewritten right now.`, `Wait for it to end (fontego admin history removals ${row.slug}) and delete it again.`);
+      }
       // Who saw it, to tell them it went
       const readers = row.creating ? null : ctx.workspaces.readerIds(row.slug);
       // After any write still in flight; the repository goes first, so a failure leaves the workspace archived (or the
@@ -425,6 +428,8 @@ export const adminOperations = [
           ctx.preferences.forgetWorkspace(row.slug);
         }
       });
+      // The copies kept to undo a removal from its history go with it
+      if (!row.creating) await ctx.removals.forgetWorkspace(row.id);
       if (readers) workspacesChanged(ctx, row.slug, readers);
       return { deleted: row.slug };
     },

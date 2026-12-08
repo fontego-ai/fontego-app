@@ -235,7 +235,8 @@ async function deleteMany(
     }
     ops = [{ op: "delete", path: paths[0]!, baseHash: body.baseHash }];
   } else {
-    rev = await ctx.repos.resolve(slug, body.rev!);
+    // One read before a removal from the history is the commit it became
+    rev = (await ctx.removals.translate(ctx, workspace.row, body.rev!))?.rev ?? null;
     if (!rev) {
       throw new ApiError(409, "unknown_rev", `The commit --rev names isn't one "${slug}" has. Nothing was deleted.`, `Read them again: fontego ls ${slug} FOLDER --json gives the latest as rev.`);
     }

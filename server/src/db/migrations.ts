@@ -493,4 +493,56 @@ export const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   CREATE TRIGGER ids_conversations AFTER INSERT ON conversations BEGIN UPDATE ids SET last = MAX(last, NEW.id) WHERE name = 'conversations'; END;
   `,
+  `
+  -- Taking files and folders out of a workspace's whole history (2026-12-08, removals/). Each removal, numbered within
+  -- its workspace, with what it took out and its copy from before, kept a while to undo it. What each commit it
+  -- rewrote is now, kept for good, so an id a synced copy or a link still holds leads to the new one (a removal of
+  -- something already rewritten adds its own rows: an old id goes through each in turn). And the contents only the
+  -- paths taken out had, which never come in again: by hash, never the contents.
+  CREATE TABLE history_removals (
+    workspace_id   INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    id             INTEGER NOT NULL,              -- from 1 in each workspace
+    paths          TEXT NOT NULL,                 -- JSON list of the files and folders taken out
+    status         TEXT NOT NULL CHECK (status IN ('running', 'freeing', 'done', 'failed', 'undoing', 'undone')),
+    user_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    old_head       TEXT NOT NULL,                 -- main before
+    new_head       TEXT,                          -- its own commit on top, once the new history is written
+    undo_head      TEXT,                          -- the commit that puts it back, once written
+    missing        TEXT NOT NULL DEFAULT '[]',    -- JSON: paths asked for that no commit had
+    sample         TEXT NOT NULL DEFAULT '[]',    -- JSON: some of the files taken out
+    files          INTEGER NOT NULL DEFAULT 0,
+    versions       INTEGER NOT NULL DEFAULT 0,
+    bytes          INTEGER NOT NULL DEFAULT 0,
+    commits        INTEGER NOT NULL DEFAULT 0,    -- whose id changed
+    dropped        INTEGER NOT NULL DEFAULT 0,    -- of those, the ones that went
+    total          INTEGER NOT NULL DEFAULT 0,    -- in the history before
+    disk_before    INTEGER NOT NULL DEFAULT 0,
+    disk_after     INTEGER,
+    copy_bytes     INTEGER,                       -- the copy from before; null once it is gone
+    copy_until     TEXT,
+    changes_until  INTEGER NOT NULL DEFAULT 0,    -- the last row of the change log the copy holds
+    error          TEXT,
+    created_at     TEXT NOT NULL,
+    finished_at    TEXT,
+    undone_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    undone_at      TEXT,
+    PRIMARY KEY (workspace_id, id)
+  ) WITHOUT ROWID;
+  CREATE TABLE history_map (
+    workspace_id   INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    old_id         TEXT NOT NULL,
+    new_id         TEXT,                          -- null: nothing before it is left
+    kept           INTEGER NOT NULL,              -- 0: it went, and new_id is the commit it stands for
+    removal        INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, old_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX history_map_removal ON history_map(workspace_id, removal);
+  CREATE TABLE removed_blobs (
+    workspace_id   INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    hash           TEXT NOT NULL,
+    removal        INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, hash)
+  ) WITHOUT ROWID;
+  CREATE INDEX removed_blobs_removal ON removed_blobs(workspace_id, removal);
+  `,
 ];

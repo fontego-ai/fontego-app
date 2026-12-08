@@ -30,6 +30,8 @@ import type {
   ExtensionsResponse,
   FileMeta,
   FoldersResponse,
+  HistoryRemoval,
+  HistoryRemovalList,
   HistoryResponse,
   InstanceInfo,
   InvitationResult,
@@ -259,6 +261,14 @@ export const api = {
     archive: (slug: string) => call<WorkspaceInfo>("PUT", `/v1/admin/workspaces/${enc(slug)}/archived`),
     unarchive: (slug: string) => call<WorkspaceInfo>("DELETE", `/v1/admin/workspaces/${enc(slug)}/archived`),
     deleteWorkspace: (slug: string, confirm: string) => call<{ deleted: string }>("DELETE", `/v1/admin/workspaces/${enc(slug)}`, { confirm }),
+    /** What taking files or folders out of a workspace's whole history would take: nothing is done */
+    checkRemoval: (slug: string, paths: string[]) => call<HistoryRemoval>("POST", `/v1/admin/workspaces/${enc(slug)}/history/removals`, { paths }),
+    /** Takes them out, for good: the answer when it is done, or (202) while it runs */
+    removeFromHistory: (slug: string, paths: string[], keepDays: number) =>
+      call<HistoryRemoval>("POST", `/v1/admin/workspaces/${enc(slug)}/history/removals`, { paths, confirm: true, keepDays }),
+    removals: (slug: string, signal?: AbortSignal) => get<HistoryRemovalList>(`/v1/admin/workspaces/${enc(slug)}/history/removals`, signal).then((r) => r.removals),
+    undoRemoval: (slug: string, id: number) => call<HistoryRemoval>("POST", `/v1/admin/workspaces/${enc(slug)}/history/removals/${id}/undo`, { confirm: true }),
+    dropRemovalCopy: (slug: string, id: number) => call<HistoryRemoval>("DELETE", `/v1/admin/workspaces/${enc(slug)}/history/removals/${id}/copy`, { confirm: true }),
     paths: (slug: string) => call<{ rules: PathRule[] }>("GET", `/v1/workspaces/${enc(slug)}/paths`).then((r) => r.rules),
     setPath: (slug: string, kind: PathRule["kind"], pattern: string, on: boolean) =>
       call<{ rules: PathRule[] }>(on ? "PUT" : "DELETE", `/v1/workspaces/${enc(slug)}/paths/${kind}/${encPath(pattern)}`),

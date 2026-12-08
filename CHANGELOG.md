@@ -6,6 +6,24 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 
 ## Unreleased
 
+### Removing files from a history
+
+- **`fontego admin history remove WORKSPACE PATH...`** takes files or folders out of every commit of a workspace, for
+  good: a secret, or what should never have gone in. It says first what it would take (files, versions, size, the
+  commits that change; `--check` only that) and, at a terminal, asks for the workspace's id; `--yes` for scripts. In
+  the web app, server admins have it in the workspace's Settings, with the same check and the id typed. Server admins
+  only.
+- **Nothing half done:** the server keeps a copy of the repository first, to undo it (7 days by default,
+  `--keep-days`), and does nothing without room for it; the workspace takes no writes meanwhile (503
+  `history_rewriting`, which sync and watch wait out), reads go on, and a server stopped half-way finishes it, or
+  leaves it as it was, when it starts. The space is freed at once. A last commit says what was taken out.
+- **Every old commit id still works:** history, files, activity, sync and links answer for the commits of before, and
+  synced copies follow by themselves, keeping what they had of those paths on their disk, never sent again (the server
+  refuses those contents at any path). A `history` live event when it starts and when it ends.
+- **`fontego admin history removals`, `undo` and `drop-copy`:** what was taken out, each with its copy; the last one
+  put back as it was, with what was written since on top; its copy dropped before its date.
+- **The guide Removing files from a workspace's history.**
+
 ### Backups
 
 - **`fontego-server backup DIR`** backs the server up while it runs, into a new folder: the database, each

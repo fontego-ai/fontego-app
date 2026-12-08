@@ -14,7 +14,7 @@
 // RENEW_MS while the tab is seen, never per key. Hidden for GRACE_MS, or closed, the tab takes it back.
 
 import type { ConversationEvent } from "../../core/src/conversations.ts";
-import type { CommitEvent, FoldersEvent, PresenceActivity, PresenceEntry, ReadyEvent } from "../../core/src/types.ts";
+import type { CommitEvent, FoldersEvent, HistoryEvent, PresenceActivity, PresenceEntry, ReadyEvent } from "../../core/src/types.ts";
 import { api } from "./api.ts";
 
 /** Hidden for this long, a tab lets go of the connection and of its presence */
@@ -57,6 +57,8 @@ export interface LiveChange {
   conversations?: Set<string>;
   /** The workspaces where the line of a top folder was set or taken away (every one, after a cut: something may have) */
   folders?: Set<string>;
+  /** The workspaces whose history a server admin rewrote (paths taken out of every commit, or put back), or tried to */
+  history?: Set<string>;
 }
 
 type Message =
@@ -133,6 +135,7 @@ function later(fill: (c: LiveChange) => void) {
     held.commits.push(...c.commits);
     for (const w of c.conversations ?? []) (held.conversations ??= new Set()).add(w);
     for (const w of c.folders ?? []) (held.folders ??= new Set()).add(w);
+    for (const w of c.history ?? []) (held.history ??= new Set()).add(w);
   }, BATCH_MS);
 }
 
@@ -162,6 +165,10 @@ function handle(type: string, data: unknown) {
     later((b) => (b.conversations ??= new Set()).add((data as ConversationEvent).workspace));
   } else if (type === "folders") {
     later((b) => (b.folders ??= new Set()).add((data as FoldersEvent).workspace));
+  } else if (type === "history") {
+    // Only when it ends: every commit id the page holds changed (or, failed, the list of removals did)
+    const e = data as HistoryEvent;
+    if (e.status === "done" || e.status === "undone" || e.status === "failed") later((b) => (b.history ??= new Set()).add(e.workspace));
   } else if (type === "presence") {
     const p = data as { workspace: string; here: PresenceEntry[] };
     if (p.here.length) presence.set(p.workspace, p.here);
