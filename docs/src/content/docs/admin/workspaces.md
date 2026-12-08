@@ -113,7 +113,9 @@ fontego workspaces --tag clients            # the workspaces with it; --tag clie
 ```
 
 Both only count the workspaces you see: nobody learns of a tag that only workspaces they aren't in have. The web app
-suggests the ones in use when adding one.
+suggests the ones in use when adding one, in Settings and in **New workspace**, which also offers the icon: from a
+template, both start as the template's, and only what you change is sent (`--icon` and `--tags` win over the
+template's, also to say none).
 
 A server admin can rename a tag, or take it away, in every workspace at once, archived ones too: in the web app,
 Admin › Tags, which lists every tag with how many workspaces have it; with the CLI:

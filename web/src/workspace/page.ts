@@ -12,6 +12,7 @@ import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type Workspac
 import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
 import { changedPaths } from "./extension.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
+import { tagsInUse } from "./icon-tags.ts";
 import { refreshConversations } from "./conversations.ts";
 import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
@@ -85,16 +86,6 @@ export function upHref(): string | null {
 }
 
 export const focusFiles = () => frame?.explorer.focusFilter();
-
-/**
- * The tags of the workspaces this person sees, the most used first: what Settings suggests. The same list GET /tags
- * counts (the workspaces in their lists), so it needs no call of its own and names nothing they don't see.
- */
-function tagsInUse(list: WorkspaceInfo[]): string[] {
-  const counts = new Map<string, number>();
-  for (const w of list) for (const t of w.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
-}
 
 function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTMLElement): HTMLElement {
   const isPinned = () => pinned().includes(w.slug);

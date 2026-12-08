@@ -2,7 +2,7 @@
 // area with every workspace as a card, the open one, or one of those pages. Routes live in the URL hash, so Back,
 // reload and shared links work.
 
-import { normalizeTag } from "../../core/src/tags.ts";
+import { MAX_TAGS, normalizeTag } from "../../core/src/tags.ts";
 import { CLI_CLIENT_ID } from "../../core/src/sessions.ts";
 import type { AuthorizationRequest, CategoriesResponse, FirstAdmin, InstanceInfo, LinkInfo, Me, OtherAccount, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
@@ -18,6 +18,7 @@ import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } fro
 import { forgetPrefs, pinned, refreshPrefs, usePrefs } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
 import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
+import { iconPicker, tagEditor, tagsInUse } from "./workspace/icon-tags.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 import { LIFETIMES } from "./tokens.ts";
@@ -353,19 +354,24 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     h("option", { value: "" }, "Empty"),
     usable.map((t) => h("option", { value: t.name }, t.description ? `${t.name} · ${t.description}` : t.name)),
   );
-  // What the chosen template brings besides its files: its icon, its tags and the line of its top folders
+  // Its icon and tags start as the chosen template's, which shows them; a template change brings its own unless they
+  // were changed here. They go to the API (and the CLI line) only when they differ from the template's.
+  const chosen = () => usable.find((x) => x.name === template.value) ?? null;
+  const base = (t = chosen()) => ({ icon: t?.icon ?? null, tags: t?.tags ?? [] });
+  const icon = iconPicker("new", null, () => sync());
+  const tags = tagEditor("new", [], tagsInUse([...state.workspaces, ...state.archived]), () => sync());
+  const sameTags = (a: string[], b: string[]) => a.join(",") === b.join(",");
+  const differs = () => {
+    const b = base();
+    return { icon: icon.value() !== b.icon, tags: !sameTags(tags.list, b.tags) };
+  };
+  // Besides its files, icon and tags: the line of its top folders
   const brings = h("p", { class: "template-brings" });
   const showBrings = () => {
-    const t = usable.find((x) => x.name === template.value);
+    const t = chosen();
     clear(brings);
-    brings.hidden = !t || (!t.icon && !t.tags.length && !t.folders);
-    if (t)
-      append(brings, [
-        "Brings ",
-        t.icon ? [workspaceIcon(t.icon), h("code", {}, t.icon)] : null,
-        t.tags.map((x) => h("span", { class: "tag" }, x)),
-        t.folders ? `and a line for ${plural(t.folders, "top folder")}.` : "",
-      ]);
+    brings.hidden = !t?.folders;
+    if (t?.folders) brings.append(`${t.name} also brings a line for ${plural(t.folders, "top folder")}.`);
   };
   const cli = cliLine("fontego workspace create ID");
   const quote = (s: string) => `"${s.replace(/(["\\$`])/g, "\\$1")}"`;
@@ -375,6 +381,9 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     if (category.value.trim()) parts.push(`--category ${quote(category.value.trim())}`);
     if (description.value.trim()) parts.push(`--description ${quote(description.value.trim())}`);
     if (template.value) parts.push(`--template ${template.value}`);
+    const d = differs();
+    if (d.icon) parts.push(`--icon ${icon.value() ?? "none"}`);
+    if (d.tags) parts.push(`--tags ${quote(tags.list.join(", "))}`);
     clear(cli);
     append(cli, ["In the terminal: ", h("code", {}, parts.join(" "))]);
   };
@@ -389,26 +398,44 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   category.addEventListener("input", sync);
   category.addEventListener("change", sync);
   description.addEventListener("input", sync);
+  let was = base();
   template.addEventListener("change", () => {
+    const next = base();
+    if (icon.value() === was.icon) icon.set(next.icon);
+    if (sameTags(tags.list, was.tags)) tags.set(next.tags);
+    was = next;
     showBrings();
     sync();
   });
   showBrings();
   const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Create");
+  const failed = (content: string) => {
+    clear(notice);
+    notice.appendChild(h("div", { class: "notice fail", role: "status" }, content));
+  };
   const form = h(
     "form",
-    { class: "inline-form" },
-    h("label", { for: "new-name" }, "Name", name),
-    h("label", { for: "new-slug" }, "Id", slug),
-    h("label", { for: "new-cat" }, "Category", category, cats),
-    h("label", { for: "new-desc" }, "Description", description),
-    usable.length ? h("label", { for: "new-tpl" }, "Template", template) : null,
-    submit,
+    { class: "new-ws-form" },
+    h(
+      "div",
+      { class: "inline-form" },
+      h("label", { for: "new-name" }, "Name", name),
+      h("label", { for: "new-slug" }, "Id", slug),
+      h("label", { for: "new-cat" }, "Category", category, cats),
+      h("label", { for: "new-desc" }, "Description", description),
+      usable.length ? h("label", { for: "new-tpl" }, "Template", template) : null,
+    ),
+    icon.row,
+    tags.row,
+    h("div", { class: "new-ws-end" }, submit),
   );
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!tags.addTyped()) return;
+    if (tags.list.length > MAX_TAGS) return failed(`A workspace takes up to ${MAX_TAGS} tags, and these are ${tags.list.length}. Take some away.`);
     submit.disabled = true;
     const id = slug.value.trim();
+    const d = differs();
     try {
       const w = await api.admin.createWorkspace({
         slug: id,
@@ -416,16 +443,20 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
         ...(category.value.trim() ? { category: category.value.trim() } : {}),
         ...(description.value.trim() ? { description: description.value.trim() } : {}),
         ...(template.value ? { template: template.value } : {}),
+        ...(d.icon ? { icon: icon.value() } : {}),
+        ...(d.tags ? { tags: [...tags.list] } : {}),
       });
       newOpen = false;
       templates = null;
+      // Gone to another page meanwhile: it stays open, and the new workspace comes into the list and the sidebar
+      if (parseRoute(location.hash).name !== "home") return void (await catchUp());
       await refreshWorkspaces().catch(() => {});
       setNotice({ ok: true, content: `Workspace ${w.slug} created; you are its admin.` });
       go(hrefs.workspace(w.slug));
     } catch (err) {
       submit.disabled = false;
-      clear(notice);
-      notice.appendChild(h("div", { class: "notice fail", role: "status" }, withHint(err)));
+      if (parseRoute(location.hash).name !== "home") return setNotice({ ok: false, content: withHint(err) });
+      failed(withHint(err));
     }
   });
   sync();
