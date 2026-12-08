@@ -30,6 +30,11 @@ export interface GitOptions {
   ok?: number[];
   /** Nothing of the server's own network setup or home folder (OUTSIDE_ENV): for what someone outside asked */
   isolated?: boolean;
+  /**
+   * Stops it: git runs in a process group of its own, and the whole group goes, since `git repack` leaves the
+   * `pack-objects` it started running (and writing into the repository) when only it is killed. The call then throws.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -59,22 +64,64 @@ export async function git(args: string[], opts: GitOptions = {}): Promise<GitRes
   const env = { ...baseEnv(opts.isolated), ...(opts.env ?? {}) };
   if (opts.gitDir) env.GIT_DIR = opts.gitDir;
   const input = typeof opts.input === "string" ? new TextEncoder().encode(opts.input) : opts.input;
+  const signal = opts.signal;
+  signal?.throwIfAborted();
   const proc = Bun.spawn(["git", ...args], {
     env,
     stdin: input ?? "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    // Its own process group, so that stopping it stops what it started too
+    ...(signal ? { detached: true } : {}),
   });
+  const stop = () => {
+    try {
+      process.kill(-proc.pid, "SIGTERM");
+    } catch {
+      proc.kill();
+    }
+  };
+  signal?.addEventListener("abort", stop, { once: true });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
+  ]).finally(() => signal?.removeEventListener("abort", stop));
+  if (signal?.aborted) {
+    // git itself has gone; what it started may still be cleaning up its temporary files
+    await groupGone(proc.pid);
+    signal.throwIfAborted();
+  }
   const ok = opts.ok ?? [0];
   if (!ok.includes(code)) {
-    throw new GitError(`git ${args[0]} failed (${code}): ${stderr.trim()}`, code, stderr);
+    throw new GitError(`git ${command(args)} failed (${code}): ${stderr.trim()}`, code, stderr);
   }
   return { code, stdout: new Uint8Array(stdout), stderr };
+}
+
+/** The git command a call runs, past the options before it (`-c key=value`) */
+const command = (args: string[]) => args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c") ?? args[0];
+
+/** Waits until no process of that group is left, at most `ms`; past that, kills what is. */
+async function groupGone(group: number, ms = 5000): Promise<void> {
+  const alive = () => {
+    try {
+      process.kill(-group, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const end = Date.now() + ms;
+  while (alive()) {
+    if (Date.now() > end) {
+      try {
+        process.kill(-group, "SIGKILL");
+      } catch {}
+      return;
+    }
+    await Bun.sleep(20);
+  }
 }
 
 /**

@@ -9,7 +9,7 @@
 import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
 import { connect, type PeerCertificate } from "node:tls";
 import { join } from "node:path";
-import { betaTurnOn } from "@fontego/core";
+import { betaTurnOn, formatBytes } from "@fontego/core";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
 import { ApiError } from "../errors.ts";
@@ -19,6 +19,8 @@ import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
 import { buildContext } from "../server.ts";
+import { packRoom } from "../storage/git-disk.ts";
+import { packNeeded } from "../storage/upkeep.ts";
 import { firstRunWould, planFromConfig } from "./init.ts";
 import { readTemplates, TEMPLATE_MANIFEST } from "../workspaces/templates.ts";
 
@@ -44,6 +46,15 @@ export interface DoctorReport {
 }
 
 const GIB = 1024 ** 3;
+
+function freeBytesOf(dir: string): number | null {
+  try {
+    const fs = statfsSync(dir);
+    return fs.bavail * fs.bsize;
+  } catch {
+    return null;
+  }
+}
 
 function isLocalHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, "").toLowerCase();
@@ -234,6 +245,43 @@ export async function runDoctor(
       missing.length ? `${ctx.repos.kind}: no repository for ${missing.join(", ")}` : `${ctx.repos.kind}, ${count} workspace(s)`,
       missing.length ? "Restore those repositories from a backup, or delete the workspaces." : undefined,
     );
+    // Repositories: what they take, and whether each one is packed as the server keeps them (storage/upkeep.ts)
+    let total = 0;
+    let looseObjects = 0;
+    let counted = 0;
+    const unpacked: string[] = [];
+    let noRoom = false;
+    const diskFree = freeBytesOf(dir);
+    for (const w of ctx.workspaces.listAll()) {
+      const s = await ctx.repos.objects(w.slug);
+      if (!s) continue;
+      counted++;
+      total += s.loose.bytes + s.packed.bytes;
+      looseObjects += s.loose.objects;
+      const needs = packNeeded(s, "auto");
+      const said: string[] = [];
+      if (s.leftovers) said.push(`a pack cut short left ${s.leftovers} copy(ies) of a pack, counted twice`);
+      else if (needs === "full") said.push(`${s.packed.packs} packs`);
+      if (needs === "loose") said.push(`${s.loose.objects} loose objects (${formatBytes(s.loose.bytes)})`);
+      if (needs && diskFree !== null && diskFree < packRoom(s, needs)) {
+        said.push(`no room to pack it: it needs ${formatBytes(packRoom(s, needs))} free`);
+        noRoom = true;
+      }
+      if (said.length) unpacked.push(`${w.slug}: ${said.join(", ")}`);
+    }
+    add(
+      "repositories",
+      unpacked.length ? "warn" : "ok",
+      unpacked.length
+        ? `waiting to be packed: ${unpacked.join("; ")}`
+        : `${counted} repositor${counted === 1 ? "y" : "ies"}, ${formatBytes(total)} on disk, packed (${looseObjects} loose object(s) from recent writes)`,
+      unpacked.length
+        ? noRoom
+          ? `Free some room on the disk (${diskFree === null ? "?" : formatBytes(diskFree)} free): a pack writes its new packs before the old copies go. Then fontego-server repack.`
+          : "The server packs a repository a few minutes after it is written to, and every one a minute after it starts. To do it now: fontego-server repack, or fontego admin storage repack."
+        : undefined,
+    );
+
     // Creations that didn't finish: nobody sees them, and their id stays taken until they are redone or deleted.
     const unfinished = ctx.workspaces.unfinished();
     const interrupted = unfinished.filter((w) => !w.running);

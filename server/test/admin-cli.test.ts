@@ -56,4 +56,19 @@ describe("fontego-server", () => {
     expect(run("member", "set", "solo", "bo@example.org", "admin").code).toBe(0);
     expect(run("member", "remove", "solo", "admin@example.org").code).toBe(0);
   });
+
+  test("repack packs what writes left loose, one workspace or every one, and says how", () => {
+    expect(run("workspace", "create", "bakery", "--template", "demo").code).toBe(0);
+    const r = run("repack", "bakery", "--json");
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).repacked).toEqual([{ workspace: "bakery", packs: [expect.objectContaining({ mode: "loose", status: "packed" })] }]);
+    expect(run("repack", "bakery").out).toBe("bakery: nothing loose to pack\n");
+    const full = JSON.parse(run("repack", "--full", "--json").out).repacked;
+    expect(full.map((w: any) => [w.workspace, w.packs.map((p: any) => `${p.mode} ${p.status}`)])).toEqual([
+      ["bakery", ["full packed"]],
+      ["solo", ["full packed"]],
+    ]);
+    const unknown = run("repack", "nope", "--json");
+    expect([unknown.code, JSON.parse(unknown.out).error.code]).toEqual([1, "not_found"]);
+  });
 });

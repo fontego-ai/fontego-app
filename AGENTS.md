@@ -45,10 +45,10 @@ sync, made so that each person works with their own agent. This repo is the serv
 | `server/src/mcp/` | The MCP at `/mcp`, the only part that loads the official SDK (`@modelcontextprotocol/server`): `endpoint.ts` (who calls, the 401, the Origin, the SDK's handler for both eras of the protocol), `tools.ts` (each operation's tool, made from its command, and who sees which), `call.ts` (a call through the router, and its answer: data, the CLI's text, cuts), `resource.ts` (its address and its protected resource metadata, RFC 9728), `instructions.ts` (what it tells a client when it connects) |
 | `server/src/context.ts`, `server.ts` | What every handler can use, and where it is built |
 | `server/src/db/` | `database.ts` opens SQLite (people, tokens as SHA-256, workspaces, members, logs); `migrations.ts`, in order, only ever appended to |
-| `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter) |
+| `server/src/storage/` | `types.ts` (the contract) and `git-disk.ts` (the "disk" adapter); `upkeep.ts`, which keeps every repository packed, by itself (see "Packing the repositories") |
 | `server/bench/` | Measurements to run by hand, not tests: `activity.ts` builds 50 workspaces of 2,000 commits and times the activity, the lists and the last changes |
 | `server/src/policy.ts` | Content rules that apply everywhere (size, secrets) |
-| `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, templates, member, doctor |
+| `server/src/main.ts` | `fontego-server`: serve, init, admin-link, user, token, workspace, templates, member, repack, doctor |
 | `server/src/install/` | `init.ts` (the first run without questions, from options or `[init]` in the config file) and `doctor.ts` (what production still needs) |
 | `server/src/web.ts` | Serves the web app, bundled on the first request (its CSP allows frames of this server only, `frame-src 'self'`, for the views of extensions), and its icon, which the page asks for by a fingerprint of its content (`/favicon.svg?v=…`, kept a year): browsers keep a favicon by its address past reloads, so a new logo or version needs a new address |
 | `web/` | The web app: every workspace as a card by category, with its icon and tags (the home filters by tags too, `#/?tag=a,b`); inside one, two columns that don't step on each other: the files on the left (a grid of folders, each top-level one with its line, or a tree: each person's choice, kept with the pinned workspaces in their preferences in the API, `src/prefs.ts`, which brings up once what a browser kept before) and its tabs on the right (About, Activity, Conversations, Access, Security, Settings), where its admins manage members, paths, its name, its category (a drop-down when the instance fixes the list), its icon and tags and the line of each top-level folder, and a server admin archives or deletes it; editing one file in place (a change set of one operation, as `fontego write`); Activity (every change in the workspaces someone reads, a page at a time from `GET /activity`, each with its files, `src/activity.ts`; `src/feed.ts` draws a change and the filtered list, which brings itself up to date when changes come in, also for a workspace's Activity tab and a person's recent changes; the grid, a folder's list and a file say when each entry last changed, one `/tree?last=1` a folder kept by head, `src/workspace/last.ts`); all of it up to date by itself (`src/live.ts`: one connection to `/v1/events` per browser, shared by its tabs through Web Locks and a BroadcastChannel; changes go where they are seen, marked New, without touching the scroll, the focus or what is typed, and never the file being edited) with who is here in five places (`src/here.ts`, marks in the page that one function paints); People and a person's page (everyone sees every account that isn't disabled and the workspaces they share, one call each; a server admin also invites people there, sees their status, last activity and sessions, changes their name and email, and manages them, `src/people.ts`), Your account (your photo, whose square you choose by moving and zooming it, and your name, where you are signed in, and your tokens: made in a form in place, the secret once in the notice at the top, listed and revoked, `src/account.ts` and `src/tokens.ts`, whose list Admin shows too); a person's photo or the empty silhouette, never letters, wherever people show (`avatar` in `src/ui.ts`), Admin for sessions and tokens, mail, the calls to the API and the settings (`src/admin.ts`, the same `/v1/admin` routes as `fontego admin`); sign in with a password, accept an invitation, set a new password and connect the CLI. Every form says its command underneath. `index.html`, `app.css` (the design system: its tokens and pieces) and `src/` in dependency-free TypeScript. Hash routes live in `src/routes.ts`; the workspace page in `src/workspace/` (`page.ts` the frame, `explorer.ts` and `tree.ts` the files, `views.ts` a file and its editor, `panels.ts` the tabs, `extension.ts` a view an extension adds: its sandboxed frame and the bridge to it, version 1 of the protocol, `conversations.ts` the Conversations tab: the list with what is new for each person and a form to open one, one open with its messages in Markdown (who wrote each, which agent and from where), the box to write in it, Close, Open again and Delete, brought up to date by `conversation` events without touching what is typed; it imports only types from core's `conversations.ts`, which loads Zod). The session lives in an HttpOnly cookie; strict CSP, no inline styles or scripts (dynamic styles go through CSSOM); Markdown is built node by node, never with innerHTML (`src/markdown.ts`; its links and images are found in one pass, `src/link-spans.ts`), and shows only the same workspace's images. The brand (the symbol: a folder on three arches over the river; the wordmark: Fontego with the F's arm stretched into a roof; the app icon with the version) is `src/brand.ts`, also used by the server for `/favicon.svg`; the docs keep copies in `docs/public/favicon.svg` and `docs/src/assets/logo-*.svg`, so change them together |
@@ -223,7 +223,7 @@ doctor lists them. `server/test/creation.test.ts` kills one at each step.
 
 **`fontego-server doctor`** says, check by check (ok, needs attention, fails) and with what to do: git, the data
 folder (created 0700; others must not enter it), the database's schema version, the admin, every workspace's
-repository, that the public URL answers as this server (in a container, where `127.0.0.1` is the container itself, a
+repository and whether it waits to be packed, that the public URL answers as this server (in a container, where `127.0.0.1` is the container itself, a
 public URL on the machine's loopback is compared with `FONTEGO_BIND`, which compose.yaml passes in as
 `config.published`, and the server is asked on its own port; when nothing answers, whether the server does says if it
 is down or the address leads elsewhere), its HTTPS certificate, that SMTP connects and signs in
@@ -233,6 +233,30 @@ is down or the address leads elsewhere), its HTTPS certificate, that SMTP connec
 then `repos/`; `server/test/restore.test.ts` restores one into an empty folder and checks people, roles and files. An
 older server never opens a database a newer one migrated (`schema_too_new` in `db/database.ts`): it stops before
 writing anything.
+
+**Packing the repositories** (`storage/upkeep.ts`, `RepoStore.objects` and `pack`, decided 2026-12-08 after the first
+real instance had 32,861 loose objects in one repository): every write leaves its objects loose, and the server packs
+them by itself. `RepoUpkeep` looks at a workspace `checkAfterMs` (5 minutes) after a write, once however many come
+meanwhile (`ctx.upkeep.wrote`, from `writeChanges` and `recordCommit`), and at every one a minute after start; looking
+is `git count-objects -v`. `packNeeded` says what to do: "loose" past `UPKEEP_LIMITS` (1,000 objects or 128 MiB),
+"full" at 16 packs or when a repack cut short left a whole pack under its temporary name (`.tmp-*`, which git reads
+as a pack), else nothing; a loose pack that leaves it over the limits (loose objects nothing reaches, which only a full
+pack takes) is followed by a full one. One repository at a time, in the background, never in the write queue. The
+disk adapter runs `git repack -d -n` ("loose": the loose objects a ref or a reflog reaches, into a new pack) or `git
+repack -d -n --cruft` ("full": what they reach into one pack, the rest into a cruft pack), **never** with an expiry,
+`git prune`, `reflog expire` or `gc`: refs here only move forward, so what a ref reached stays reached, and git takes a
+loose copy away only once it is in a pack; objects of a write in flight, which nothing reaches yet, are kept wherever
+they are. Every repack, the import's too, runs with `PACK_LIMITS` (one thread, a 128 MiB window, a 64 MiB delta
+cache, files over 64 MiB stored whole). Across processes, one pack per repository: `<repo>.git/fontego-pack.lock`
+(O_EXCL, "pid host", touched every 30 s, stale after 2 minutes, since a pid says nothing once a container starts
+again); a second pack gets `busy`. It checks free room first (`packRoom`: what it rewrites, plus a tenth and 64 MiB)
+and gives `no_room` instead of starting. It removes what git left halfway an hour ago or more (`tmp_*`) and, after a
+full pack, a `.tmp-*` pack with the same name as a new one. git runs in its own process group when given a `signal`
+(`git.ts`), since killing `git repack` alone leaves its `pack-objects` writing; `remove` stops a pack of this
+process that way and is `RepoBusyError` (409 `repository_busy`) while another process holds the lock.
+`fontego admin storage` and `fontego admin storage repack` (`admin/storage.ts`, server admins; no web page, since the
+server does it by itself), `fontego-server repack` and doctor's `repositories` check. `server/test/packing.test.ts`
+packs while writing and checks refs, reflogs, history and every object stay.
 
 **Accounts:** registration is closed. A server admin invites people (`fontego admin users invite`); each gets a
 one-time link to set a password (Argon2id, at least 8 characters). Links carry their secret after `#`, so it never

@@ -21,6 +21,24 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   write (a folder the platform made for root) stops it saying whose it is and what to do, instead of SQLite's "unable
   to open database file".
 
+### Repositories
+
+- **The server packs every workspace's repository by itself.** Until now it never did: each write left its objects
+  loose, one file each, and a busy workspace ended up as tens of thousands of small files, never compressed against
+  each other. Now it looks at a workspace a few minutes after it is written to, and at every one a minute after it
+  starts, and packs what is loose past 1,000 objects or 128 MiB, or the whole repository again once it has 16 packs
+  or a pack was cut short. One repository at a time, in the background, with one thread and bounded memory; writes
+  never wait for it, and nothing is ever dropped: no history rewritten, no reflog expired, and what nothing reaches
+  yet stays. Without room on the disk for the new packs it doesn't start, and says so.
+- **`fontego admin storage`** (`GET /v1/admin/storage`): what each workspace's repository takes, loose and packed,
+  what the server will do with it next and how its last pack went, and the free room on the disk. **`fontego admin
+  storage repack [WORKSPACE...] [--full]`** (`POST /v1/admin/storage/repack`) packs them now, in the background.
+- **`fontego-server repack [SLUG...] [--full]`** does it on the server's machine, with the server running or stopped;
+  a repository is packed by one process at a time.
+- **`doctor` names the repositories waiting to be packed,** and what to do when there is no room for it.
+- **Deleting a workspace stops its pack,** and git's processes with it; while another process packs it, the delete is
+  a 409 `repository_busy`.
+
 ### Agents
 
 - **In the official MCP Registry,** as `ai.fontego/fontego`: any Fontego's MCP, at `https://{host}/mcp` with the host

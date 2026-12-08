@@ -42,6 +42,7 @@ import { LoginCodes } from "./sessions/login-codes.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
 import { GitDiskStore } from "./storage/git-disk.ts";
+import { RepoUpkeep } from "./storage/upkeep.ts";
 import { createWeb } from "./web.ts";
 import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
@@ -134,6 +135,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
     preferences: new PreferenceStore(db, workspaces),
     audit,
     repos,
+    upkeep: new RepoUpkeep(repos, () => workspaces.listAll().map((w) => w.slug)),
     history: new HistoryIndex(db, repos, workspaces, audit),
     conversations: new Conversations(db),
     lastChanges: new LastChanges(repos),
@@ -154,6 +156,8 @@ export function startServer(ctx: Context) {
     .then(() => ctx.history.catchUpAll())
     .catch((e) => console.error(`reading the histories at start: ${(e as Error).message}`));
   ctx.tokenNotices.start();
+  // Every repository a minute from now, and each a while after it is written to (storage/upkeep.ts)
+  ctx.upkeep.start();
   forgetOldConversations(ctx);
   const api = createApi(ctx, OPERATIONS);
   // The MCP is another client of the same operations, at its own address (mcp/endpoint.ts).
