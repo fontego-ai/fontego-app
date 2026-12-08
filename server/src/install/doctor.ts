@@ -6,12 +6,13 @@
 // Backups are the deployment's to schedule: `fontego-server backup DIR --stamp` makes one and touches a file when it
 // succeeds ([backups] stamp in the config), and doctor only checks how old that file is.
 
-import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { connect, type PeerCertificate } from "node:tls";
 import { join } from "node:path";
 import { betaTurnOn, formatBytes } from "@fontego/core";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
+import { freeBytes } from "../disk.ts";
 import { ApiError } from "../errors.ts";
 import { readExtensions } from "../extensions/extensions.ts";
 import { betaOn } from "../beta.ts";
@@ -48,15 +49,6 @@ export interface DoctorReport {
 const GIB = 1024 ** 3;
 /** Backing up, scheduling it, taking it off the machine and restoring, step by step */
 const BACKUPS_GUIDE = "https://docs.fontego.ai/self-hosting/backups/";
-
-function freeBytesOf(dir: string): number | null {
-  try {
-    const fs = statfsSync(dir);
-    return fs.bavail * fs.bsize;
-  } catch {
-    return null;
-  }
-}
 
 function isLocalHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, "").toLowerCase();
@@ -178,15 +170,14 @@ export async function runDoctor(
       status = "fail";
     }
     let room = "";
-    try {
-      const fs = statfsSync(dir);
-      const free = fs.bavail * fs.bsize;
+    const free = freeBytes(dir);
+    if (free !== null) {
       room = `, ${(free / GIB).toFixed(1)} GiB free`;
       if (free < GIB) {
         problems.push(`only ${(free / GIB).toFixed(2)} GiB free`);
         if (status === "ok") status = "warn";
       }
-    } catch {}
+    }
     add(
       "data folder",
       status,
@@ -253,7 +244,7 @@ export async function runDoctor(
     let counted = 0;
     const unpacked: string[] = [];
     let noRoom = false;
-    const diskFree = freeBytesOf(dir);
+    const diskFree = freeBytes(dir);
     for (const w of ctx.workspaces.listAll()) {
       const s = await ctx.repos.objects(w.slug);
       if (!s) continue;

@@ -3,9 +3,9 @@
 // one packed without waiting, also where there is no terminal on the server (an install in one click).
 // `fontego-server repack` does the same on the server's machine.
 
-import { statfs } from "node:fs/promises";
 import { RepackBody, type RepackQueued, type StorageReport, type WorkspaceStorage } from "@fontego/core";
 import type { Context } from "../context.ts";
+import { freeBytes } from "../disk.ts";
 import { notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { reply } from "../http/respond.ts";
@@ -13,16 +13,6 @@ import { packNeeded } from "../storage/upkeep.ts";
 import type { ObjectStats } from "../storage/types.ts";
 
 const GROUP = "Server admin";
-
-/** Free bytes on the disk that holds the data folder, null where that can't be read */
-async function freeBytes(dir: string): Promise<number | null> {
-  try {
-    const fs = await statfs(dir);
-    return fs.bavail * fs.bsize;
-  } catch {
-    return null;
-  }
-}
 
 /** Each in turn with at most `width` at once: one git process per repository, never all of them together. */
 async function pooled<T, R>(items: T[], width: number, fn: (item: T) => Promise<R>): Promise<R[]> {

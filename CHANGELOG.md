@@ -133,6 +133,9 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 - **On a phone, the home's filter has a row of its own,** so its hint reads whole.
 - `doctor` and the server's log, once the first admin has chosen a password, say that `admin` in `[init]` can go too,
   not only `FONTEGO_INIT_ADMIN`.
+- **The free room on a disk is measured one way** for packing, removals, backups, `doctor` and `fontego admin storage`,
+  and on an Intel Mac, where Bun's own measure says nothing is free, `df` says how much is, so none of them refuses to
+  start for want of room it has.
 
 ## 0.3.0
 
