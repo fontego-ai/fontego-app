@@ -1,9 +1,10 @@
 /** What is left in Admin: people and workspaces have their own pages */
-export type AdminTab = "sessions" | "mail" | "activity" | "settings";
+export type AdminTab = "sessions" | "mail" | "tags" | "activity" | "settings";
 
 export const ADMIN_TABS: Array<[AdminTab, string]> = [
   ["sessions", "Sessions and tokens"],
   ["mail", "Mail"],
+  ["tags", "Tags"],
   ["activity", "Activity"],
   ["settings", "Settings"],
 ];

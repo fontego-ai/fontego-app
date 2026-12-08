@@ -1,17 +1,18 @@
-// Admin, for server admins: sessions and tokens, mail, the calls to the API and the settings, what `fontego admin ...`
-// does, in the browser. People and workspaces have their own pages. Every button calls the same route as its CLI
+// Admin, for server admins: sessions and tokens, mail, the tags of every workspace, the calls to the API and the
+// settings, what `fontego admin ...` does, in the browser. People and workspaces have their own pages. Every button calls the same route as its CLI
 // command, so nothing here is web-only.
 
 import { BETA_FEATURES, type BetaFeature } from "../../core/src/beta.ts";
 import { MAX_SESSION_NAME } from "../../core/src/sessions.ts";
-import type { AdminSession, Me, SettingEntry, SettingValue } from "../../core/src/types.ts";
+import { normalizeTag } from "../../core/src/tags.ts";
+import type { AdminSession, AdminTagsResponse, Me, SettingEntry, SettingValue } from "../../core/src/types.ts";
 import { api } from "./api.ts";
 import { setBetaOn } from "./beta.ts";
 import { append, clear, h, relativeTime } from "./dom.ts";
 import { ADMIN_TABS, hrefs, type AdminTab } from "./routes.ts";
 import { adminAppsSection } from "./apps.ts";
 import { tokensTable } from "./tokens.ts";
-import { act, cliLine, copyable, dateText, messageOf, section, table, takeNotice } from "./ui.ts";
+import { act, cliLine, copyable, dateText, messageOf, plural, section, table, takeNotice } from "./ui.ts";
 
 export interface AdminHost {
   main: HTMLElement;
@@ -194,6 +195,101 @@ async function mail(): Promise<HTMLElement> {
       ),
     ),
   );
+}
+
+/**
+ * Every tag of this Fontego, archived workspaces too, with how many workspaces have it: renamed or taken away in all of
+ * them at once (one workspace's own are in its Settings). Renaming to a tag that exists merges the two.
+ */
+async function tags(page: AdminHost): Promise<HTMLElement> {
+  const list = await api.admin.tags(page.signal);
+  const run = (action: () => Promise<Node | string>) => act(page.signal, page.redraw, action);
+  const where = (n: string[]) => (n.length ? n.join(", ") : "no workspace");
+  return h(
+    "div",
+    {},
+    section(
+      "Tags",
+      h(
+        "p",
+        { class: "muted small" },
+        "The tags of every workspace, archived ones too. Rename one or take it away in all of them at once; renaming it to a tag that exists joins the two. A workspace’s own are in its Settings.",
+      ),
+      table(
+        ["Tag", "Workspaces", "Archived", ""],
+        list.map((t) => {
+          const name = h("div", {}, h("a", { class: "tag", href: hrefs.tag(t.name), title: `The workspaces with ${t.name}` }, t.name));
+          return [name, String(t.workspaces), t.archived ? String(t.archived) : "", h("div", { class: "actions" }, renameTag(t, name, run), removeTag(t, run))];
+        }),
+        "No workspace has tags yet. Add them in a workspace’s Settings, or with fontego workspace tag.",
+      ),
+      cliLine("fontego admin tags rename TAG NEW"),
+      cliLine("fontego admin tags remove TAG"),
+    ),
+  );
+
+  /** "Rename": the tag becomes a form in its cell (Save, Cancel), with how the new name will be kept */
+  function renameTag(t: AdminTagsResponse["tags"][number], cell: HTMLElement, run: (action: () => Promise<Node | string>) => Promise<void>): HTMLButtonElement {
+    const b = h("button", { class: "small-button pressable", type: "button" }, "Rename");
+    b.addEventListener("click", () => {
+      const shown = [...cell.childNodes];
+      const id = `tag-name-${t.name}`;
+      const field = h("input", { id, name: "name", value: t.name, required: true, autocomplete: "off", spellcheck: "false", "aria-label": `New name for ${t.name}` });
+      const save = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
+      const cancel = h("button", { class: "small-button pressable", type: "button" }, "Cancel");
+      const f = h("form", { class: "inline-form" }, field, save, cancel);
+      field.addEventListener("input", () => {
+        const typed = field.value.trim();
+        const n = typed ? normalizeTag(typed) : null;
+        field.setCustomValidity(n && "problem" in n ? `Can’t be a tag: ${n.problem}.` : "");
+        field.title = n && !("problem" in n) && n.tag !== typed ? `Kept as ${n.tag}` : "";
+      });
+      cancel.addEventListener("click", () => {
+        cell.replaceChildren(...shown);
+        b.hidden = false;
+        b.focus();
+      });
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!f.reportValidity()) return;
+        const n = normalizeTag(field.value.trim());
+        if ("problem" in n) return;
+        save.disabled = true;
+        await run(async () => {
+          if (n.tag === t.name) return "Nothing changed.";
+          const r = await api.admin.renameTag(t.name, n.tag);
+          return `${t.name} is now ${n.tag} in ${where(r.workspaces)}.`;
+        });
+      });
+      cell.replaceChildren(f);
+      b.hidden = true;
+      field.focus();
+      field.select();
+    });
+    return b;
+  }
+
+  /** "Remove", then, in its place, the same with how many workspaces lose it, and Cancel: nothing goes on one click */
+  function removeTag(t: AdminTagsResponse["tags"][number], run: (action: () => Promise<Node | string>) => Promise<void>): HTMLElement {
+    const box = h("span", { class: "actions" });
+    const ask = h("button", { class: "small-button pressable danger", type: "button" }, "Remove");
+    ask.addEventListener("click", () => {
+      const sure = h("button", { class: "small-button pressable danger-solid", type: "button" }, `Remove from ${plural(t.workspaces, "workspace")}`);
+      const cancel = h("button", { class: "small-button pressable", type: "button" }, "Cancel");
+      sure.addEventListener("click", async () => {
+        sure.disabled = true;
+        await run(async () => `${t.name} taken away from ${where((await api.admin.removeTag(t.name)).workspaces)}.`);
+      });
+      cancel.addEventListener("click", () => {
+        box.replaceChildren(ask);
+        ask.focus();
+      });
+      box.replaceChildren(sure, cancel);
+      sure.focus();
+    });
+    box.append(ask);
+    return box;
+  }
 }
 
 async function activity(): Promise<HTMLElement> {
@@ -416,7 +512,7 @@ export async function renderAdmin(page: AdminHost, tab: AdminTab) {
         "div",
         {},
         h("h1", {}, "Admin"),
-        h("p", { class: "muted" }, "Sessions, mail and settings of this Fontego. People and workspaces have their own pages. Everything here is also in ", h("code", {}, "fontego admin"), "."),
+        h("p", { class: "muted" }, "Sessions, mail, tags and settings of this Fontego. People and workspaces have their own pages. Everything here is also in ", h("code", {}, "fontego admin"), "."),
       ),
     ),
     h(
@@ -431,7 +527,7 @@ export async function renderAdmin(page: AdminHost, tab: AdminTab) {
   const active = main.querySelector<HTMLElement>('.tab[aria-current="page"]');
   if (active) active.parentElement!.scrollLeft = active.offsetLeft - 16;
   try {
-    const content = await (tab === "sessions" ? sessions(page) : tab === "mail" ? mail() : tab === "settings" ? settings() : activity());
+    const content = await (tab === "sessions" ? sessions(page) : tab === "mail" ? mail() : tab === "tags" ? tags(page) : tab === "settings" ? settings() : activity());
     if (page.signal.aborted) return;
     clear(body);
     body.appendChild(content);

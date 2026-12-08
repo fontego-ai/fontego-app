@@ -115,6 +115,18 @@ fontego workspaces --tag clients            # the workspaces with it; --tag clie
 Both only count the workspaces you see: nobody learns of a tag that only workspaces they aren't in have. The web app
 suggests the ones in use when adding one.
 
+A server admin can rename a tag, or take it away, in every workspace at once, archived ones too: in the web app,
+Admin › Tags, which lists every tag with how many workspaces have it; with the CLI:
+
+```sh
+fontego admin tags                                # every tag, and how many workspaces have it (and are archived)
+fontego admin tags rename q4-planning "Q1 planning"   # kept as q1-planning, where q4-planning was in each list
+fontego admin tags remove old-project             # out of every workspace
+```
+
+Renaming to a tag a workspace has already leaves it once, so two tags that mean the same become one. Each answer
+names the workspaces that changed; everyone who reads one of them sees it at once.
+
 ## Categories
 
 The home of the web app groups workspaces by category. By default a category is any text. A server admin can fix

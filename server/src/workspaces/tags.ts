@@ -3,7 +3,7 @@
 // counting or filtering them goes over the workspaces someone sees and nothing else: a tag only a workspace you don't
 // see has is a tag you never hear of.
 
-import { normalizeTag, type TagsResponse } from "@fontego/core";
+import { normalizeTag, type AdminTagsResponse, type TagsResponse } from "@fontego/core";
 import { badRequest } from "../errors.ts";
 import type { Viewer, Workspaces } from "./workspaces.ts";
 
@@ -38,6 +38,13 @@ export function tagFrom(raw: string): string {
 export function tagsFor(workspaces: Workspaces, viewer: Viewer): TagsResponse {
   const counts = new Map<string, number>();
   for (const w of workspaces.visibleTo(viewer)) for (const t of tagsOf(w)) counts.set(t, (counts.get(t) ?? 0) + 1);
-  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) || (a < b ? -1 : a > b ? 1 : 0);
-  return { tags: [...counts.keys()].sort(byName).map((name) => ({ name, workspaces: counts.get(name)! })) };
+  return { tags: [...counts.keys()].sort(byTagName).map((name) => ({ name, workspaces: counts.get(name)! })) };
 }
+
+/** Every tag of the instance, archived workspaces included, by name: what a server admin renames or removes. One query. */
+export function allTags(workspaces: Workspaces): AdminTagsResponse {
+  return { tags: workspaces.tagUse().sort((a, b) => byTagName(a.name, b.name)) };
+}
+
+/** Tags in the order lists show them: by name, ignoring case and accents, and then as written. */
+const byTagName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) || (a < b ? -1 : a > b ? 1 : 0);

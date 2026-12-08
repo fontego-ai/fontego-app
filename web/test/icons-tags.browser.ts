@@ -231,3 +231,46 @@ test("a server admin starts a new workspace from a template, and sees what it br
     await page.close();
   }
 });
+
+test("Admin, Tags: every tag, archived workspaces too; renamed or taken away in all at once, and her cards follow", async () => {
+  await server.call(server.adminToken, "PUT", "/v1/workspaces/hidden/tags/supply");
+  const admin = await browser.newPage();
+  const page = await browser.newPage();
+  try {
+    await signIn(admin, server.adminToken);
+    await signIn(page);
+    await card(page, "BETA").locator(".tag", { hasText: "q4-planning" }).waitFor();
+    await admin.goto(`${server.url}/#/admin/tags`);
+    const row = (name: string) => admin.locator(".admin-table tbody tr", { has: admin.locator("a.tag", { hasText: new RegExp(`^${name}$`) }) });
+    const cells = async (name: string) => (await row(name).locator("td").allTextContents()).slice(0, 3);
+    expect(await cells("supply")).toEqual(["supply", "2", ""]);
+    expect(await admin.locator(".cli-line").allTextContents()).toEqual([
+      "In the terminal: fontego admin tags rename TAG NEW",
+      "In the terminal: fontego admin tags remove TAG",
+    ]);
+    expect(await row("supply").locator("a.tag").getAttribute("href")).toBe("#/?tag=supply");
+
+    // Renamed: in place, with how it will be kept
+    const q4 = (await cells("q4-planning"))[1];
+    await row("q4-planning").getByRole("button", { name: "Rename" }).click();
+    await admin.locator("#tag-name-q4-planning").fill("Next Quarter");
+    await admin.getByRole("button", { name: "Save" }).click();
+    await admin.locator(".notice.ok", { hasText: "q4-planning is now next-quarter in " }).waitFor();
+    expect((await cells("next-quarter"))[1]).toBe(q4);
+    expect(await row("q4-planning").count()).toBe(0);
+    // Her cards show it by themselves
+    await card(page, "BETA").locator(".tag", { hasText: "next-quarter" }).waitFor();
+
+    // Taken away: one click asks, the second does it
+    await row("supply").getByRole("button", { name: "Remove" }).click();
+    await row("supply").getByRole("button", { name: "Cancel" }).click();
+    await row("supply").getByRole("button", { name: "Remove" }).click();
+    await row("supply").getByRole("button", { name: "Remove from 2 workspaces" }).click();
+    await admin.locator(".notice.ok", { hasText: "supply taken away from beta, hidden." }).waitFor();
+    expect(await row("supply").count()).toBe(0);
+    expect((await server.call(server.adminToken, "GET", "/v1/workspaces/hidden")).data.tags).toEqual(["merger"]);
+  } finally {
+    await admin.close();
+    await page.close();
+  }
+});

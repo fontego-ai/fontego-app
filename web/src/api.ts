@@ -17,6 +17,7 @@ import type {
   ActivityResponse,
   AdminApp,
   AdminSession,
+  AdminTagsResponse,
   AdminToken,
   AdminWorkspace,
   AppsResponse,
@@ -49,6 +50,7 @@ import type {
   SessionInfo,
   SettingEntry,
   SettingValue,
+  TagChange,
   TemplatesResponse,
   TokensResponse,
   TreeResponse,
@@ -229,6 +231,12 @@ export const api = {
     apps: () => call<{ apps: AdminApp[] }>("GET", "/v1/admin/apps").then((r) => r.apps),
     disconnectApp: (id: number) => call<DisconnectedApp>("DELETE", `/v1/admin/apps/${id}`),
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
+    /** Every tag of this Fontego, archived workspaces too: what `fontego admin tags` lists */
+    tags: (signal?: AbortSignal) => get<AdminTagsResponse>("/v1/admin/tags", signal).then((r) => r.tags),
+    /** A tag renamed in every workspace that has it */
+    renameTag: (tag: string, name: string) => call<TagChange>("PATCH", `/v1/admin/tags/${enc(tag)}`, { name }),
+    /** A tag taken away from every workspace */
+    removeTag: (tag: string) => call<TagChange>("DELETE", `/v1/admin/tags/${enc(tag)}`),
     createWorkspace: (body: Omit<CreateWorkspaceRequest, "git" | "branch" | "history">) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
     /** The templates a new workspace can start from, with what each brings besides its files */
     templates: (signal?: AbortSignal) => get<TemplatesResponse>("/v1/templates", signal),

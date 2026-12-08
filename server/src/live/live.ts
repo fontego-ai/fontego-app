@@ -64,6 +64,18 @@ export function workspacesChanged(ctx: Context, slug: string, who?: Iterable<num
   });
 }
 
+/**
+ * Many workspaces changed at once (a tag renamed or removed in every workspace): one "your workspaces changed",
+ * without a name, to each person who reads any of them, instead of one event per workspace and one query for each.
+ */
+export function manyWorkspacesChanged(ctx: Context, workspaceIds: number[]) {
+  if (!workspaceIds.length) return;
+  notifyLive(() => {
+    const users = [...ctx.workspaces.readerIdsOf(workspaceIds)];
+    if (users.length) ctx.live.bus.publish({ type: "workspaces", workspace: null }, { users });
+  });
+}
+
 /** Someone became a server admin or stopped being one: every workspace they see changed, and who reads each. */
 export function everyWorkspaceChanged(ctx: Context, userId: number) {
   notifyLive(() => {

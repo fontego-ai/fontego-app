@@ -172,7 +172,7 @@ test("Admin keeps sessions, mail, the calls to the API and settings; its old Peo
     await signIn(page);
     await page.goto(`${server.url}/#/admin`);
     await page.getByRole("heading", { level: 1, name: "Admin" }).waitFor();
-    await expect(page.locator(".tabs .tab").allInnerTexts()).resolves.toEqual(["Sessions and tokens", "Mail", "Activity", "Settings"]);
+    await expect(page.locator(".tabs .tab").allInnerTexts()).resolves.toEqual(["Sessions and tokens", "Mail", "Tags", "Activity", "Settings"]);
     await page.getByText("(this browser)").waitFor();
     await page.goto(`${server.url}/#/admin/people`);
     await page.getByRole("heading", { level: 1, name: "People" }).waitFor();
