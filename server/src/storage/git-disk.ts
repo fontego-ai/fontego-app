@@ -5,11 +5,22 @@ import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Commit, CommitFile, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+import { blobHash } from "@fontego/core";
 import { git, GitError, gitStream, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
+import { matcher, ontoOldHead, unquotePath, withoutPaths, type WithoutPaths } from "./rewrite.ts";
 import {
+  NoRoomError,
   RepoBusyError,
   StaleHeadError,
   type CommitInput,
+  type HistoryRewrite,
+  type MarkerCommit,
+  type PutBack,
+  type PutBackInput,
+  type RemovalOutcome,
+  type RemovalPlan,
+  type RemoveFromHistoryInput,
+  type RewrittenCommit,
   type Entry,
   type HistorySource,
   type ImportedHistory,
@@ -24,6 +35,13 @@ import {
 
 const MAIN = "refs/heads/main";
 const COMMITTER = { name: "fontego-server", email: "server@fontego.invalid" };
+/** Where a history written again waits, apart, until main moves to it; and where a removal's copy comes back to */
+const REWRITE = "refs/fontego/rewrite";
+const UNDO = "refs/fontego/undo";
+/** Paths reach git as they are, never as patterns */
+const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
+/** The empty file: many paths have it, so it never counts as something taken out */
+const EMPTY_BLOB = blobHash(new Uint8Array(0));
 
 /**
  * What a pack may take, so a small server keeps serving while it runs: one thread, a delta window of 128 MiB and a
@@ -168,29 +186,6 @@ function parseTrailers(raw: string): Record<string, string> {
   return out;
 }
 
-/** A path as fast-export writes it: as is, or in double quotes with C escapes (octal for every non-ASCII byte). */
-function unquotePath(token: string): string {
-  if (!token.startsWith('"')) return token;
-  const bytes: number[] = [];
-  const simple: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
-  for (let i = 1; i < token.length - 1; i++) {
-    const c = token[i]!;
-    if (c !== "\\") {
-      bytes.push(c.charCodeAt(0));
-      continue;
-    }
-    const next = token[i + 1]!;
-    if (/[0-7]/.test(next)) {
-      bytes.push(parseInt(token.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      bytes.push(simple[next] ?? next.charCodeAt(0));
-      i += 1;
-    }
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
-}
-
 /**
  * Goes through a `fast-export --no-data` stream and asks about each file version a commit brings (its "M" lines); one
  * left out becomes a "D", so that commit and the ones after it don't have it until a later version is kept.
@@ -328,6 +323,52 @@ export function around(text: string, query: string): string {
   const start = Math.max(0, at - SEARCH_CONTEXT);
   const end = Math.min(text.length, at + query.length + SEARCH_CONTEXT);
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+/** A commit of a tree on a parent, by its author, with the server as committer and the trailers last. */
+async function writeCommit(gitDir: string, tree: string, parent: string | null, input: MarkerCommit): Promise<string> {
+  let message = input.message.trim() || "Update";
+  const trailers = Object.entries(input.trailers ?? {}).filter(([, v]) => v);
+  if (trailers.length) message += `\n\n${trailers.map(([k, v]) => `${k}: ${v.replace(/\n/g, " ")}`).join("\n")}`;
+  const args = ["commit-tree", tree];
+  if (parent) args.push("-p", parent);
+  const env = {
+    GIT_AUTHOR_NAME: input.author.name || input.author.email,
+    GIT_AUTHOR_EMAIL: input.author.email,
+    GIT_COMMITTER_NAME: COMMITTER.name,
+    GIT_COMMITTER_EMAIL: COMMITTER.email,
+  };
+  return (await gitText(args, { gitDir, env, input: `${message}\n` })).trim();
+}
+
+/** The marks fast-import gave (":12 <id>" lines), by mark. */
+async function readMarks(file: string): Promise<Map<number, string>> {
+  const marks = new Map<number, string>();
+  for (const line of (await readFile(file, "utf8")).split("\n")) {
+    const m = /^:(\d+) ([0-9a-f]{40,64})$/.exec(line.trim());
+    if (m) marks.set(Number(m[1]), m[2]!);
+  }
+  return marks;
+}
+
+/**
+ * A branch as fast-export gives it to be written again: each commit with its id, files by their hash (they are
+ * already in the repository), messages and their encoding as they are, onto the ref apart.
+ */
+async function exportForRewrite(gitDir: string, revs: string[]): Promise<Uint8Array> {
+  const args = ["fast-export", "--no-data", "--show-original-ids", "--reencode=no", "--signed-tags=strip", ...(await stripSignedCommits()), "--use-done-feature"];
+  return (await git([...args, "--reference-excluded-parents", `--refspec=${MAIN}:${REWRITE}`, ...revs], { gitDir })).stdout;
+}
+
+/** Writes a stream with fast-import and gives its marks. */
+async function importStream(gitDir: string, stream: Uint8Array): Promise<Map<number, string>> {
+  const marks = join(tmpdir(), `fontego-marks-${randomBytes(8).toString("hex")}`);
+  try {
+    await git(["fast-import", "--quiet", "--done", `--export-marks=${marks}`], { gitDir, input: stream });
+    return await readMarks(marks);
+  } finally {
+    await rm(marks, { force: true });
+  }
 }
 
 export interface DiskStoreOptions {
@@ -683,18 +724,7 @@ export class GitDiskStore implements RepoStore {
         if (parentTree === tree) return null;
       }
 
-      let message = input.message.trim() || "Update";
-      const trailers = Object.entries(input.trailers ?? {}).filter(([, v]) => v);
-      if (trailers.length) message += `\n\n${trailers.map(([k, v]) => `${k}: ${v.replace(/\n/g, " ")}`).join("\n")}`;
-      const args = ["commit-tree", tree];
-      if (input.parent) args.push("-p", input.parent);
-      const commitEnv = {
-        GIT_AUTHOR_NAME: input.author.name || input.author.email,
-        GIT_AUTHOR_EMAIL: input.author.email,
-        GIT_COMMITTER_NAME: COMMITTER.name,
-        GIT_COMMITTER_EMAIL: COMMITTER.email,
-      };
-      const commit = (await gitText(args, { gitDir, env: commitEnv, input: `${message}\n` })).trim();
+      const commit = await writeCommit(gitDir, tree, input.parent, input);
 
       try {
         await git(["update-ref", "-m", "workspaces: change set", MAIN, commit, input.parent ?? ZERO_OID], { gitDir });
@@ -755,6 +785,194 @@ export class GitDiskStore implements RepoStore {
     await this.create(ws);
     if (file) await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, "+refs/*:refs/*"], { gitDir: this.dir(ws), env: UNBUNDLE_CONFIG });
     return this.refs(ws);
+  }
+
+  async removalPlan(ws: string, paths: string[]): Promise<RemovalPlan | null> {
+    return (await this.readRemoval(ws, paths))?.plan ?? null;
+  }
+
+  /** The whole history read once without `paths`: what goes, and the stream to write it again. */
+  private async readRemoval(ws: string, paths: string[]): Promise<{ plan: RemovalPlan; stream: WithoutPaths } | null> {
+    const gitDir = this.dir(ws);
+    const head = await this.head(ws);
+    if (!head) return null;
+    const stream = withoutPaths(await exportForRewrite(gitDir, [MAIN]), paths);
+    const only = new Set<string>();
+    let versions = 0;
+    for (const hashes of stream.removed.values()) {
+      versions += hashes.size;
+      for (const h of hashes) if (!stream.kept.has(h) && h !== EMPTY_BLOB) only.add(h);
+    }
+    const blobs = new Map<string, number>();
+    if (only.size) {
+      const out = await gitText(["cat-file", "--batch-check=%(objectname) %(objectsize)"], { gitDir, input: `${[...only].join("\n")}\n` });
+      for (const line of out.split("\n")) {
+        const [hash, size] = line.split(" ");
+        if (hash && size && /^\d+$/.test(size)) blobs.set(hash, Number(size));
+      }
+    }
+    const plan: RemovalPlan = {
+      head,
+      missing: paths.filter((p) => !stream.matched.has(p)),
+      files: [...stream.removed.keys()].sort(),
+      versions,
+      blobs,
+      bytes: [...blobs.values()].reduce((a, b) => a + b, 0),
+      commits: stream.commits.filter((c) => c.changes || !c.kept).length,
+      dropped: stream.commits.filter((c) => !c.kept).length,
+      total: stream.commits.length,
+    };
+    return { plan, stream };
+  }
+
+  /** What the repository's objects take on disk */
+  private async diskBytes(ws: string): Promise<number> {
+    const o = await this.objects(ws);
+    return o ? o.loose.bytes + o.packed.bytes + o.garbage.bytes : 0;
+  }
+
+  /** Holds the repository's pack lock for one job: nothing packs it, and it can't be removed, meanwhile. */
+  private async holding<T>(ws: string, job: (gitDir: string) => Promise<T>): Promise<T> {
+    const gitDir = this.dir(ws);
+    if (!(await this.exists(ws))) throw new Error(`${ws} has no repository.`);
+    const lock = await takeLock(join(gitDir, PACK_LOCK));
+    if ("holder" in lock) throw new RepoBusyError(ws, lock.holder);
+    try {
+      return await job(gitDir);
+    } finally {
+      await lock.release();
+    }
+  }
+
+  async removeFromHistory(ws: string, input: RemoveFromHistoryInput): Promise<RemovalOutcome> {
+    return this.holding(ws, async (gitDir) => {
+      await this.dropRewriteRefs(ws);
+      await sweepHalfWritten(gitDir);
+      const read = await this.readRemoval(ws, input.paths);
+      if (!read) throw new Error(`${ws} has no commits.`);
+      const { plan, stream } = read;
+      if (!plan.files.length) throw new Error(`Nothing of ${input.paths.join(", ")} is in the history of ${ws}.`);
+      if (!stream.commits.some((c) => c.kept)) throw new Error(`Taking ${input.paths.join(", ")} out would leave ${ws} without a commit.`);
+      // Room for the copy (about what the repository takes) and the new pack (what stays), before the old one goes
+      const before = await this.diskBytes(ws);
+      const need = Math.ceil((before + Math.max(0, before - plan.bytes)) * 1.1) + 64 * MIB;
+      const free = await this.freeBytes(gitDir);
+      if (free !== null && free < need) throw new NoRoomError(need, free);
+      const copied = await this.bundle(ws, input.copy);
+      if (copied?.[MAIN] !== plan.head) throw new Error(`The copy of ${ws} doesn't hold its head; nothing was changed.`);
+      try {
+        const marks = await importStream(gitDir, stream.out);
+        const tip = await this.resolve(ws, REWRITE);
+        if (!tip) throw new Error(`The history of ${ws} without ${input.paths.join(", ")} wasn't written.`);
+        const map: RewrittenCommit[] = [];
+        for (const c of stream.commits) {
+          const now = c.becomes === null ? null : (marks.get(c.becomes) ?? null);
+          if (c.becomes !== null && now === null) throw new Error(`Commit ${c.original} has no new id.`);
+          if (now !== c.original) map.push({ old: c.original, new: now, kept: c.kept });
+        }
+        await this.checkRewrite(gitDir, plan.head, tip, input.paths);
+        const tree = (await gitText(["rev-parse", `${tip}^{tree}`], { gitDir })).trim();
+        const newHead = await writeCommit(gitDir, tree, tip, input.marker(plan));
+        const rewrite: HistoryRewrite = { ...plan, commits: map.length, oldHead: plan.head, tip, newHead, map };
+        await input.ready(rewrite);
+        await this.moveMain(ws, newHead, plan.head, "fontego: paths taken out of the history");
+        await this.dropRewriteRefs(ws);
+        await input.moved(rewrite);
+        await this.dropUnreachable(gitDir);
+        return { rewrite, before, after: await this.diskBytes(ws) };
+      } finally {
+        await this.dropRewriteRefs(ws);
+      }
+    });
+  }
+
+  /**
+   * Before main moves: nothing of `paths` is in any commit of the new history, and its last commit is the old head
+   * without them, exactly.
+   */
+  private async checkRewrite(gitDir: string, oldHead: string, tip: string, paths: string[]) {
+    const touching = (await gitText(["rev-list", "--count", "--full-history", tip, "--", ...paths], { gitDir, env: LITERAL })).trim();
+    if (touching !== "0") throw new Error(`The new history still has ${paths.join(", ")} in ${touching} commit(s); nothing was changed.`);
+    const under = matcher(paths);
+    const differ = splitNul(await gitText(["diff-tree", "-r", "-z", "--no-renames", "--name-only", oldHead, tip], { gitDir }));
+    const other = differ.filter((p) => p && under(p) === null);
+    if (other.length) throw new Error(`The new history differs from the old one in ${other.slice(0, 3).join(", ")} too; nothing was changed.`);
+  }
+
+  /** Main from one commit to another, only if it is still at the first. */
+  private async moveMain(ws: string, to: string, from: string, reason: string) {
+    try {
+      await git(["update-ref", "-m", reason, MAIN, to, from], { gitDir: this.dir(ws) });
+    } catch (e) {
+      if (e instanceof GitError) throw new StaleHeadError(ws);
+      throw e;
+    }
+  }
+
+  /**
+   * What no ref reaches any more goes from the disk: the reflogs first (each entry keeps the commit before it alive),
+   * then one pack of what is reached, then any loose object left. Only with every write held: an object a write has
+   * stored, and no ref reaches yet, would go too.
+   */
+  private async dropUnreachable(gitDir: string) {
+    await git(["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"], { gitDir });
+    await git([...PACK_LIMITS, "repack", "-a", "-d", "-n", "-q"], { gitDir });
+    await git(["prune", "--expire=now"], { gitDir });
+    await dropLeftoverTwins(join(gitDir, "objects", "pack"));
+  }
+
+  async forgetUnreachable(ws: string): Promise<number> {
+    return this.holding(ws, async (gitDir) => {
+      await this.dropRewriteRefs(ws);
+      await this.dropUnreachable(gitDir);
+      return this.diskBytes(ws);
+    });
+  }
+
+  async dropRewriteRefs(ws: string): Promise<void> {
+    if (!(await this.exists(ws))) return;
+    const gitDir = this.dir(ws);
+    for (const ref of [REWRITE, UNDO]) {
+      if (await this.resolve(ws, ref)) await git(["update-ref", "-d", ref], { gitDir });
+    }
+  }
+
+  async putBack(ws: string, input: PutBackInput): Promise<PutBack> {
+    return this.holding(ws, async (gitDir) => {
+      await this.dropRewriteRefs(ws);
+      const head = await this.head(ws);
+      if (!head) throw new Error(`${ws} has no commits.`);
+      if (head !== input.marker && !(await this.isAncestor(ws, input.marker, head))) {
+        throw new Error(`The history of ${ws} doesn't go on from the removal's commit any more.`);
+      }
+      // The copy comes back in whole before anything goes
+      const need = Math.ceil((await stat(input.copy)).size * 1.1) + 64 * MIB;
+      const free = await this.freeBytes(gitDir);
+      if (free !== null && free < need) throw new NoRoomError(need, free);
+      try {
+        await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", input.copy, `+${MAIN}:${UNDO}`], { gitDir, env: UNBUNDLE_CONFIG });
+        if ((await this.resolve(ws, UNDO)) !== input.oldHead) throw new Error(`The copy doesn't hold the history of ${ws} from before the removal.`);
+        let tip = input.oldHead;
+        let map: RewrittenCommit[] = [];
+        if (head !== input.marker) {
+          // What was written after the removal, each commit's changes again, on top of the old head
+          const after = withoutPaths(await exportForRewrite(gitDir, [`^${input.marker}`, MAIN]), []);
+          const marks = await importStream(gitDir, ontoOldHead(after.out, input.marker, input.oldHead));
+          const rewritten = await this.resolve(ws, REWRITE);
+          if (!rewritten) throw new Error(`The commits written after the removal didn't go back on top.`);
+          tip = rewritten;
+          map = after.commits.map((c) => ({ old: c.original, new: marks.get(c.mark) ?? null, kept: true }));
+        }
+        const tree = (await gitText(["rev-parse", `${tip}^{tree}`], { gitDir })).trim();
+        const newHead = await writeCommit(gitDir, tree, tip, input.putBack);
+        const done: PutBack = { head, parent: tip, newHead, map };
+        await input.ready(done);
+        await this.moveMain(ws, newHead, head, "fontego: a removal from the history undone");
+        return done;
+      } finally {
+        await this.dropRewriteRefs(ws);
+      }
+    });
   }
 }
 
