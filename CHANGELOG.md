@@ -100,6 +100,8 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 - **A bot for the contributor agreement,** here and in `fontego-cli`: each pull request's check `cla` waits until
   everyone who wrote its commits has accepted `CLA.md`, by posting the sentence `CONTRIBUTING.md` gives, and says who
   still has to. An acceptance is recorded on the branch `cla-signatures` and counts in both repositories.
+- **The CLI guide** says where the `fontego` executables come from (`gh attestation verify`), and how to open on macOS
+  one downloaded with a browser.
 
 ### Fixes
 
