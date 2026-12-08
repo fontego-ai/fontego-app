@@ -19,6 +19,30 @@ Ctrl+C), what was sent stays sent, and `fontego sync` in that folder sends the r
 
 The folder gets a hidden `.fontego/` with its own state: leave it alone.
 
+## Your machine's copies
+
+A `.fontego/` says which server and workspace its folder syncs with, so one copied along with a folder (in a zip, a
+Git repository, a shared drive, or from someone else's copy) would send what that folder holds to their workspace, as
+you, the first time anything ran `fontego sync` there. So each machine keeps its own list of its copies: the ones its
+`clone` and `link` made, and the ones you accepted. `sync` and `watch` run only in those.
+
+```sh
+fontego copies                   # this machine's copies: folder, workspace, server, since when
+fontego copies accept ~/notes    # this folder is my copy: sync and watch run there from now on
+fontego copies forget ~/notes    # take it off the list (nothing in it, nor in the workspace, changes)
+```
+
+In a folder that isn't on the list, `fontego sync` asks you first, when you are at a terminal; anywhere else (a
+script, an agent, `--json`) it doesn't sync and leaves with code 5 (`copy_not_accepted`), naming the `fontego copies
+accept` that would. An agent is told to ask you, never to accept a folder on its own. `fontego watch` there waits,
+says so once, and starts by itself once you accept the folder: a `watch` that runs as a service keeps running.
+`fontego status` still works there and says that the folder isn't accepted yet.
+
+Each copy also carries a random id in its state, so a `.fontego/` put in place of one of your copies, or a copy moved
+or copied to another folder, is told apart from it and asked about again. Copies made by a `fontego` from before this
+list need accepting once, with `fontego copies accept DIR`: it only reads the folder, so it is safe while an older
+`watch` runs there, and the next sync gives the copy its id.
+
 ## Keep it in sync
 
 ```sh
