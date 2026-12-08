@@ -86,6 +86,7 @@ export function serveDir(dir: string, env: Record<string, string> = {}) {
     stop() {
       ctx.live.close();
       ctx.tokenNotices.stop();
+      ctx.upkeep.stop();
       server.stop(true);
       ctx.db.close();
     },
@@ -122,6 +123,7 @@ export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env
     stop() {
       running.ctx.live.close();
       running.ctx.tokenNotices.stop();
+      running.ctx.upkeep.stop();
       running.server.stop(true);
       running.ctx.db.close();
       rmSync(dir, { recursive: true, force: true });
@@ -129,6 +131,7 @@ export function startTestServer(opts: { mail?: boolean; smtp?: SmtpSettings; env
     restart() {
       running.ctx.live.close();
       running.ctx.tokenNotices.stop();
+      running.ctx.upkeep.stop();
       running.server.stop(true);
       running.ctx.db.close();
       running = boot();

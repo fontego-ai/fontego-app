@@ -27,6 +27,7 @@ import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 import type { Settings } from "./settings/settings.ts";
 import type { RepoStore } from "./storage/types.ts";
+import type { RepoUpkeep } from "./storage/upkeep.ts";
 import type { FolderDescriptions } from "./workspaces/folders.ts";
 import type { PathRules } from "./workspaces/paths.ts";
 import type { Workspaces } from "./workspaces/workspaces.ts";
@@ -66,6 +67,8 @@ export interface Context {
   preferences: PreferenceStore;
   audit: Audit;
   repos: RepoStore;
+  /** Keeps every repository packed, by itself: a while after each write and when the server starts */
+  upkeep: RepoUpkeep;
   /** Every commit of every workspace, read from Git, for the activity across workspaces */
   history: HistoryIndex;
   /** The conversations of each workspace, where agents on different machines talk to each other */
