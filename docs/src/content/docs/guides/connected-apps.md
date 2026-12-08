@@ -47,6 +47,7 @@ What a [token](/guides/tokens/) can, and only through the MCP endpoint:
   role, when it is more, so your agent tells you what you are.
 - Never manage a workspace (members, paths, its name), never write its protected paths (`AGENTS.md`, skills, agent
   rules), never touch your account, and never act as a server admin, even if you are one.
+- Of the people here, it sees only you and the members of the workspaces it reaches; anyone else doesn't exist for it.
 - Its access works only at your Fontego's MCP address: sent to the API directly, it gets 401 `mcp_only`.
 
 Every change it writes says so in the history, with the app's name, and the access log notes its calls.

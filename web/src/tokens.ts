@@ -129,7 +129,7 @@ export function tokensSection(o: {
     { class: "settings-form" },
     row("tok-name", "Name", name, "What it is for, so you know it in the list."),
     row("tok-days", "Ends in", days, "It stops working then: make another before. At most a year."),
-    row("tok-ws", "Workspaces", reach),
+    row("tok-ws", "Workspaces", reach, "Of the people here, it sees only those in these workspaces, and you."),
     row("tok-access", "Access", access, "Even with write, a token never manages a workspace or changes its protected files."),
     h("div", { class: "setting-save" }, error, submit),
   );

@@ -19,7 +19,7 @@ import {
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
-import type { Principal } from "../identity.ts";
+import { scopedAs, type Principal } from "../identity.ts";
 import { peopleChanged } from "../live/live.ts";
 import { BROWSER_ONLY, openWebSession } from "../sessions/operations.ts";
 import { photoFromBase64 } from "./images.ts";
@@ -54,7 +54,19 @@ async function toldPeople<T>(ctx: Context, answer: T | Promise<T>): Promise<T> {
   return r;
 }
 
-const NO_ONE = (ref: string) => notFound(`No one with the email or id "${ref}" here.`, "`fontego people` lists everyone with an account here.");
+/**
+ * Someone the caller doesn't see, whether the account exists or not: the same answer either way. The hint says what
+ * the caller's list holds, which for a token or a connected app is only the people of its workspaces.
+ */
+function NO_ONE(ref: string, me: Principal) {
+  const as = scopedAs(me);
+  return notFound(
+    `No one with the email or id "${ref}" here.`,
+    as
+      ? `This ${as === "app" ? "connected app" : "token"} sees only the people of the workspaces it reaches: \`fontego people\` lists them.`
+      : "`fontego people` lists everyone with an account here.",
+  );
+}
 
 /** What an admin sees after sending someone a link: sent by mail, or the link to pass on. */
 export const invitationOutput: CommandOutput = {
@@ -143,12 +155,12 @@ export const accountOperations = [
     method: "GET",
     path: "/people",
     summary:
-      "Everyone with an account here and the workspaces you share with each; a server admin sees every account, with its status, its last activity and all its workspaces",
+      "Everyone with an account here and the workspaces you share with each; a token or a connected app, only the people of the workspaces it reaches (seenBy says so); a server admin sees every account, with its status, its last activity and all its workspaces",
     access: "user",
     cli: {
       command: {
         name: "people",
-        summary: "Everyone with an account here, and the workspaces you share",
+        summary: "Everyone with an account here, and the workspaces you share (a token: only the people of its workspaces)",
         group: "People",
         output: {
           kind: "table",
@@ -159,19 +171,27 @@ export const accountOperations = [
             { header: "ADMIN", value: "{isAdmin|map:true=yes}" },
             { header: "WORKSPACES", value: "{workspaces|join:slug|dash}" },
           ],
+          footer: ["{seenBy|if:Only the people of the workspaces this }{seenBy}{seenBy|if: reaches, and you.}"],
           empty: "(nobody yet)",
         },
       },
     },
+    mcp: {
+      description:
+        "Everyone with an account here and the workspaces you share with each; through a token or a connected app, only the people of the workspaces it reaches, and its person",
+    },
     answers: answer<PeopleResponse>(),
-    handler: ({ ctx, me }) => ({ people: ctx.people.list(me) }),
+    handler: ({ ctx, me }) => {
+      const as = scopedAs(me);
+      return { people: ctx.people.list(me), ...(as ? { seenBy: as } : {}) };
+    },
   }),
 
   operation({
     method: "GET",
     path: "/people/{person}",
     summary:
-      "One person, by email or id, and the workspaces you share; a server admin also sees their status, last activity, all their workspaces and where they are signed in",
+      "One person, by email or id, and the workspaces you share; a token or a connected app finds only the people of the workspaces it reaches; a server admin also sees their status, last activity, all their workspaces and where they are signed in",
     access: "user",
     cli: {
       command: {
@@ -193,7 +213,7 @@ export const accountOperations = [
     answers: answer<PersonDetail>(),
     handler: ({ ctx, me, params }) => {
       const p = ctx.people.get(me, params.person);
-      if (!p) throw NO_ONE(params.person);
+      if (!p) throw NO_ONE(params.person, me);
       return p;
     },
   }),
@@ -219,7 +239,7 @@ export const accountOperations = [
     mcp: { exempt: "an image for a person to see; people show says who someone is" },
     handler: ({ ctx, me, params, query, req }) => {
       const who = ctx.people.find(me, params.person);
-      if (!who) throw NO_ONE(params.person);
+      if (!who) throw NO_ONE(params.person, me);
       const photo = ctx.photos.get(who.id);
       if (!photo) throw notFound(`${who.name || who.email} has no photo.`, "Each person puts their own: in Your account, or with `fontego account set --photo FILE`.");
       const etag = `"${photo.version}"`;

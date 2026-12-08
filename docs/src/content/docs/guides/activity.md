@@ -68,5 +68,9 @@ says so, and asking again reads on. The web app shows the same next to each tile
 Activity only ever shows changes of workspaces you can read now, and a server admin's of all of them. Asking for a
 workspace you aren't in answers as if it didn't exist, as everywhere else.
 
+`--person` takes anyone you see in People, and anyone whose changes are among the ones you read, even after they left
+the workspace or their account was disabled. A token sees fewer people than you
+([who sees whom](/admin/people/#who-sees-whom)), but follows the same way whoever made a change in its workspaces.
+
 Right after an upgrade, the server reads every workspace's history once to answer activity quickly. Until it has,
 the answer says which workspaces may be missing (`indexing` in `--json`).

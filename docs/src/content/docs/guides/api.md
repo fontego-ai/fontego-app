@@ -65,6 +65,10 @@ older ones, until it is `null`. A cursor only says where a page ends, so changes
 pages already read; one with an older date (a history imported meanwhile) lands among them, and shows from the newest
 page again.
 
+`GET /v1/people` lists everyone with an account here for a session, and for a token or a connected app only its
+person and the members of the workspaces it reaches, saying so with `seenBy` (`token` or `app`); anyone else is a 404
+for it, as an address nobody has.
+
 Answers that name people say where each one's photo is: `photoUrl`, a path on the same server (`/v1/people/{person}/photo?v=…`)
 to fetch with the same credential, or `null`. Its address changes when the photo does, so it can be kept for good.
 A photo is sent as the image file's bytes in base64: `PATCH /v1/me` with `{"photo": "…"}`, or `null` to remove it.

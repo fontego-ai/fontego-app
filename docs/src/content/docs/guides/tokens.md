@@ -61,6 +61,9 @@ A token can do in each of its workspaces what you can, up to what it says: read,
 
 - **Nothing outside its workspaces.** One out of its list is, for the token, as if it didn't exist (404). If you lose a
   workspace, your tokens lose it too.
+- **Only the people of its workspaces.** `fontego people` with a token lists you and the members of its workspaces,
+  and says so; anyone else is, for the token, someone who doesn't exist. Signed in, you see everyone with an account
+  ([who sees whom](/admin/people/#who-sees-whom)).
 - **No managing a workspace:** members, protected and rejected paths, its name or its folders. A write token writes
   files, and that's all.
 - **No protected paths** (`AGENTS.md`, skills, agent rules), even if you are the workspace's admin. Those files tell

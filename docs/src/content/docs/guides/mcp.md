@@ -105,7 +105,8 @@ An automation, or an agent on a machine without `fontego`, can connect with a to
 
 Most agents read the header from an environment variable instead of the file: `${FONTEGO_TOKEN}` in Claude Code,
 Copilot and Gemini CLI, `{env:FONTEGO_TOKEN}` in OpenCode, `bearer_token_env_var = "FONTEGO_TOKEN"` in Codex. The
-token sees only the tools its scope allows, and ends when it ends.
+token sees only the tools its scope allows, and of the people here only you and the members of its workspaces; it ends
+when it ends.
 
 ## Clients that sign in by themselves
 

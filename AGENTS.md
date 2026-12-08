@@ -242,7 +242,15 @@ address has an account. `fontego-server admin-link EMAIL` prints a link when nob
 **People** (`accounts/people.ts`, `GET /people` and `/people/{person}`): everyone signed in sees every account that
 isn't disabled, with whether it is a server admin and the workspaces it shares with them (its role in each, never one
 they aren't in); a server admin sees every account with its status, last activity, all its workspaces (archived too)
-and sessions. A workspace's readers see its members' status and last activity. `People` decides who sees whom for the
+and sessions. A token or a connected app sees only its own person and the members of the workspaces it reaches, not
+archived (Joel, 2026-11-29), a server admin's too: anyone else is the 404 of an address nobody has, its hint saying
+what that credential sees, and `GET /people` says so (`seenBy`: `token` or `app`; `fontego people` prints it under the
+list). One function decides it, `sees` (a condition on `users`, one non-correlated subquery on `reach`), for the
+directory, one person, a photo and a member named in a path. What a workspace shows all its readers alike (members,
+who made each change, who wrote in a conversation, presence) stays the workspace's, the same for a token that reads
+it. The activity's `?person=` takes whom the caller sees or whoever made a change in the workspaces it reads
+(`People.writer`, one query), so a token follows someone who left, and a session a disabled author, without learning
+of anyone else. A workspace's readers see its members' status and last activity. `People` decides who sees whom for the
 directory, one person, a workspace's members and `GET /admin/users`, in a fixed number of queries; an account's status
 is one rule (`accountStatus`), with the SQL for "an invitation is waiting" in one place (`invitationWaiting` in
 `links.ts`). Last activity is `users.last_active_at`, which `Audit.logAccess` moves forward at most once a minute, so
