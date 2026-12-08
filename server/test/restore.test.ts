@@ -1,11 +1,13 @@
 // Before a server holds real data: an older fontego-server never runs on a database a newer one upgraded, and a
-// backup of the data folder (the database, then the repositories), restored into an empty folder, gives back the same
-// people, roles and files.
+// backup (fontego-server backup: the database, then the repositories), restored into an empty folder, gives back the
+// same people, roles and files. backup.test.ts goes through backups and restores themselves.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, cpSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { backup } from "../src/backup/backup.ts";
+import { restore } from "../src/backup/restore.ts";
 import { loadConfig, VERSION } from "../src/config.ts";
 import { SCHEMA_VERSION } from "../src/db/database.ts";
 import { runDoctor } from "../src/install/doctor.ts";
@@ -106,18 +108,16 @@ describe("restoring a backup", () => {
     const photoUrl = (await s.call(ana.token, "PATCH", "/v1/me", { photo: Buffer.from(bands(64, 64, [RED])).toString("base64") })).data.user.photoUrl as string;
     const photo = new Uint8Array(await (await fetch(s.url + photoUrl, { headers: { authorization: `Bearer ${bea.token}` } })).arrayBuffer());
 
-    // The backup, while the server runs: the database first, then the repositories.
-    const backup = dir("fontego-backup-");
-    s.ctx.db.query("VACUUM INTO ?").run(join(backup, "gate.db"));
-    cpSync(join(s.dir, "repos"), join(backup, "repos"), { recursive: true });
+    // The backup, while the server runs (fontego-server backup): the database first, then the repositories.
+    const taken = join(dir("fontego-backup-"), "today");
+    await backup(s.ctx.config, taken);
     // Written after the backup: lost with the machine.
     expect((await put(ana.token, "notes", "later.md", "after the backup\n")).status).toBe(201);
     s.stop();
 
-    // Restored into an empty folder.
-    const restored = dir("fontego-restored-");
-    chmodSync(restored, 0o700);
-    cpSync(backup, restored, { recursive: true });
+    // Restored into an empty folder (fontego-server restore), on another machine.
+    const restored = join(dir("fontego-restored-"), "data");
+    await restore(loadConfig({ FONTEGO_DATA_DIR: restored }), taken);
     const r = serveDir(restored);
     try {
       // Who sees what, with which role: the same tokens work.

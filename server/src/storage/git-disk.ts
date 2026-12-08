@@ -1,6 +1,6 @@
 // Storage adapter "disk": one bare Git repository per workspace under <dataDir>/repos/<slug>.git.
 
-import { mkdir, open, readdir, readFile, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -706,4 +706,83 @@ export class GitDiskStore implements RepoStore {
       await rm(index, { force: true });
     }
   }
+
+  async list(): Promise<string[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    const slugs = names.filter((n) => n.endsWith(".git")).map((n) => n.slice(0, -4));
+    const there = await Promise.all(slugs.map((s) => this.exists(s)));
+    return slugs.filter((_, i) => there[i]).sort();
+  }
+
+  async refs(ws: string): Promise<Record<string, string>> {
+    const out = await gitText(["for-each-ref", "--format=%(objectname) %(refname)"], { gitDir: this.dir(ws) });
+    return parseRefs(out);
+  }
+
+  async size(ws: string): Promise<number> {
+    let bytes = 0;
+    const walk = async (dir: string): Promise<void> => {
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) await walk(p);
+        else if (e.isFile()) bytes += (await lstat(p).catch(() => null))?.size ?? 0; // an object packed meanwhile
+      }
+    };
+    await walk(this.dir(ws));
+    return bytes;
+  }
+
+  async bundle(ws: string, file: string): Promise<Record<string, string> | null> {
+    const gitDir = this.dir(ws);
+    // Refs only ever come, never go: a repository with none now may have some when the bundle starts, never the reverse
+    if (!Object.keys(await this.refs(ws)).length) return null;
+    await git(["bundle", "create", "--quiet", file, "--all"], { gitDir, env: BUNDLE_CONFIG });
+    // What went in, which may be newer than what was listed above. HEAD is a name for main, not a ref of its own.
+    const refs = parseRefs(await gitText(["bundle", "list-heads", file], { gitDir }));
+    delete refs.HEAD;
+    return refs;
+  }
+
+  async fromBundle(ws: string, file: string | null): Promise<Record<string, string>> {
+    if (await this.exists(ws)) throw new Error(`${ws} already has a repository; a backup only goes into an empty place.`);
+    await this.create(ws);
+    if (file) await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, "+refs/*:refs/*"], { gitDir: this.dir(ws), env: UNBUNDLE_CONFIG });
+    return this.refs(ws);
+  }
 }
+
+/** "<hash> <ref>" lines, as for-each-ref and bundle list-heads give them. */
+function parseRefs(text: string): Record<string, string> {
+  const refs: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(" ");
+    if (at > 0) refs[line.slice(at + 1)] = line.slice(0, at);
+  }
+  return refs;
+}
+
+/** Git config for one command, without touching the repository's own (git 2.31 on). */
+function gitConfig(pairs: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(Object.keys(pairs).length) };
+  Object.entries(pairs).forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = k;
+    env[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
+  return env;
+}
+
+/**
+ * A bundle runs while the server does, in its memory and CPU (in a container, its limits): it never searches for
+ * deltas (window 0) and uses one thread. Objects already packed go in as they are, deltas included; loose ones go in
+ * whole, each compressed on its own, one at a time. Packing them better is the repository's upkeep, not the backup's.
+ */
+const BUNDLE_CONFIG = gitConfig({ "pack.window": "0", "pack.threads": "1" });
+
+/** A restored repository is one pack, as the bundle brought it, with nothing started after the fetch. */
+const UNBUNDLE_CONFIG = gitConfig({ "fetch.unpackLimit": "1", "gc.auto": "0", "maintenance.auto": "false" });

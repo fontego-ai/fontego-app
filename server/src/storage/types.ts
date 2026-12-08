@@ -159,4 +159,21 @@ export interface RepoStore {
    * a repository at a time, across processes. A pack that `signal` stops throws.
    */
   pack(ws: string, mode: PackMode, opts?: { signal?: AbortSignal }): Promise<PackOutcome>;
+
+  // Backups (backup/): each repository as one file, and back.
+
+  /** Every workspace that has a repository here, by id */
+  list(): Promise<string[]>;
+  /** Every ref of a workspace's repository and the object it points at: what a backup must give back */
+  refs(ws: string): Promise<Record<string, string>>;
+  /** About how many bytes a workspace's repository takes where it is kept, to know if a backup has room */
+  size(ws: string): Promise<number>;
+  /**
+   * Writes every ref of a workspace's repository, with everything they reach, to one file (a Git bundle), streamed and
+   * never held in memory. Returns the refs the file holds, or null for a repository without any (no file is written).
+   * Writes go on meanwhile: the file has the refs as they were when it started.
+   */
+  bundle(ws: string, file: string): Promise<Record<string, string> | null>;
+  /** Makes a workspace's repository, which must not exist yet, from a file `bundle` wrote (null: an empty one). Its refs. */
+  fromBundle(ws: string, file: string | null): Promise<Record<string, string>>;
 }
