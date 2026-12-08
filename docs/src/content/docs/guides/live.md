@@ -10,7 +10,8 @@ is working in without knowing. It is a notice, never a lock.
 ## In the web app
 
 - **Changes come in by themselves.** When someone else changes a workspace, the page you are on brings itself up to
-  date: the cards on the home page, the folder or file you have open, its history and Activity. New changes go on top,
+  date: the cards on the home page, the folder or file you have open, the lines of its top folders, its history and
+  Activity. New changes go on top,
   marked **New**, and nothing moves under you: the scroll, the filters and what you are typing stay as they are.
 - **So do your pins and other people's accounts.** A workspace you pin or unpin elsewhere (another browser, `fontego
   pin`) comes and goes in the sidebar. An account added, renamed, disabled or removed shows on People and on that
@@ -54,7 +55,8 @@ fontego events                    # what happens in your workspaces, as it happe
 ```
 
 `fontego here` again renews your entry instead of adding another. `fontego events` prints one line per change, per
-change in who is around, and per change in your list of workspaces; with `--json`, one JSON object per line (changes
+change in who is around, per change in your list of workspaces and per line of a top folder set or taken away; with
+`--json`, one JSON object per line (changes
 in your preferences and in people's accounts too), so a script or an agent can wait for the next change. It connects again by itself when the line drops.
 
 ## For agents

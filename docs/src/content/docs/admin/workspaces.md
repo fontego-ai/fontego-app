@@ -56,7 +56,8 @@ fontego workspace folders unset notes clients                     # the line goe
 ```
 
 In the web app it's Settings › Top folders. A line is one line of up to 300 characters, and only top-level folders
-take one: say what goes in a deeper folder in a `README.md` inside it, which the web app shows under its files.
+take one: say what goes in a deeper folder in a `README.md` inside it, which the web app shows under its files. A line
+set or taken away shows at once on the tiles of everyone who has the workspace open, and `fontego events` prints it.
 
 The lines live with the workspace, not in its files. Moving or deleting a folder doesn't take its line along: the line
 stays under the old name, marked as gone (`(gone)` in the CLI, apart in Settings), until an admin takes it away. If

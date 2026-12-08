@@ -65,6 +65,14 @@ export function workspacesChanged(ctx: Context, slug: string, who?: Iterable<num
 }
 
 /**
+ * The line of one of a workspace's top-level folders was set or taken away: whoever reads the workspace reads its
+ * folders again if they show them. It changes nothing of who is where, so presence isn't asked.
+ */
+export function foldersChanged(ctx: Context, slug: string) {
+  notifyLive(() => ctx.live.bus.publish({ type: "folders", workspace: slug }));
+}
+
+/**
  * Many workspaces changed at once (a tag renamed or removed in every workspace): one "your workspaces changed",
  * without a name, to each person who reads any of them, instead of one event per workspace and one query for each.
  */

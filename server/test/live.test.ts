@@ -364,6 +364,30 @@ describe("changes in the workspaces someone sees", () => {
     c.close();
   });
 
+  test("the line of a top folder, set or taken away: its readers hear it, nobody else, and a token only in its scope", async () => {
+    await write(ana.token, "team", "plans/q4.md");
+    const reader = await open(bea.token);
+    const outside = await open(carl.token);
+    const elsewhere = await open(s.token(ana.id, { workspaces: ["other"], name: "other only" }));
+    for (const st of [reader, outside, elsewhere]) await st.next("ready");
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/folders/plans", { description: "What we will do" })).status).toBe(200);
+    expect(await reader.next("folders")).toEqual({ type: "folders", workspace: "team" });
+    expect((await s.call(s.adminToken, "DELETE", "/v1/workspaces/team/folders/plans")).status).toBe(200);
+    await reader.next("folders");
+    // Taken away again: nothing changed, nothing said
+    expect((await s.call(s.adminToken, "DELETE", "/v1/workspaces/team/folders/plans")).status).toBe(200);
+    // Refused: nothing changed, nothing said
+    expect((await s.call(s.adminToken, "PUT", "/v1/workspaces/team/folders/nowhere", { description: "x" })).status).not.toBe(200);
+    // Markers each of them hears after anything that came before
+    await marker("team");
+    await marker("other");
+    await reader.next("commit", (d) => d.workspace === "team");
+    await elsewhere.next("commit", (d) => d.workspace === "other");
+    expect(reader.got.filter((g) => g.type === "folders")).toHaveLength(2);
+    for (const st of [outside, elsewhere]) expect(st.got.some((g) => g.type === "folders")).toBe(false);
+    for (const st of [reader, outside, elsewhere]) st.close();
+  });
+
   test("a new workspace: its admin hears of it", async () => {
     const admin = await open(s.adminToken);
     await admin.next("ready");

@@ -1165,7 +1165,7 @@ async function refreshWorkspaces(signal?: AbortSignal) {
  * After a cut, coming back to a hidden tab, or a change in the workspaces this person sees: read the list again, and
  * tell the open page which workspaces have new commits and whether the list itself changed.
  */
-async function catchUp(people = false) {
+async function catchUp(resync = false) {
   if (!state.me) return;
   const before = state.workspaces;
   try {
@@ -1178,7 +1178,8 @@ async function catchUp(people = false) {
   const heads = new Set(state.workspaces.filter((w) => old.get(w.slug)?.head !== w.head).map((w) => w.slug));
   const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !sameDescription(old.get(w.slug)!, w));
   paintHere();
-  liveChanged({ workspaces: heads, commits: [], list, people });
+  // After a cut, nothing is replayed: the people, and the lines of the top folders, may have changed meanwhile
+  liveChanged({ workspaces: heads, commits: [], list, people: resync, ...(resync ? { folders: new Set(state.workspaces.map((w) => w.slug)) } : {}) });
 }
 
 const liveHooks: LiveHooks = {

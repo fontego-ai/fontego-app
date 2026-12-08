@@ -14,7 +14,7 @@
 // RENEW_MS while the tab is seen, never per key. Hidden for GRACE_MS, or closed, the tab takes it back.
 
 import type { ConversationEvent } from "../../core/src/conversations.ts";
-import type { CommitEvent, PresenceActivity, PresenceEntry, ReadyEvent } from "../../core/src/types.ts";
+import type { CommitEvent, FoldersEvent, PresenceActivity, PresenceEntry, ReadyEvent } from "../../core/src/types.ts";
 import { api } from "./api.ts";
 
 /** Hidden for this long, a tab lets go of the connection and of its presence */
@@ -55,6 +55,8 @@ export interface LiveChange {
   people?: boolean;
   /** The workspaces where a conversation started, went on, got a message or was deleted */
   conversations?: Set<string>;
+  /** The workspaces where the line of a top folder was set or taken away (every one, after a cut: something may have) */
+  folders?: Set<string>;
 }
 
 type Message =
@@ -113,7 +115,7 @@ export function setLiveView(fn: ((c: LiveChange) => void) | null) {
 
 /** Tells the open page now, outside a burst (after the app read the list again) */
 export function liveChanged(c: LiveChange) {
-  if (c.workspaces.size || c.commits.length || c.list || c.people || c.conversations?.size) view?.(c);
+  if (c.workspaces.size || c.commits.length || c.list || c.people || c.conversations?.size || c.folders?.size) view?.(c);
 }
 
 /** What happened goes into the burst being gathered; a hidden tab keeps it for when it is seen */
@@ -130,6 +132,7 @@ function later(fill: (c: LiveChange) => void) {
     for (const w of c.workspaces) held.workspaces.add(w);
     held.commits.push(...c.commits);
     for (const w of c.conversations ?? []) (held.conversations ??= new Set()).add(w);
+    for (const w of c.folders ?? []) (held.folders ??= new Set()).add(w);
   }, BATCH_MS);
 }
 
@@ -157,6 +160,8 @@ function handle(type: string, data: unknown) {
     queue(e);
   } else if (type === "conversation") {
     later((b) => (b.conversations ??= new Set()).add((data as ConversationEvent).workspace));
+  } else if (type === "folders") {
+    later((b) => (b.folders ??= new Set()).add((data as FoldersEvent).workspace));
   } else if (type === "presence") {
     const p = data as { workspace: string; here: PresenceEntry[] };
     if (p.here.length) presence.set(p.workspace, p.here);
