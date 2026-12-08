@@ -99,6 +99,8 @@ export interface WriteRules {
   guard: PathGuard;
   /** Whether a path is in the workspace's union list (workspaces/paths.ts): there, two additions at one place both stay */
   union?: (path: string) => boolean;
+  /** Whether a content was taken out of the workspace's history (removals/): it never comes in again */
+  removed?: (hash: string) => boolean;
 }
 
 interface Plan {
@@ -108,7 +110,7 @@ interface Plan {
 }
 
 async function plan(store: RepoStore, ws: string, head: string | null, req: ChangeSet, policy: Policy, rules: WriteRules): Promise<Plan> {
-  const { guard, union = () => false } = rules;
+  const { guard, union = () => false, removed } = rules;
   const changes = new Map<string, WriteChange>();
   const conflicts: Conflict[] = [];
   const merged = new Set<string>();
@@ -147,6 +149,19 @@ async function plan(store: RepoStore, ws: string, head: string | null, req: Chan
       }
       const mode = op.mode ?? current?.mode ?? "100644";
       const newHash = blobHash(bytes);
+      // What a server admin took out of the history doesn't come back: not that content, anywhere, nor an edit of it.
+      // A 422 that names the file, so a client sets it aside and sends the rest (an old CLI too).
+      if (removed && (removed(newHash) || (op.baseHash && removed(op.baseHash)))) {
+        throw new ApiError(
+          422,
+          "removed_from_history",
+          removed(newHash)
+            ? `${path}: this content was taken out of the workspace's history by a server admin, so it can't come back.`
+            : `${path} is an edit of a version that was taken out of the workspace's history by a server admin, so it can't come back.`,
+          "It stays on your machine and isn't sent: move it out of the synced folder if you need it. A file with other contents can go at that path.",
+          { path },
+        );
+      }
 
       if (op.baseHash === null) {
         if (!current) await preparePut(path, bytes, mode);

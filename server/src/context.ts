@@ -23,6 +23,7 @@ import type { Apps } from "./oauth/apps.ts";
 import type { ClientDirectory } from "./oauth/clients.ts";
 import type { Codes } from "./oauth/codes.ts";
 import type { PreferenceStore } from "./preferences/preferences.ts";
+import type { HistoryRemovals } from "./removals/removals.ts";
 import type { PolicySource } from "./sessions/policies.ts";
 import type { Sessions } from "./sessions/sessions.ts";
 import type { Settings } from "./settings/settings.ts";
@@ -75,6 +76,8 @@ export interface Context {
   conversations: Conversations;
   /** The last change of each file and folder, from one walk per workspace that is kept and extended */
   lastChanges: LastChanges;
+  /** Paths taken out of a workspace's whole history by a server admin, what each old commit is now, and the copies to undo it */
+  removals: HistoryRemovals;
   identity: IdentityProvider;
   /** The authorization server that gives clients access to the MCP (claude.ai, Claude Desktop), when there is one */
   authorization: AuthorizationServer | null;

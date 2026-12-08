@@ -1,6 +1,6 @@
 // The open event streams (Server-Sent Events), of two kinds: a person's (GET /events: the commits of every workspace
 // they read, who is in each, and changes in the workspaces they see), and a workspace's (GET /workspaces/{ws}/events,
-// its commits, for `fontego watch`).
+// its commits and its history rewritten, for `fontego watch`).
 //
 // Access is checked when each event is delivered, not only when the stream opens: someone taken out of a workspace
 // stops getting its events at that very event, and a workspace's stream of someone who can no longer read it closes.
@@ -270,8 +270,8 @@ export class Streams {
       return;
     }
     const readers = this.access.readers(to.workspace) ?? new Set<number>();
-    // A workspace's own streams only carry its commits.
-    if (event.type === "commit") {
+    // A workspace's own streams only carry its commits, and its history rewritten (removals/).
+    if (event.type === "commit" || event.type === "history") {
       for (const s of [...(this.byWorkspace.get(to.workspace) ?? [])]) {
         if (!readers.has(s.me.user.id) || !open(s) || !reaches(s)) s.close();
         else s.send(frame);

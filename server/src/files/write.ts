@@ -75,6 +75,14 @@ export async function writeChanges(
 ): Promise<ChangeSetResult> {
   const slug = workspace.row.slug;
   const who: Writer = { user: me.user, by: me.credential, client: from.client, agent: from.agent };
+  // While a server admin rewrites its history (removals/), a workspace takes no writes: they come back in a while.
+  // Whatever is already in the queue goes before the rewrite.
+  ctx.removals.checkWritable(slug);
+  // A base from before a rewrite is the commit it became, so a copy that didn't sync since still writes
+  if (changeSet.baseCommit) {
+    const base = await ctx.removals.translate(ctx, workspace.row, changeSet.baseCommit);
+    if (base && base.removals.length) changeSet = { ...changeSet, baseCommit: base.rev };
+  }
   // A commit the change log missed comes first, so the log stays in order.
   if (ctx.audit.unrecorded.has(slug)) {
     try {
@@ -100,6 +108,7 @@ export async function writeChanges(
       return {
         guard: ctx.pathRules.guard(now.row, now.role, { scoped: scopedAs(me), person: now.person }),
         union: ctx.pathRules.union(now.row),
+        removed: ctx.removals.removedContent(now.row.id),
       };
     },
   );
