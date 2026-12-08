@@ -1,13 +1,18 @@
 // People and your own account: who sees whom (a server admin, a member of each role, someone who shares nothing, an
-// invited account and a disabled one), the last activity kept without reading the whole log, your name and your
-// sessions, and a server admin changing someone's name and email.
+// invited account and a disabled one; and a token or a connected app, which see only the people of their workspaces),
+// the last activity kept without reading the whole log, your name and your sessions, and a server admin changing
+// someone's name and email.
 
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { renderOutput } from "@fontego/core";
 import { Users } from "../src/accounts/users.ts";
 import { openDatabase } from "../src/db/database.ts";
 import { MIGRATIONS } from "../src/db/migrations.ts";
+import { mcpResource } from "../src/mcp/resource.ts";
+import { OPERATIONS } from "../src/operations.ts";
 import { browserSession, openStream, signedIn, startTestServer, tempDir, type TestServer } from "./helpers.ts";
 
 const GOOD = "correct horse battery staple";
@@ -180,6 +185,160 @@ describe("who sees whom", () => {
     expect((await s.call(bo.token, "PUT", "/v1/workspaces/beta/members/424242", { role: "reader" })).status).toBe(404);
     // Admin routes take either too
     expect((await s.call(s.adminToken, "GET", `/v1/admin/sessions?user=${cy.id}`)).data.sessions.length).toBe(2);
+  });
+});
+
+describe("a token or a connected app sees only the people of its workspaces (Joel, 2026-11-29)", () => {
+  let s: TestServer;
+  // Ana: editor of team, reader of side and of old (archived). Bo: reader of team. Cy: reader of side. Dee: in nothing.
+  // Eve: only in old. Fay: editor of team, wrote there, disabled. Gil: admin of solo, which the server admin left. Hal:
+  // wrote in team, then left it. The server admin made team, side and old, so is an admin of them.
+  const who: Record<string, { id: number; token: string }> = {};
+  const mcpClients: Client[] = [];
+
+  beforeAll(async () => {
+    s = startTestServer();
+    for (const name of ["Ana", "Bo", "Cy", "Dee", "Eve", "Fay", "Gil", "Hal"]) who[name.toLowerCase()] = s.person(`${name.toLowerCase()}@example.org`, name);
+    for (const slug of ["team", "side", "old", "solo"]) expect((await s.call(s.adminToken, "POST", "/v1/workspaces", { slug })).status).toBe(201);
+    const member = async (ws: string, name: string, role: string) => expect((await s.call(s.adminToken, "PUT", `/v1/workspaces/${ws}/members/${name}@example.org`, { role })).status).toBe(200);
+    await member("team", "ana", "editor");
+    await member("team", "bo", "reader");
+    await member("team", "fay", "editor");
+    await member("team", "hal", "editor");
+    await member("side", "ana", "reader");
+    await member("side", "cy", "reader");
+    await member("old", "ana", "reader");
+    await member("old", "eve", "reader");
+    await member("solo", "gil", "admin");
+    expect((await s.call(who.gil!.token, "DELETE", "/v1/workspaces/solo/members/admin@example.org")).status).toBe(200);
+    for (const name of ["fay", "hal"]) {
+      expect((await s.call(who[name]!.token, "PUT", `/v1/workspaces/team/files/${name}.md`, { content: `${name}\n` })).status).toBe(201);
+    }
+    expect((await s.call(s.adminToken, "DELETE", "/v1/workspaces/team/members/hal@example.org")).status).toBe(200);
+    expect((await s.call(s.adminToken, "POST", "/v1/admin/users/fay@example.org/disable")).status).toBe(200);
+    expect((await s.call(s.adminToken, "PUT", "/v1/admin/workspaces/old/archived")).status).toBe(200);
+  });
+  afterAll(async () => {
+    for (const c of mcpClients) await c.close();
+    s.stop();
+  });
+
+  const directory = async (credential: string) => {
+    const r = await s.call(credential, "GET", "/v1/people");
+    expect(r.status).toBe(200);
+    return r.data as { people: Array<{ email: string; workspaces: Array<{ slug: string }> }>; seenBy?: string };
+  };
+  const emails = (d: { people: Array<{ email: string }> }) => d.people.map((p) => p.email.split("@")[0]);
+
+  /** A connected app of Ana's, as the consent page leaves one, and the MCP client it talks through */
+  async function app(workspaces: string[] | null) {
+    const ids = workspaces && workspaces.map((slug) => s.ctx.workspaces.get(slug)!.id);
+    const opened = s.ctx.apps.open(
+      who.ana!.id,
+      { clientId: "https://helper.example.net/client.json", name: "Helper", redirectUri: "https://helper.example.net/back", refresh: false, resource: mcpResource(s.ctx.config) },
+      { workspaceIds: ids, access: "read", days: 30 },
+    );
+    const c = new Client({ name: "helper", version: "1.0.0" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${s.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${opened.tokens.accessToken}` } } }));
+    mcpClients.push(c);
+    return c;
+  }
+
+  test("a session sees everyone, as before: the directory of its person, whatever its tokens see", async () => {
+    const d = await directory(who.ana!.token);
+    expect(emails(d)).toEqual(["admin", "ana", "bo", "cy", "dee", "eve", "gil", "hal"]);
+    expect(d).not.toHaveProperty("seenBy");
+    expect((await s.call(who.ana!.token, "GET", `/v1/people/${who.gil!.id}`)).status).toBe(200);
+    // A server admin's session, every account
+    expect(emails(await directory(s.adminToken))).toEqual(["admin", "ana", "bo", "cy", "dee", "eve", "fay", "gil", "hal"]);
+  });
+
+  test("a token of one workspace: its members and its person, never a disabled one, nor who left", async () => {
+    const d = await directory(s.token(who.ana!.id, { workspaces: ["team"] }));
+    expect(emails(d)).toEqual(["admin", "ana", "bo"]);
+    expect(d.seenBy).toBe("token");
+    expect(new Set(d.people.flatMap((p) => p.workspaces.map((w) => w.slug)))).toEqual(new Set(["team"]));
+  });
+
+  test("a token of all its person's workspaces: the members of each, not of an archived one", async () => {
+    expect(emails(await directory(s.token(who.ana!.id, { workspaces: "all" })))).toEqual(["admin", "ana", "bo", "cy"]);
+    // Someone who shares no workspace sees only themselves
+    expect(emails(await directory(s.token(who.dee!.id, { workspaces: "all" })))).toEqual(["dee"]);
+    // A server admin's token is no server admin: the people of the workspaces they are in, not Gil's solo
+    const admins = await directory(s.token(s.ctx.users.byEmail("admin@example.org")!.id, { workspaces: "all", access: "write" }));
+    expect(emails(admins)).toEqual(["admin", "ana", "bo", "cy"]);
+    expect(admins.people[0]).not.toHaveProperty("status");
+  });
+
+  test("anyone else is someone who doesn't exist, on every route that names a person", async () => {
+    const token = s.token(who.ana!.id, { workspaces: ["team"] });
+    for (const path of [`/v1/people/${who.gil!.id}`, "/v1/people/gil@example.org", `/v1/people/${who.gil!.id}/photo`]) {
+      const hidden = await s.call(token, "GET", path);
+      const nobody = await s.call(token, "GET", path.replace(/\/people\/[^/]+/, "/people/nobody@example.org"));
+      expect([path, hidden.status, hidden.data.error.code, hidden.data.error.hint]).toEqual([path, 404, "not_found", nobody.data.error.hint]);
+      expect(hidden.data.error.message).toBe(nobody.data.error.message.replace("nobody@example.org", path.includes("@") ? "gil@example.org" : String(who.gil!.id)));
+      expect(hidden.data.error.hint).toBe("This token sees only the people of the workspaces it reaches: `fontego people` lists them.");
+    }
+    // Someone it sees answers as before: one person, and their photo when they have one
+    expect((await s.call(token, "GET", `/v1/people/${who.bo!.id}`)).data).toMatchObject({ email: "bo@example.org", workspaces: [{ slug: "team", role: "reader" }] });
+    expect((await s.call(token, "GET", `/v1/people/${who.bo!.id}/photo`)).data.error.message).toBe("Bo has no photo.");
+    // ...and its own person always
+    expect((await s.call(s.token(who.dee!.id, { workspaces: "all" }), "GET", "/v1/people/dee@example.org")).status).toBe(200);
+  });
+
+  test("what a workspace shows every reader, a token that reads it sees too: its members, archived ones included", async () => {
+    const token = s.token(who.ana!.id, { workspaces: "all" });
+    const members = await s.call(token, "GET", "/v1/workspaces/old/members");
+    expect(members.status).toBe(200);
+    expect(members.data.members.map((m: any) => m.email)).toContain("eve@example.org");
+    expect((await s.call(token, "GET", "/v1/people/eve@example.org")).status).toBe(404);
+  });
+
+  test("activity follows anyone who made a change it reads, and tells nothing of anyone else", async () => {
+    const token = s.token(who.ana!.id, { workspaces: ["team"] });
+    const by = async (credential: string, person: string) => {
+      const r = await s.call(credential, "GET", `/v1/activity?person=${encodeURIComponent(person)}`);
+      return { status: r.status, authors: (r.data.commits ?? []).map((c: any) => c.by.user?.email), error: r.data.error };
+    };
+    // Hal left team: the token doesn't see him in People, but his changes there are in what it reads
+    expect(await by(token, "hal@example.org")).toEqual({ status: 200, authors: ["hal@example.org"], error: undefined });
+    expect((await by(token, String(who.hal!.id))).authors).toEqual(["hal@example.org"]);
+    expect((await s.call(token, "GET", `/v1/people/${who.hal!.id}`)).status).toBe(404);
+    // Gil wrote nothing it reads: by id, the same 404 as an id nobody has; by email, an author with no changes
+    const gil = await by(token, String(who.gil!.id));
+    const nobody = await by(token, "999999");
+    expect([gil.status, gil.error.code, gil.error.hint]).toEqual([404, nobody.error.code, nobody.error.hint]);
+    expect(await by(token, "gil@example.org")).toEqual({ status: 200, authors: [], error: undefined });
+    // A session follows a disabled author too, by email or id, where it reads their changes; elsewhere they don't exist
+    expect((await by(who.bo!.token, "fay@example.org")).authors).toEqual(["fay@example.org"]);
+    expect((await by(who.bo!.token, String(who.fay!.id))).authors).toEqual(["fay@example.org"]);
+    expect((await by(who.cy!.token, String(who.fay!.id))).status).toBe(404);
+  });
+
+  test("the CLI says the list is only the people of its workspaces", async () => {
+    const op = OPERATIONS.find((o) => o.method === "GET" && o.path === "/people")!;
+    const output = "command" in op.cli ? op.cli.command.output : null;
+    const token = s.token(who.ana!.id, { workspaces: ["team"] });
+    expect(renderOutput(output!, await directory(token), {}).trimEnd().split("\n").at(-1)).toBe("Only the people of the workspaces this token reaches, and you.");
+    expect(renderOutput(output!, await directory(who.ana!.token), {})).not.toContain("Only the people");
+  });
+
+  test("a connected app, through the MCP: the people of the workspaces it reaches, and it says so", async () => {
+    const side = await app(["side"]);
+    const r = (await side.callTool({ name: "people", arguments: {} })) as any;
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent.seenBy).toBe("app");
+    expect(r.structuredContent.people.map((p: any) => p.email)).toEqual(["admin@example.org", "ana@example.org", "cy@example.org"]);
+    expect((r.content as Array<{ text: string }>).map((b) => b.text).join("")).toContain("Only the people of the workspaces this app reaches, and you.");
+    const hidden = (await side.callTool({ name: "people_show", arguments: { email: "bo@example.org" } })) as any;
+    expect(hidden.isError).toBe(true);
+    expect((hidden.content as Array<{ text: string }>).map((b) => b.text).join("")).toContain("This connected app sees only the people of the workspaces it reaches");
+    const all = await app(null);
+    const everyone = (await all.callTool({ name: "people", arguments: {} })) as any;
+    expect(everyone.structuredContent.people.map((p: any) => p.email)).toEqual(["admin@example.org", "ana@example.org", "bo@example.org", "cy@example.org"]);
+    // Its tool says so, for whoever reads the list
+    const tool = (await side.listTools()).tools.find((t) => t.name === "people")!;
+    expect(tool.description).toContain("through a token or a connected app, only the people of the workspaces it reaches");
   });
 });
 

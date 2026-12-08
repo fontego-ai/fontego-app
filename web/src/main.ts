@@ -988,8 +988,8 @@ async function renderAppAuthorize(q: URLSearchParams, signal: AbortSignal) {
       "p",
       { class: "muted small" },
       req.asks === "write"
-        ? "Even with write, it never manages a workspace, changes its protected files (AGENTS.md, skills…), your account or the server."
-        : "It asks only to read. It never manages a workspace, your account or the server.",
+        ? "Even with write, it never manages a workspace, changes its protected files (AGENTS.md, skills…), your account or the server. Of the people here, it sees only those in its workspaces."
+        : "It asks only to read. It never manages a workspace, your account or the server. Of the people here, it sees only those in its workspaces.",
     ),
     h("label", { for: "app-days" }, "Ends in"),
     days,

@@ -16,6 +16,12 @@ disabled), when it last used Fontego, all its workspaces and where it is signed 
 Whoever reads a workspace sees its members' status and last activity too (`fontego members WORKSPACE`). Last activity
 is kept to the minute.
 
+A [token](/guides/tokens/) or a [connected app](/guides/connected-apps/) sees fewer: only the people of the workspaces
+it reaches (their members, not in an archived one) and its own person, even a server admin's. To it, anyone else is
+someone who doesn't exist: `fontego people show` answers 404, as for an address nobody has. `fontego people` says so
+under the list, and the API's answer carries `seenBy`. What a workspace shows everyone who reads it (its members, who
+made each change, who wrote in a conversation, who is in it now) a token that reads it sees too, as any reader does.
+
 A person's photo goes with them: whoever sees them sees it. A disabled account's, only a server admin, in People;
 where a workspace shows its members, its changes and who is in it, a disabled account shows the empty silhouette to
 everyone.

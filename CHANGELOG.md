@@ -27,6 +27,16 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   each person gives, so clients that read the registry find it. Each release publishes its version there, signed by
   fontego.ai's DNS record (job `registry` of the release workflow).
 
+### Who a token sees
+
+- **A token or a connected app sees only the people of its workspaces** (claude.ai, Claude Desktop, any MCP client):
+  its own person and the members of the workspaces it reaches, not archived ones, a server admin's too. Anyone else
+  is, for it, someone who doesn't exist (404 in `GET /people/{person}` and their photo, with a hint that says what it
+  sees). `GET /people` says so with `seenBy`, and `fontego people` under the list. A session, in the web app or the
+  CLI, still sees everyone with an account.
+- **`activity --person` follows whoever made a change you read,** even after they left the workspace or were disabled,
+  by email or by id, and tells nothing of anyone else.
+
 ### Fixes
 
 - `doctor` and the server's log, once the first admin has chosen a password, say that `admin` in `[init]` can go too,

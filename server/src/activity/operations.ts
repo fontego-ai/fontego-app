@@ -23,14 +23,15 @@ function pageSize(raw: string | undefined): number {
 }
 
 /**
- * An account by its id (only digits) or its email, among those the caller sees (People: a disabled one only for a
- * server admin, so the filter can't tell anyone else it exists); an email with no such account is that author as is.
+ * An account by its id (only digits) or its email, among those the caller sees or who made a change in the workspaces
+ * read (People.writer: nobody else, so the filter can't tell anyone it exists); an email with no such account is that
+ * author as is.
  */
-function personFilter(ctx: Context, me: Principal, raw: string): PersonFilter {
+function personFilter(ctx: Context, me: Principal, raw: string, workspaces: WorkspaceRow[]): PersonFilter {
   const text = raw.trim();
-  const u = ctx.people.find(me, text);
+  const u = ctx.people.writer(me, text, workspaces.map((w) => w.id));
   if (u) return { userId: u.id, email: u.email };
-  if (/^\d+$/.test(text)) throw notFound(`No account has the id ${text}.`, "Name the person by their email, or by an id from `fontego people`.");
+  if (/^\d+$/.test(text)) throw notFound(`No one with the id ${text} here.`, "Name the person by their email, or by an id from `fontego people`.");
   if (!text.includes("@")) throw badRequest("invalid_query", `person "${text}" is neither an email nor an account's id.`, "For example --person ana@example.org.");
   return { userId: null, email: text };
 }
@@ -91,7 +92,7 @@ export const activityOperations = [
         throw badRequest("invalid_cursor", "That cursor doesn't come from this API.", "Use the next of the answer before, or leave it out for the newest changes.");
       }
       const workspaces = scope(ctx, me, query.workspace, isOn(query.archived));
-      const person = query.person ? personFilter(ctx, me, query.person) : undefined;
+      const person = query.person ? personFilter(ctx, me, query.person, workspaces) : undefined;
       const rows = ctx.history.page({ workspaceIds: workspaces.map((w) => w.id), person, kind: query.kind, limit, cursor });
       ctx.history.retryNowAndThen((slug) => recoverChanges(ctx, slug));
 
