@@ -39,7 +39,7 @@ function roleSelect(attrs: Record<string, string>, selected: Role): HTMLSelectEl
 // --- About ---
 
 async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Promise<Node[]> {
-  const recent = await api.history(c.w.slug, null, signal, 6);
+  const recent = (await api.history(c.w.slug, { limit: "6" }, signal)).commits;
   const role = c.w.role;
   return [
     h(
@@ -112,8 +112,7 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
 // --- Activity: every change, newest first, by day; or only the open file's ---
 
 const filters = new Map<string, FeedFilter>();
-/** A file's history comes whole: its last changes, filtered here */
-const FILE_HISTORY = 100;
+/** Changes come a page at a time: older ones with "Show older changes" */
 const PAGE = 30;
 
 /** The Activity tab drawn now, so changes that come in go on top of it (refreshPanel) */
@@ -125,9 +124,9 @@ async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, 
   const f = filters.get(slug) ?? { kind: "all", who: "", ws: "" };
   filters.set(slug, f);
   const shown = await feed(f, {
-    // One file's history comes from /history, whole: `fontego log` has no filters, so neither has the list
+    // One file's history comes from /history, a page at a time: `fontego log` has no filters, so neither has the list
     load: only
-      ? async (_, __, s) => ({ commits: await api.history(slug, only, s, FILE_HISTORY, true), next: null })
+      ? (_, cursor, s) => api.history(slug, { path: only, files: true, limit: String(PAGE), ...(cursor ? { cursor } : {}) }, s)
       : (f, cursor, s) => api.activity({ ...activityQuery(f, cursor), workspace: slug, files: "1", limit: String(PAGE) }, s),
     filters: !only,
     people: d.members.map((m): [string, string] => [String(m.userId), m.name || m.email]),
@@ -137,7 +136,7 @@ async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, 
     signal,
     command: (f) =>
       [
-        only ? `fontego log ${slug} ${only} --limit ${FILE_HISTORY}` : `fontego activity --workspace ${slug}`,
+        only ? `fontego log ${slug} ${only}` : `fontego activity --workspace ${slug}`,
         !only && f.kind !== "all" ? `--${f.kind}` : "",
         !only && f.who ? `--person ${d.members.find((m) => String(m.userId) === f.who)?.email ?? f.who}` : "",
         "--files",

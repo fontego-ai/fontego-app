@@ -289,6 +289,7 @@ export class GitDiskStore implements RepoStore {
 
   async log(ws: string, opts: LogOptions): Promise<Commit[]> {
     const args = ["log", "-z", `--format=${LOG_FORMAT}`, `-n${Math.max(1, Math.floor(opts.limit))}`, ...filesArgs(opts.files)];
+    if (opts.skip) args.push(`--skip=${Math.max(0, Math.floor(opts.skip))}`);
     if (opts.path && opts.files) args.push("--full-diff");
     args.push(revArg(opts.rev));
     if (opts.path) args.push("--", opts.path);

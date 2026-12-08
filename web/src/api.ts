@@ -5,6 +5,7 @@ import type {
   AppGrantRequest,
   CreateTokenRequest,
   CreateWorkspaceRequest,
+  HistoryRequest,
   RenameSessionRequest,
   UpdateMeRequest,
   UpdateUserRequest,
@@ -23,11 +24,11 @@ import type {
   CategoriesResponse,
   ChangeSetResult,
   ClosedSession,
-  Commit,
   DisconnectedApp,
   ErrorBody,
   ExtensionsResponse,
   FoldersResponse,
+  HistoryResponse,
   InstanceInfo,
   InvitationResult,
   LinkInfo,
@@ -154,8 +155,12 @@ export const api = {
   /** One folder ("" the top) with the last change of each entry and of the folder itself */
   lastChanges: (ws: string, folder: string, signal?: AbortSignal) =>
     get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1${folder ? `&path=${enc(folder)}` : ""}`, signal),
-  history: (ws: string, path?: string | null, signal?: AbortSignal, limit = 50, files = false) =>
-    get<{ commits: Commit[] }>(`/v1/workspaces/${enc(ws)}/history?limit=${limit}${path ? `&path=${enc(path)}` : ""}${files ? "&files=1" : ""}`, signal).then((r) => r.commits),
+  /** Commits, newest first, of the workspace or of a path, a page at a time: as `fontego log` */
+  history: (ws: string, q: Omit<HistoryRequest, "files"> & { files?: boolean }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...q, files: q.files ? "1" : "" })) if (v) params.set(k, String(v));
+    return get<HistoryResponse>(`/v1/workspaces/${enc(ws)}/history?${params}`, signal);
+  },
   /** Changes of every workspace this person reads, newest first, a page at a time: as `fontego activity` */
   activity: (q: ActivityRequest, signal?: AbortSignal) => {
     const params = new URLSearchParams();

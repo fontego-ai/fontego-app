@@ -63,7 +63,9 @@ Errors come as:
 Lists that go by date come a page at a time. `GET /v1/activity` answers with `next`: pass it as `cursor` for the
 older ones, until it is `null`. A cursor only says where a page ends, so changes that come in meanwhile never move the
 pages already read; one with an older date (a history imported meanwhile) lands among them, and shows from the newest
-page again.
+page again. `GET /v1/workspaces/{workspace}/history` pages the same way (`limit`, 50 by default and at most 500): its
+cursor keeps the commit the first page started from, so it never repeats or skips one, and it is refused (400
+`invalid_cursor`) for another file or folder than the one it was given for, or together with `rev`.
 
 `GET /v1/people` lists everyone with an account here for a session, and for a token or a connected app only its
 person and the members of the workspaces it reaches, saying so with `seenBy` (`token` or `app`); anyone else is a 404

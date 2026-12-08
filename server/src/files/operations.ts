@@ -28,6 +28,7 @@ import { reply } from "../http/respond.ts";
 import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
 import { isOn } from "../http/query.ts";
+import { decodeHistoryCursor, encodeHistoryCursor } from "./history-cursor.ts";
 import { lineSlice, parseLines } from "./lines.ts";
 import { writeChanges } from "./write.ts";
 
@@ -56,6 +57,31 @@ function asPrefix(raw: string | undefined): string {
 
 function limit(raw: string | undefined, fallback: number, max: number): number {
   return Math.min(Math.max(Number(raw ?? fallback) || fallback, 1), max);
+}
+
+/** How many commits a page of history gives: by default, and at most */
+const HISTORY_LIMIT = { default: 50, max: 500 } as const;
+
+/**
+ * Where a page of history starts, from the cursor of the page before (history-cursor.ts): its revision, which still
+ * has to be in the workspace, and how many commits to leave out. The cursor carries the revision and the path, so
+ * neither may say otherwise.
+ */
+async function historyPlace(ctx: Context, slug: string, raw: string, rev: string | undefined, path: string): Promise<{ rev: string; skip: number }> {
+  const again = "Use the next of the answer before, or leave the cursor out for the newest commits.";
+  const c = decodeHistoryCursor(raw);
+  if (!c) throw badRequest("invalid_cursor", "That cursor doesn't come from this API.", again);
+  if (rev !== undefined && rev !== "") {
+    throw badRequest("invalid_query", "Give rev or cursor, not both: a cursor keeps the revision of its first page.", "Leave rev out when you pass a cursor.");
+  }
+  if (c.path !== path) {
+    const of = (p: string) => (p ? p.replace(/\/$/, "") : "the whole workspace");
+    throw badRequest("invalid_cursor", `That cursor is for the history of ${of(c.path)}, not of ${of(path)}.`, again);
+  }
+  if (!(await ctx.repos.resolve(slug, c.rev))) {
+    throw badRequest("invalid_cursor", `The history that cursor reads isn't in "${slug}" any more.`, "Leave the cursor out for the newest commits.");
+  }
+  return { rev: c.rev, skip: c.skip };
 }
 
 /** The revision asked for, or the head; 404 if it doesn't exist. */
@@ -193,7 +219,7 @@ export const fileOperations = [
   operation({
     method: "GET",
     path: "/workspaces/{workspace}/history",
-    summary: "Commits, newest first, of the workspace or of one path, with who made each (files=1: and their files)",
+    summary: "Commits, newest first, of the workspace or of one path, with who made each (files=1: and their files), a page at a time (cursor=next for older ones)",
     access: { workspace: "reader" },
     query: HistoryQuery,
     cli: {
@@ -203,8 +229,9 @@ export const fileOperations = [
         group: "Explore",
         args: [WORKSPACE, { name: "PATH", to: "query.path", optional: true, description: "Only changes to this file or folder" }],
         flags: [
-          { name: "limit", type: "number", to: "query.limit", value: "N", default: 20, description: "How many commits (default 20)" },
+          { name: "limit", type: "number", to: "query.limit", value: "N", default: 20, description: `How many commits (default 20, at most ${HISTORY_LIMIT.max})` },
           { name: "files", type: "boolean", to: "query.files", description: "The files each commit changed" },
+          { name: "cursor", type: "string", to: "query.cursor", value: "CURSOR", description: "Older commits: the cursor the page before printed" },
         ],
         output: {
           kind: "table",
@@ -217,6 +244,7 @@ export const fileOperations = [
             { header: "MESSAGE", value: "{message|firstLine}" },
           ],
           details: FILE_LINES,
+          footer: ["{next|if:Older commits: the same command with --cursor }{next}"],
           empty: "(no history yet)",
         },
       },
@@ -224,11 +252,21 @@ export const fileOperations = [
     answers: answer<HistoryResponse>(),
     handler: async ({ ctx, workspace, query }) => {
       const slug = workspace.row.slug;
-      const r = await revision(ctx, slug, query.rev);
-      if (!r) return { commits: [] };
-      const path = asPrefix(query.path) || undefined;
-      const commits: Commit[] = await ctx.repos.log(slug, { rev: r, path, limit: limit(query.limit, 50, 500), ...(isOn(query.files) ? { files: FILES_PER_CHANGE } : {}) });
-      return { commits: present(ctx.db, slug, commits, ctx.pathRules.hidden(workspace.row)) };
+      const path = asPrefix(query.path);
+      const from = query.cursor ? await historyPlace(ctx, slug, query.cursor, query.rev, path) : { rev: await revision(ctx, slug, query.rev), skip: 0 };
+      if (!from.rev) return { commits: [], next: null };
+      const size = limit(query.limit, HISTORY_LIMIT.default, HISTORY_LIMIT.max);
+      // One more than the page says whether there are older ones
+      const commits: Commit[] = await ctx.repos.log(slug, {
+        rev: from.rev,
+        path: path || undefined,
+        limit: size + 1,
+        skip: from.skip,
+        ...(isOn(query.files) ? { files: FILES_PER_CHANGE } : {}),
+      });
+      const page = commits.slice(0, size);
+      const next = commits.length > size ? encodeHistoryCursor({ rev: from.rev, path, skip: from.skip + size }) : null;
+      return { commits: present(ctx.db, slug, page, ctx.pathRules.hidden(workspace.row)), next };
     },
   }),
 
