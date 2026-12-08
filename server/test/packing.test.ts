@@ -5,10 +5,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, gitText } from "../src/git.ts";
+import { runDoctor } from "../src/install/doctor.ts";
 import { GitDiskStore, LEFTOVER_MS, LOCK_STALE_MS } from "../src/storage/git-disk.ts";
 import { RepoBusyError, type PackMode, type PackOutcome } from "../src/storage/types.ts";
 import { packNeeded, RepoUpkeep, UPKEEP_LIMITS } from "../src/storage/upkeep.ts";
-import { tempDir } from "./helpers.ts";
+import { startTestServer, tempDir } from "./helpers.ts";
 
 const dir = tempDir("fontego-packing-");
 const store = new GitDiskStore(dir);
@@ -269,4 +270,73 @@ describe("when a repository is packed", () => {
     expect(calls).toEqual([["b", "full"]]);
     rmSync(root, { recursive: true, force: true });
   });
+});
+
+describe("packing on a server", () => {
+  const s = startTestServer();
+  afterAll(() => s.stop());
+  const put = (ws: string, files: number, from = 0) =>
+    s.call(s.adminToken, "POST", `/v1/workspaces/${ws}/changes`, {
+      baseCommit: null,
+      ops: Array.from({ length: files }, (_, i) => ({ op: "put", path: `n/${from + i}.md`, content: text(from + i), baseHash: null })),
+    });
+
+  test("what each repository takes, and packing it now through the API, for server admins only", async () => {
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "notes" });
+    expect((await put("notes", 30)).status).toBe(201);
+    const report = (await s.call(s.adminToken, "GET", "/v1/admin/storage")).data;
+    const row = report.workspaces.find((w: any) => w.slug === "notes");
+    expect(row).toMatchObject({ archived: false, packs: 0, needs: null, state: null, last: null });
+    expect(row.looseObjects).toBeGreaterThan(30);
+    expect(report.total.looseObjects).toBeGreaterThanOrEqual(row.looseObjects);
+    expect(report.free).toBeGreaterThan(0);
+
+    const ana = s.person("ana@example.org");
+    expect((await s.call(ana.token, "GET", "/v1/admin/storage")).status).toBe(403);
+    expect((await s.call(ana.token, "POST", "/v1/admin/storage/repack", {})).status).toBe(403);
+    const unknown = await s.call(s.adminToken, "POST", "/v1/admin/storage/repack", { workspaces: ["nope"] });
+    expect([unknown.status, unknown.data.error.code]).toEqual([404, "not_found"]);
+
+    const queued = await s.call(s.adminToken, "POST", "/v1/admin/storage/repack", { workspaces: "notes" });
+    expect([queued.status, queued.data]).toEqual([202, { queued: ["notes"], full: false }]);
+    await s.ctx.upkeep.idle();
+    const after = (await s.call(s.adminToken, "GET", "/v1/admin/storage")).data.workspaces.find((w: any) => w.slug === "notes");
+    expect(after).toMatchObject({ looseObjects: 0, packs: 1, state: null, last: { mode: "loose", status: "packed" } });
+    expect(after.last.detail).toContain("→ 1 pack(s)");
+
+    expect((await s.call(s.adminToken, "POST", "/v1/admin/storage/repack", { full: true })).data).toEqual({ queued: ["notes"], full: true });
+    await s.ctx.upkeep.idle();
+    expect((await s.call(s.adminToken, "GET", "/v1/admin/storage")).data.workspaces[0].last).toMatchObject({ mode: "full", status: "packed" });
+  });
+
+  test("a write has its workspace looked at later; deleting it while another process packs it waits", async () => {
+    const looked: string[] = [];
+    const wrote = s.ctx.upkeep.wrote.bind(s.ctx.upkeep);
+    s.ctx.upkeep.wrote = (slug: string) => void looked.push(slug);
+    expect((await put("notes", 2, 100)).status).toBe(201);
+    s.ctx.upkeep.wrote = wrote;
+    expect(looked).toEqual(["notes"]);
+
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "old" });
+    await s.call(s.adminToken, "PUT", "/v1/admin/workspaces/old/archived");
+    const lock = join(s.dir, "repos", "old.git", PACK_LOCK_NAME);
+    writeFileSync(lock, "4242 other-host\n");
+    const held = await s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/old", { confirm: "old" });
+    expect([held.status, held.data.error.code]).toEqual([409, "repository_busy"]);
+    expect(held.data.error.message).toContain("pid 4242 on other-host");
+    rmSync(lock);
+    expect((await s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/old", { confirm: "old" })).status).toBe(200);
+  });
+
+  test("doctor says which repositories wait to be packed, and what to do", async () => {
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "big" });
+    await commitFiles(s.ctx.repos as GitDiskStore, "big", 0, 1200);
+    const check = async () => (await runDoctor({ ...s.ctx.config })).checks.find((c) => c.check === "repositories")!;
+    const waiting = await check();
+    expect(waiting.status).toBe("warn");
+    expect(waiting.detail).toMatch(/big: \d+ loose objects/);
+    expect(waiting.hint).toContain("fontego-server repack");
+    packed(await s.ctx.repos.pack("big", "loose"));
+    expect(await check()).toMatchObject({ status: "ok", detail: expect.stringContaining("packed") });
+  }, 30_000);
 });

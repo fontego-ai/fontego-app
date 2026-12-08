@@ -7,6 +7,7 @@ import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
 import { firstRunAtStart, firstRunText, initText, mailSetupLink, mergePlans, planFromConfig, runInit, type InitPlan } from "./install/init.ts";
 import { buildContext, closeDataDir, startServer } from "./server.ts";
+import { packAsAsked, packDetail } from "./storage/upkeep.ts";
 import { createWorkspace, sourceFrom } from "./workspaces/import.ts";
 import { listTemplates, templateInfo } from "./workspaces/templates.ts";
 
@@ -52,12 +53,16 @@ Usage: fontego-server <command> [options]
   member set SLUG EMAIL ROLE              ROLE: ${ROLES.join(" | ")}
   member remove SLUG EMAIL
   doctor [--mail-to EMAIL] [--strict]     What works and what production still needs: git, the data folder and its
-                                          permissions, the admin, the public URL and its HTTPS, mail, backups.
-                                          Exits 1 if something fails (--strict: or needs attention)
+                                          permissions, the admin, the repositories, the public URL and its HTTPS,
+                                          mail, backups. Exits 1 if something fails (--strict: or needs attention)
+  repack [SLUG...] [--full]               Pack workspaces' repositories now, one after another (every one when none
+                                          is named): what writes left loose, or with --full each one whole again.
+                                          The server does it by itself; this works with it running or stopped, and
+                                          writes go on meanwhile. Exits 1 if one couldn't be packed
 
 Add --json to get machine-readable output.`;
 
-const BOOLEAN_FLAGS = ["admin", "all", "write", "json", "token", "no-history", "strict", "help"];
+const BOOLEAN_FLAGS = ["admin", "all", "write", "json", "token", "no-history", "strict", "help", "full"];
 
 interface Args {
   positional: string[];
@@ -247,6 +252,29 @@ async function main() {
     const state = (w: (typeof rows)[number]) =>
       "running" in w ? (w.running ? "  (being created)" : "  (creation interrupted: create it again, or delete it)") : w.archived ? "  (archived)" : "";
     return out(rows, rows.map((w) => `${w.slug}${w.category ? `  [${w.category}]` : ""}  ${w.name}${state(w)}`).join("\n") || "(no workspaces)");
+  }
+
+  if (cmd === "repack") {
+    // Every workspace, or the ones named: each packed as asked, one after another, saying how as each one ends
+    const all = ctx.workspaces.listAll().map((w) => w.slug);
+    const named = [sub, ...rest].filter((s): s is string => !!s);
+    const unknown = named.find((slug) => !all.includes(slug));
+    if (unknown) throw new ApiError(404, "not_found", `No workspace "${unknown}".`, "List them with fontego-server workspace list.");
+    const how = flags.full === true ? "full" : "now";
+    const results: Array<{ workspace: string; packs: Array<{ mode: string; status: string; seconds: number; detail: string }> }> = [];
+    for (const slug of named.length ? named : all) {
+      const { attempts } = await packAsAsked(ctx.repos, slug, how);
+      const packs = attempts.map(({ mode, outcome }) => ({ mode, status: outcome.status, seconds: outcome.status === "packed" ? outcome.seconds : 0, detail: packDetail(outcome) }));
+      results.push({ workspace: slug, packs });
+      if (!asJson) {
+        if (!packs.length) console.log(`${slug}: nothing loose to pack`);
+        for (const p of packs) console.log(`${slug}: ${p.mode} pack${p.status === "packed" ? `, ${p.detail} (${p.seconds} s)` : ` not done: ${p.detail}`}`);
+      }
+    }
+    if (asJson) console.log(JSON.stringify({ repacked: results }, null, 2));
+    else if (!results.length) console.log("(no workspaces)");
+    if (results.some((r) => r.packs.some((p) => p.status !== "packed"))) process.exit(1);
+    return;
   }
 
   if (cmd === "member" && (sub === "set" || sub === "remove")) {
