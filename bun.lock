@@ -21,7 +21,7 @@
     },
     "server": {
       "name": "@fontego/server",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "bin": {
         "fontego-server": "src/main.ts",
       },
@@ -33,7 +33,7 @@
     },
     "web": {
       "name": "@fontego/web",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@fontego/core": "workspace:*",
       },

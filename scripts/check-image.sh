@@ -3,8 +3,9 @@
 # the image with an empty volume, waits for its health check, runs the first run without questions (an admin, a
 # workspace from the demo template, a token) and asks doctor; and, in another container, the first run as the server
 # starts (FONTEGO_INIT_ADMIN), with the link in its log. Given the fontego command's image too, it uses that one
-# as a CI job would: as the calling user, with FONTEGO_URL and FONTEGO_TOKEN, it clones the workspace, sends a change
-# and reads it back from the server. Everything it starts is removed at the end.
+# as a CI job would: as the calling user, with FONTEGO_URL and FONTEGO_TOKEN, and its /config in a folder that lasts
+# from one run to the next, it clones the workspace, sends a change and reads it back from the server. Everything it
+# starts is removed at the end.
 #
 #   scripts/check-image.sh SERVER_IMAGE [CLI_IMAGE]
 #
@@ -75,12 +76,14 @@ docker logs "$NAME-start" 2>&1 | grep -q "Workspace notes created" || { docker l
 docker rm -f -v "$NAME-start" >/dev/null
 
 if [[ -n $CLI_IMAGE ]]; then
-  # As the calling user, who owns the mounted folder and isn't the image's user, like a CI job.
+  # As the calling user, who owns the mounted folders and isn't the image's user, like a CI job. Each run is a new
+  # container: the record of its copies lasts in /config, a folder of the host's here, or the copy cloned in one run
+  # wouldn't sync in the next.
   fontego() {
     docker run --rm --network host --user "$(id -u):$(id -g)" -e FONTEGO_URL="$URL" -e FONTEGO_TOKEN="$TOKEN" \
-      -v "$WORK/copy:/work" "$CLI_IMAGE" "$@"
+      -v "$WORK/config:/config" -v "$WORK/copy:/work" "$CLI_IMAGE" "$@"
   }
-  mkdir "$WORK/copy"
+  mkdir "$WORK/copy" "$WORK/config"
 
   step "$CLI_IMAGE clones the workspace"
   fontego clone notes notes >/dev/null
@@ -89,7 +92,7 @@ if [[ -n $CLI_IMAGE ]]; then
   step "a change goes up and the server has it"
   echo "Written from the fontego image." >"$WORK/copy/notes/from-the-image.md"
   docker run --rm --network host --user "$(id -u):$(id -g)" -e FONTEGO_URL="$URL" -e FONTEGO_TOKEN="$TOKEN" \
-    -v "$WORK/copy:/work" -w /work/notes "$CLI_IMAGE" sync >/dev/null
+    -v "$WORK/config:/config" -v "$WORK/copy:/work" -w /work/notes "$CLI_IMAGE" sync >/dev/null
   [[ $(fontego cat notes from-the-image.md) == "Written from the fontego image." ]] || fail "the change isn't on the server"
 fi
 
