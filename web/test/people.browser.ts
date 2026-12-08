@@ -54,22 +54,22 @@ test("People lists every account for a server admin, and a person's page their w
     await signIn(page);
     await page.getByRole("link", { name: "People", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: "People" }).waitFor();
-    await expect(rows(page).count()).resolves.toBe(5);
-    await expect(rows(page).filter({ hasText: "dee@example.org" }).innerText()).resolves.toContain("Disabled");
-    await expect(rows(page).filter({ hasText: "ana@example.org" }).innerText()).resolves.toContain("ALPHA");
-    await expect(rows(page).filter({ hasText: "bo@example.org" }).innerText()).resolves.toContain("BETA");
+    expect(await rows(page).count()).toBe(5);
+    expect(await rows(page).filter({ hasText: "dee@example.org" }).innerText()).toContain("Disabled");
+    expect(await rows(page).filter({ hasText: "ana@example.org" }).innerText()).toContain("ALPHA");
+    expect(await rows(page).filter({ hasText: "bo@example.org" }).innerText()).toContain("BETA");
     await page.locator("#people-filter").fill("bo@");
-    await expect(page.locator(".people-table tbody tr:not([hidden])").count()).resolves.toBe(1);
+    expect(await page.locator(".people-table tbody tr:not([hidden])").count()).toBe(1);
     await page.locator("#people-filter").fill("");
 
     await page.getByRole("link", { name: "Ana Ruiz" }).click();
     await page.getByRole("heading", { level: 1, name: "Ana Ruiz" }).waitFor();
     expect(new URL(page.url()).hash).toBe(`#/people/${ana.id}`);
-    await expect(page.locator(".admin-table").first().innerText()).resolves.toMatch(/ALPHA\s+Editor/);
+    expect(await page.locator(".admin-table").first().innerText()).toMatch(/ALPHA\s+Editor/);
     const recent = page.locator(".commits");
-    await expect(recent.innerText()).resolves.toContain("Ana's first note");
-    await expect(recent.innerText()).resolves.toContain("in ALPHA");
-    await expect(recent.innerText()).resolves.not.toContain("Start alpha");
+    expect(await recent.innerText()).toContain("Ana's first note");
+    expect(await recent.innerText()).toContain("in ALPHA");
+    expect(await recent.innerText()).not.toContain("Start alpha");
   } finally {
     await page.close();
   }
@@ -82,27 +82,27 @@ test("someone who isn't a server admin sees every account that isn't disabled, t
     await page.getByRole("link", { name: "People", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: "People" }).waitFor();
     await page.getByText("Everyone with an account in this Fontego.").waitFor();
-    await expect(page.locator(".people-table thead th").allInnerTexts()).resolves.toEqual(["Person", "Workspaces you share"]);
+    expect(await page.locator(".people-table thead th").allInnerTexts()).toEqual(["Person", "Workspaces you share"]);
     const text = await page.locator(".people-table").innerText();
     expect(text).toContain("admin@example.org");
     expect(text).toContain("Ana Ruiz");
     expect(text).toContain("Ivo Nash");
     expect(text).not.toContain("Dee Park");
     // Bo shares nothing with her: he is there, with no workspace, and his own aren't named
-    await expect(rows(page).filter({ hasText: "bo@example.org" }).innerText()).resolves.toContain("—");
+    expect(await rows(page).filter({ hasText: "bo@example.org" }).innerText()).toContain("—");
     expect(text).not.toContain("BETA");
-    await expect(page.locator(".sidebar").getByRole("link", { name: "Admin" }).count()).resolves.toBe(0);
-    await expect(page.locator("#invite-email").count()).resolves.toBe(0);
+    expect(await page.locator(".sidebar").getByRole("link", { name: "Admin" }).count()).toBe(0);
+    expect(await page.locator("#invite-email").count()).toBe(0);
 
     await page.getByRole("link", { name: "Bo Lind" }).click();
     await page.getByRole("heading", { level: 1, name: "Bo Lind" }).waitFor();
     await page.getByRole("heading", { level: 2, name: "Workspaces you share" }).waitFor();
     await page.getByText("None yet.").waitFor();
     // Status, last activity, sessions and managing the account are for server admins
-    await expect(page.locator(".person-head .badge").count()).resolves.toBe(0);
-    await expect(page.getByText("Last active").count()).resolves.toBe(0);
-    await expect(page.locator("#edit-email").count()).resolves.toBe(0);
-    await expect(page.getByRole("button", { name: "Delete…" }).count()).resolves.toBe(0);
+    expect(await page.locator(".person-head .badge").count()).toBe(0);
+    expect(await page.getByText("Last active").count()).toBe(0);
+    expect(await page.locator("#edit-email").count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Delete…" }).count()).toBe(0);
     // A disabled account is not there for her, as one that was never there
     await page.goto(`${server.url}/#/people/${dee.id}`);
     await page.getByText("This person has no account here, or it was removed.").waitFor();
@@ -120,8 +120,8 @@ test("Access says whether each member can sign in yet and when they last came; i
     await page.goto(`${server.url}/#/w/alpha?tab=access`);
     const list = page.locator(".member-list");
     await list.waitFor();
-    await expect(list.locator("li").filter({ hasText: "Ivo Nash" }).innerText()).resolves.toContain("Invited, no password yet");
-    await expect(list.locator("li").filter({ hasText: "Ana Ruiz" }).innerText()).resolves.toMatch(/Active (just now|\d+ min ago)/);
+    expect(await list.locator("li").filter({ hasText: "Ivo Nash" }).innerText()).toContain("Invited, no password yet");
+    expect(await list.locator("li").filter({ hasText: "Ana Ruiz" }).innerText()).toMatch(/Active (just now|\d+ min ago)/);
     await page.close();
 
     const admin = await browser.newPage();
@@ -132,16 +132,16 @@ test("Access says whether each member can sign in yet and when they last came; i
     expect(offered).toEqual(["bo@example.org"]);
     // The server admin made alpha, so they are its only admin: nothing offers them a change that would be refused
     const mine = admin.locator(".member-list li").filter({ hasText: "(you)" });
-    await expect(mine.locator("select").count()).resolves.toBe(0);
-    await expect(mine.getByRole("button", { name: "Remove" }).count()).resolves.toBe(0);
-    await expect(admin.locator(".only-admin").innerText()).resolves.toContain("Admin is its only admin");
+    expect(await mine.locator("select").count()).toBe(0);
+    expect(await mine.getByRole("button", { name: "Remove" }).count()).toBe(0);
+    expect(await admin.locator(".only-admin").innerText()).toContain("Admin is its only admin");
     const anaRow = admin.locator(".member-list li").filter({ hasText: "Ana Ruiz" });
-    await expect(anaRow.getByRole("button", { name: "Remove" }).count()).resolves.toBe(1);
+    expect(await anaRow.getByRole("button", { name: "Remove" }).count()).toBe(1);
     // Once Ana is an admin too, either can be changed
     await anaRow.locator("select").selectOption("admin");
     await admin.locator(".notice").filter({ hasText: "ana@example.org is admin in alpha." }).waitFor();
     await admin.locator(".member-list li").filter({ hasText: "(you)" }).locator("select").waitFor();
-    await expect(admin.locator(".only-admin").count()).resolves.toBe(0);
+    expect(await admin.locator(".only-admin").count()).toBe(0);
     await admin.close();
   } finally {
     if (!page.isClosed()) await page.close();
@@ -155,12 +155,12 @@ test("Activity puts the changes of every workspace together, with a filter for e
     await page.getByRole("link", { name: "Activity", exact: true }).click();
     await page.getByRole("heading", { level: 1, name: "Activity" }).waitFor();
     const list = page.locator(".history .commits");
-    await expect(list.first().innerText()).resolves.toContain("Ana's first note");
-    await expect(page.locator(".history").innerText()).resolves.toContain("Start beta");
+    expect(await list.first().innerText()).toContain("Ana's first note");
+    expect(await page.locator(".history").innerText()).toContain("Start beta");
     // The filter asks the API again, for that workspace
     await page.locator("#f-ws").selectOption("beta");
     await page.waitForFunction(() => (globalThis as unknown as { document: { querySelectorAll(s: string): { length: number } } }).document.querySelectorAll(".history .commits > li").length === 1);
-    await expect(page.locator(".history .commits").innerText()).resolves.toContain("in BETA");
+    expect(await page.locator(".history .commits").innerText()).toContain("in BETA");
   } finally {
     await page.close();
   }
@@ -172,7 +172,7 @@ test("Admin keeps sessions, mail, the calls to the API and settings; its old Peo
     await signIn(page);
     await page.goto(`${server.url}/#/admin`);
     await page.getByRole("heading", { level: 1, name: "Admin" }).waitFor();
-    await expect(page.locator(".tabs .tab").allInnerTexts()).resolves.toEqual(["Sessions and tokens", "Mail", "Tags", "Activity", "Settings"]);
+    expect(await page.locator(".tabs .tab").allInnerTexts()).toEqual(["Sessions and tokens", "Mail", "Tags", "Activity", "Settings"]);
     await page.getByText("(this browser)").waitFor();
     await page.goto(`${server.url}/#/admin/people`);
     await page.getByRole("heading", { level: 1, name: "People" }).waitFor();

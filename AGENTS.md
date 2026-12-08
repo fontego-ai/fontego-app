@@ -93,6 +93,11 @@ PUBLISHED=1 scripts/try-docker.sh   # the same with the published image, as an i
 scripts/check-image.sh fontego-server:check fontego:check   # a built image, as the release checks it
 ```
 
+The browser tests read the page with `expect(await page.….innerText()).toBe(…)`, never
+`await expect(promise).resolves`: in Bun 1.4.5 that waits up to a second for each `setImmediate` its promise goes
+through (oven-sh/bun#45020), and Playwright passes every message through one, so those tests took up to five times as
+long, and some ran out of time.
+
 **Releasing the server** (`.github/workflows/image.yml`): a tag `vX.Y.Z` on `fontego-ai/fontego-app`, the version in
 `server/package.json` and `web/package.json`, builds the image and publishes the same digest as
 `ghcr.io/fontego-ai/fontego-server` (the one the docs give) and `docker.io/fontego/fontego-server`, tagged `X.Y.Z`, and
@@ -709,4 +714,6 @@ what it didn't reach says so (`lastComplete`). `server/bench/activity.ts` measur
 
 - The tests never touch real data: `startTestServer()` (`server/test/helpers.ts`) runs everything in a temporary
   folder.
-- Bun 1.3.14, and git 2.38 or newer.
+- Bun 1.4.5, and git 2.38 or newer. `engines.bun` in `package.json` names it: every workflow reads it there
+  (setup-bun's `bun-version-file`) and so does Glama's build; the `Dockerfile`'s base and `@types/bun` say the same,
+  which `server/test/bun-version.test.ts` checks. The server runs on a newer Bun too (the guide says "or newer").

@@ -39,7 +39,7 @@ test("signing out with the network down says so, and keeps the session until it 
     const cut = (route: import("playwright").Route) => (route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback());
     await page.route("**/v1/session", cut);
     await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page.getByRole("alert").textContent()).resolves.toContain("Couldn't sign out");
+    expect(await page.getByRole("alert").textContent()).toContain("Couldn't sign out");
     expect(new URL(page.url()).hash).not.toBe("#/login");
     await page.unroute("**/v1/session", cut);
     await page.getByRole("button", { name: "Sign out" }).click(); // the button is back: try again

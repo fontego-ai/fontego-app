@@ -77,33 +77,33 @@ test("Activity: one call per page, filters through the API, older pages added be
     // Never a call per workspace
     expect(asked.filter((p) => p.includes("/history"))).toEqual([]);
     expect(asked.filter((p) => p === "/v1/activity")).toHaveLength(1);
-    await expect(page.locator(".cli-line").first().innerText()).resolves.toBe("In the terminal: fontego activity --files");
+    expect(await page.locator(".cli-line").first().innerText()).toBe("In the terminal: fontego activity --files");
 
     await page.getByRole("button", { name: "Show older changes" }).click();
     await count(page, 35);
-    await expect(page.getByRole("button", { name: "Show older changes" }).count()).resolves.toBe(0);
-    await expect(changes(page).last().innerText()).resolves.toContain("Start the bakery");
+    expect(await page.getByRole("button", { name: "Show older changes" }).count()).toBe(0);
+    expect(await changes(page).last().innerText()).toContain("Start the bakery");
 
     // The first change of the bakery: three files shown, the rest on asking
     const start = changes(page).filter({ hasText: "Start the bakery" });
-    await expect(start.locator(".commit-files li").count()).resolves.toBe(4);
+    expect(await start.locator(".commit-files li").count()).toBe(4);
     await start.getByRole("button", { name: "+ 2 more files" }).click();
-    await expect(start.locator(".commit-files a").allInnerTexts()).resolves.toEqual(["README.md", "clients/green/context.md", "clients/harbor/context.md", "knowledge/prices.md", "knowledge/products.md"]);
-    await expect(start.locator(".commit-meta").innerText()).resolves.toContain("in Bakery");
+    expect(await start.locator(".commit-files a").allInnerTexts()).toEqual(["README.md", "clients/green/context.md", "clients/harbor/context.md", "knowledge/prices.md", "knowledge/products.md"]);
+    expect(await start.locator(".commit-meta").innerText()).toContain("in Bakery");
 
     await page.locator("#f-kind").selectOption("agents");
     await count(page, 1);
     const hook = changes(page).first();
-    await expect(hook.locator(".badge.rejected").innerText()).resolves.toBe("Rejected path");
-    await expect(hook.locator(".badge.rejected").getAttribute("title")).resolves.toContain("not synced");
-    await expect(hook.locator(".agent-mark").innerText()).resolves.toBe("Ana's agent");
-    await expect(hook.locator(".commit-meta").innerText()).resolves.toContain("(claude-code)");
-    await expect(page.locator(".cli-line").first().innerText()).resolves.toBe("In the terminal: fontego activity --agents --files");
+    expect(await hook.locator(".badge.rejected").innerText()).toBe("Rejected path");
+    expect(await hook.locator(".badge.rejected").getAttribute("title")).toContain("not synced");
+    expect(await hook.locator(".agent-mark").innerText()).toBe("Ana's agent");
+    expect(await hook.locator(".commit-meta").innerText()).toContain("(claude-code)");
+    expect(await page.locator(".cli-line").first().innerText()).toBe("In the terminal: fontego activity --agents --files");
 
     await page.locator("#f-kind").selectOption("all");
     await page.locator("#f-who").selectOption(String(ana.id));
     await count(page, 2);
-    await expect(page.locator(".cli-line").first().innerText()).resolves.toBe("In the terminal: fontego activity --person ana@example.org --files");
+    expect(await page.locator(".cli-line").first().innerText()).toBe("In the terminal: fontego activity --person ana@example.org --files");
   } finally {
     await page.close();
   }
@@ -115,7 +115,7 @@ test("someone who isn't in a workspace never sees its changes", async () => {
     await signIn(page, ana.token);
     await page.getByRole("link", { name: "Activity", exact: true }).click();
     await count(page, 3);
-    await expect(page.locator(".history").innerText()).resolves.not.toContain("Note of day");
+    expect(await page.locator(".history").innerText()).not.toContain("Note of day");
   } finally {
     await page.close();
   }
@@ -127,22 +127,22 @@ test("the grid, a folder's list and a file say when each one last changed, and w
     await signIn(page);
     await page.goto(`${server.url}/#/w/bakery`);
     // The last change was an agent's: the header says so, as the activity does
-    await expect(page.locator(".ws-meta [data-updated]").innerText()).resolves.toBe("Updated just now by Ana's agent");
+    expect(await page.locator(".ws-meta [data-updated]").innerText()).toBe("Updated just now by Ana's agent");
     const clients = page.locator(".tile-card", { hasText: "clients" });
     await clients.locator(".tile-meta time").waitFor();
-    await expect(clients.locator(".tile-meta").innerText()).resolves.toMatch(/^2 files · just now/);
-    await expect(clients.locator(".tile-meta").getAttribute("title")).resolves.toBe("Gluten-free is still an open question");
-    await expect(page.locator(".tile-card", { hasText: "knowledge" }).locator(".tile-meta").getAttribute("title")).resolves.toBe("Start the bakery");
+    expect(await clients.locator(".tile-meta").innerText()).toMatch(/^2 files · just now/);
+    expect(await clients.locator(".tile-meta").getAttribute("title")).toBe("Gluten-free is still an open question");
+    expect(await page.locator(".tile-card", { hasText: "knowledge" }).locator(".tile-meta").getAttribute("title")).toBe("Start the bakery");
 
     await page.getByRole("button", { name: "Tree" }).click();
     await page.goto(`${server.url}/#/w/bakery/f/clients`);
     const harbor = page.locator(".folder-list li", { hasText: "harbor" }).locator(".when");
     await page.waitForFunction(() => !!(globalThis as unknown as Doc).document.querySelector(".folder-list .when")?.textContent);
-    await expect(harbor.innerText()).resolves.toBe("Gluten-free is still an open question · just now");
-    await expect(page.locator(".file-head .size").innerText()).resolves.toBe("2 files · last change just now by Ana Ruiz");
+    expect(await harbor.innerText()).toBe("Gluten-free is still an open question · just now");
+    expect(await page.locator(".file-head .size").innerText()).toBe("2 files · last change just now by Ana Ruiz");
 
     await page.goto(`${server.url}/#/w/bakery/f/clients/harbor/context.md`);
-    await expect(page.locator(".file-note").first().innerText()).resolves.toContain("Last change: Gluten-free is still an open question · Ana Ruiz");
+    expect(await page.locator(".file-note").first().innerText()).toContain("Last change: Gluten-free is still an open question · Ana Ruiz");
     await page.getByRole("button", { name: "Grid" }).click();
   } finally {
     await page.close();
@@ -161,7 +161,7 @@ test("a workspace's Activity tab lists its changes with their files; a file's hi
     await page.waitForURL(/README\.md/);
     await page.goto(`${server.url}/#/w/bakery/f/clients/harbor/context.md?tab=activity&only=1`);
     await shows(page, ".ws-panel .commits > li", 2);
-    await expect(page.locator(".ws-panel .cli-line").innerText()).resolves.toBe("In the terminal: fontego log bakery clients/harbor/context.md --files");
+    expect(await page.locator(".ws-panel .cli-line").innerText()).toBe("In the terminal: fontego log bakery clients/harbor/context.md --files");
   } finally {
     await page.close();
   }
@@ -175,14 +175,14 @@ test("a person's recent changes follow their account when their email changes", 
     await page.goto(`${server.url}/#/people/${ana.id}`);
     const recent = page.locator(".admin-section", { hasText: "Recent changes" });
     await recent.waitFor();
-    await expect(recent.locator(".commits > li").count()).resolves.toBe(2);
-    await expect(recent.innerText()).resolves.toContain("in Bakery");
+    expect(await recent.locator(".commits > li").count()).toBe(2);
+    expect(await recent.innerText()).toContain("in Bakery");
     // A change of theirs while the page is open comes in on top, marked New
     await write(ana.token, "bakery", { "knowledge/prices.md": "Prices, December\n" }, "December prices");
     const fresh = recent.locator(".commits > li.fresh", { hasText: "December prices" });
     await fresh.waitFor({ timeout: 10_000 });
-    await expect(fresh.locator(".badge.new").innerText()).resolves.toBe("New");
-    await expect(recent.locator(".commits > li").count()).resolves.toBe(3);
+    expect(await fresh.locator(".badge.new").innerText()).toBe("New");
+    expect(await recent.locator(".commits > li").count()).toBe(3);
   } finally {
     await page.close();
   }
@@ -237,16 +237,16 @@ test("a file's history comes a page at a time: Show older changes asks for the n
     await signIn(page, bo.token);
     await page.goto(`${server.url}/#/w/diary/f/log.md?tab=activity&only=1`);
     await shows(page, ".ws-panel .commits > li", 30);
-    await expect(page.locator(".ws-panel .commits > li").first().innerText()).resolves.toContain("Entry 32");
-    await expect(page.locator(".ws-panel .cli-line").innerText()).resolves.toBe("In the terminal: fontego log diary log.md --files");
+    expect(await page.locator(".ws-panel .commits > li").first().innerText()).toContain("Entry 32");
+    expect(await page.locator(".ws-panel .cli-line").innerText()).toBe("In the terminal: fontego log diary log.md --files");
     const first = asked.find((u) => u.searchParams.get("path") === "log.md")!;
     expect(first.searchParams.get("cursor")).toBeNull();
     // A change made meanwhile doesn't push the next page: it comes on top, the older ones follow where they were
     await write(bo.token, "diary", { "log.md": "33\n" }, "Entry 33");
     await page.getByRole("button", { name: "Show older changes" }).click();
     await shows(page, ".ws-panel .commits > li", 33);
-    await expect(page.locator(".ws-panel .commits > li").last().innerText()).resolves.toContain("Entry 1");
-    await expect(page.getByRole("button", { name: "Show older changes" }).count()).resolves.toBe(0);
+    expect(await page.locator(".ws-panel .commits > li").last().innerText()).toContain("Entry 1");
+    expect(await page.getByRole("button", { name: "Show older changes" }).count()).toBe(0);
     const subjects = await page.locator(".ws-panel .commits > li .commit-msg").allInnerTexts();
     expect(new Set(subjects).size).toBe(subjects.length);
     expect(asked.filter((u) => u.searchParams.get("path") === "log.md" && u.searchParams.get("cursor"))).toHaveLength(1);

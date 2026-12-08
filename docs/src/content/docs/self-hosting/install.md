@@ -122,7 +122,7 @@ cd fontego-app
 docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 ```
 
-With [Bun](https://bun.sh) 1.3.14 or newer and git 2.38 or newer, without Docker:
+With [Bun](https://bun.sh) 1.4.5 or newer and git 2.38 or newer, without Docker:
 
 ```sh
 (cd fontego-cli && bun install)

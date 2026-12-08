@@ -11,8 +11,8 @@ any other: you answer for what you send, you have read it, and its tests pass. H
 
 The server builds on `@fontego/core`, the API contract it shares with every client, which lives in
 [fontego-cli](https://github.com/fontego-ai/fontego-cli). This repository reaches it through a link, `core` →
-`../fontego-cli/core`, so clone both side by side and use the `main` of both. You need [Bun](https://bun.sh) 1.3.14 and
-git 2.38 or newer.
+`../fontego-cli/core`, so clone both side by side and use the `main` of both. You need [Bun](https://bun.sh) 1.4.5, the
+one `engines.bun` in `package.json` names, and git 2.38 or newer.
 
 ```sh
 git clone https://github.com/fontego-ai/fontego-app.git

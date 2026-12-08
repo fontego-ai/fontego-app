@@ -80,18 +80,18 @@ test("the list: what is new for you, who is in it, its last message; closed ones
   try {
     await page.getByRole("link", { name: "Conversations" }).click();
     await rows(page).first().waitFor();
-    await expect(rows(page).count()).resolves.toBe(1);
+    expect(await rows(page).count()).toBe(1);
     const row = rows(page).first();
-    await expect(row.locator(".conv-title").innerText()).resolves.toContain("Spring menu prices");
-    await expect(row.locator(".badge.new").innerText()).resolves.toBe("2 new");
+    expect(await row.locator(".conv-title").innerText()).toContain("Spring menu prices");
+    expect(await row.locator(".badge.new").innerText()).toBe("2 new");
     const meta = await row.locator(".commit-meta").innerText();
     for (const part of ["2 messages", "Bea Marín", "Ana Ruiz"]) expect(meta).toContain(part);
-    await expect(row.locator(".conv-last").innerText()).resolves.toBe("Bea Marín: I will, by Friday.");
-    await expect(page.locator(".cli-line").last().innerText()).resolves.toBe("In the terminal: fontego conversations --workspace team");
+    expect(await row.locator(".conv-last").innerText()).toBe("Bea Marín: I will, by Friday.");
+    expect(await page.locator(".cli-line").last().innerText()).toBe("In the terminal: fontego conversations --workspace team");
     await page.getByLabel("Show closed").check();
     await rows(page).nth(1).waitFor();
-    await expect(page.locator(".cli-line").last().innerText()).resolves.toBe("In the terminal: fontego conversations --workspace team --all");
-    await expect(rows(page).filter({ hasText: "Old prices" }).locator(".badge").first().innerText()).resolves.toBe("Closed");
+    expect(await page.locator(".cli-line").last().innerText()).toBe("In the terminal: fontego conversations --workspace team --all");
+    expect(await rows(page).filter({ hasText: "Old prices" }).locator(".badge").first().innerText()).toBe("Closed");
   } finally {
     await context.close();
   }
@@ -102,24 +102,24 @@ test("a reader reads one: who wrote each, with which agent and from where, in Ma
   try {
     const messages = page.locator(".conv-messages > li");
     await messages.first().waitFor();
-    await expect(page.locator(".conv-heading").innerText()).resolves.toBe("Spring menu prices");
+    expect(await page.locator(".conv-heading").innerText()).toBe("Spring menu prices");
     const first = messages.first();
-    await expect(first.locator(".conv-entry-head strong").innerText()).resolves.toBe("Ana Ruiz");
-    await expect(first.locator(".agent-mark").innerText()).resolves.toBe("claude-code");
-    await expect(first.locator(".conv-via").innerText()).resolves.toBe("on ana-laptop");
-    await expect(first.locator(".conv-text strong").innerText()).resolves.toBe("spring");
+    expect(await first.locator(".conv-entry-head strong").innerText()).toBe("Ana Ruiz");
+    expect(await first.locator(".agent-mark").innerText()).toBe("claude-code");
+    expect(await first.locator(".conv-via").innerText()).toBe("on ana-laptop");
+    expect(await first.locator(".conv-text strong").innerText()).toBe("spring");
     const link = first.locator(".conv-text a", { hasText: "the brief" });
     expect(await link.getAttribute("href")).toContain("clients/harbor/brief.md");
-    await expect(messages.nth(1).locator(".agent-mark").count()).resolves.toBe(0);
-    await expect(page.locator(".conv-message.unread").count()).resolves.toBe(2);
+    expect(await messages.nth(1).locator(".agent-mark").count()).toBe(0);
+    expect(await page.locator(".conv-message.unread").count()).toBe(2);
     // A reader writes in it and closes it, but never deletes it
-    await expect(page.locator("#conv-text").count()).resolves.toBe(1);
-    await expect(page.getByRole("button", { name: "Close", exact: true }).count()).resolves.toBe(1);
-    await expect(page.getByRole("button", { name: "Delete" }).count()).resolves.toBe(0);
+    expect(await page.locator("#conv-text").count()).toBe(1);
+    expect(await page.getByRole("button", { name: "Close", exact: true }).count()).toBe(1);
+    expect(await page.getByRole("button", { name: "Delete" }).count()).toBe(0);
     // Read now: nothing new for her in the list
     await page.getByRole("link", { name: "All conversations" }).click();
     await rows(page).first().waitFor();
-    await expect(rows(page).first().locator(".badge.new").count()).resolves.toBe(0);
+    expect(await rows(page).first().locator(".badge.new").count()).toBe(0);
   } finally {
     await context.close();
   }
@@ -130,35 +130,35 @@ test("someone writes from the browser; an agent's answer comes in by itself, kee
   try {
     const messages = page.locator(".conv-messages > li");
     await messages.first().waitFor();
-    await expect(page.locator(".conv-send .cli-line").innerText()).resolves.toBe(`In the terminal: fontego conversations send team ${id} "TEXT"`);
+    expect(await page.locator(".conv-send .cli-line").innerText()).toBe(`In the terminal: fontego conversations send team ${id} "TEXT"`);
     await page.locator("#conv-text").fill("Use the new prices from **Monday**.");
     await page.getByRole("button", { name: "Send" }).click();
     const mine = messages.filter({ hasText: "Use the new prices from Monday." });
     await mine.waitFor();
-    await expect(mine.locator(".conv-entry-head strong").innerText()).resolves.toBe("Bea Marín");
-    await expect(mine.locator(".conv-via").innerText()).resolves.toBe("on web");
-    await expect(page.locator("#conv-text").inputValue()).resolves.toBe("");
+    expect(await mine.locator(".conv-entry-head strong").innerText()).toBe("Bea Marín");
+    expect(await mine.locator(".conv-via").innerText()).toBe("on web");
+    expect(await page.locator("#conv-text").inputValue()).toBe("");
 
     // Something half typed stays while an agent's message comes in
     await page.locator("#conv-text").fill("And copy Rita");
     expect((await anaAgent("POST", `${base}/${id}/messages`, { text: "Prices updated in menu.md." })).status).toBe(201);
     const answer = messages.filter({ hasText: "Prices updated in menu.md." });
     await answer.waitFor();
-    await expect(answer.getAttribute("class")).resolves.toContain("unread");
-    await expect(page.locator("#conv-text").inputValue()).resolves.toBe("And copy Rita");
+    expect(await answer.getAttribute("class")).toContain("unread");
+    expect(await page.locator("#conv-text").inputValue()).toBe("And copy Rita");
     // Each message once, in order
     const seqs = await messages.evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-seq"))));
     expect(seqs).toEqual([1, 2, 3, 4]);
     // Not hers: no delete
-    await expect(page.getByRole("button", { name: "Delete" }).count()).resolves.toBe(0);
+    expect(await page.getByRole("button", { name: "Delete" }).count()).toBe(0);
 
     // Its agent closes it while the box is empty: the box gives way to who closed it
     await page.locator("#conv-text").fill("");
     await anaAgent("PUT", `${base}/${id}/closed`);
     await page.locator(".conv-no-box", { hasText: "Closed by Ana Ruiz" }).waitFor();
-    await expect(page.locator("#conv-text").count()).resolves.toBe(0);
-    await expect(page.locator(".conversation-view > .commit-meta .badge").innerText()).resolves.toBe("Closed");
-    await expect(page.locator(".conversation-view > .actions .cli-line").innerText()).resolves.toBe(`In the terminal: fontego conversations reopen team ${id}`);
+    expect(await page.locator("#conv-text").count()).toBe(0);
+    expect(await page.locator(".conversation-view > .commit-meta .badge").innerText()).toBe("Closed");
+    expect(await page.locator(".conversation-view > .actions .cli-line").innerText()).toBe(`In the terminal: fontego conversations reopen team ${id}`);
     await page.getByRole("button", { name: "Open again" }).click();
     await page.locator("#conv-text").waitFor();
     expect((await server.call(bea.token, "GET", `${base}/${id}`)).data.status).toBe("open");
@@ -174,12 +174,12 @@ test("the list comes up to date by itself; someone opens one from the browser an
     await server.call(bea.token, "POST", base, { title: "Green menu", text: "Shall we try it in June?" });
     const row = page.locator(".conversations > li.fresh", { hasText: "Green menu" });
     await row.waitFor();
-    await expect(row.locator(".badge.new").innerText()).resolves.toBe("1 new");
+    expect(await row.locator(".badge.new").innerText()).toBe("1 new");
 
     await page.getByRole("button", { name: "New conversation" }).click();
     await page.locator("#conv-title").fill("Kitchen hours");
     await page.locator("#conv-first").fill("Who opens on Sundays?");
-    await expect(page.locator(".conv-start .cli-line").innerText()).resolves.toBe('In the terminal: fontego conversations start team "TITLE" --message "TEXT"');
+    expect(await page.locator(".conv-start .cli-line").innerText()).toBe('In the terminal: fontego conversations start team "TITLE" --message "TEXT"');
     await page.getByRole("button", { name: "Open it" }).click();
     await page.locator(".conv-heading", { hasText: "Kitchen hours" }).waitFor();
     await page.locator(".conv-messages > li", { hasText: "Who opens on Sundays?" }).waitFor();
@@ -189,7 +189,7 @@ test("the list comes up to date by itself; someone opens one from the browser an
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByRole("button", { name: "Delete it" }).click();
     await page.locator(".notice.ok", { hasText: "The conversation is deleted." }).waitFor();
-    await expect(page.locator(".conversations > li", { hasText: "Kitchen hours" }).count()).resolves.toBe(0);
+    expect(await page.locator(".conversations > li", { hasText: "Kitchen hours" }).count()).toBe(0);
     expect((await server.call(ana.token, "GET", `${base}/${opened.id}`)).status).toBe(404);
   } finally {
     await context.close();
@@ -201,7 +201,7 @@ test("the server's switch: off, the tab says so and nothing new can be opened; o
   try {
     await rows(page).first().waitFor();
     // Out of beta: the tab carries no mark
-    await expect(page.locator(".tab", { hasText: "Conversations" }).locator(".beta-mark").count()).resolves.toBe(0);
+    expect(await page.locator(".tab", { hasText: "Conversations" }).locator(".beta-mark").count()).toBe(0);
     expect((await server.call(server.adminToken, "PUT", "/v1/admin/settings/conversations.enabled", { value: false })).status).toBe(200);
     await page.locator(".tab", { hasText: "Activity" }).click();
     await page.locator(".tab", { hasText: "Conversations" }).click();
@@ -219,9 +219,9 @@ test("a server admin finds the switch in Admin › Settings, under Conversations
   try {
     const section = page.locator(".admin-section", { hasText: "Where agents on different machines talk to each other" });
     await section.locator("#setting-conversations-enabled").waitFor();
-    await expect(section.locator("#setting-conversations-enabled").inputValue()).resolves.toBe("true");
+    expect(await section.locator("#setting-conversations-enabled").inputValue()).toBe("true");
     // Kept until someone deletes them: 0, which the form takes as it is
-    await expect(section.locator("#setting-conversations-keepDays").inputValue()).resolves.toBe("0");
+    expect(await section.locator("#setting-conversations-keepDays").inputValue()).toBe("0");
     await section.locator("#setting-conversations-enabled").selectOption("false");
     await section.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("status").filter({ hasText: "Saved conversations.enabled." }).waitFor();

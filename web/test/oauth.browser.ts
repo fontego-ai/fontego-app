@@ -95,13 +95,13 @@ test("an app asks to connect: who, where the answer goes, and what she gives it;
     await page.goto(authorizeUrl(v));
     await page.getByRole("heading", { level: 1, name: "Connect an app to Fontego?" }).waitFor();
     const card = page.locator(".login-card");
-    await expect(card.innerText()).resolves.toContain("An app from app.example.net, which calls itself Helper, wants to work on Fontego as ana@example.org, through MCP.");
-    await expect(card.innerText()).resolves.toContain("Your answer goes back to app.example.net. Allow it only if you just started connecting it from there.");
+    expect(await card.innerText()).toContain("An app from app.example.net, which calls itself Helper, wants to work on Fontego as ana@example.org, through MCP.");
+    expect(await card.innerText()).toContain("Your answer goes back to app.example.net. Allow it only if you just started connecting it from there.");
     // Her workspaces to choose from; only reading to start with, as a token, though the app asked to write too
-    await expect(card.locator("input[name=ws]").evaluateAll((els) => els.map((e) => (e as unknown as { value: string }).value))).resolves.toEqual(["other", "team"]);
-    await expect(card.getByLabel("Read only").isChecked()).resolves.toBe(true);
-    await expect(card.getByLabel("Read and write").isChecked()).resolves.toBe(false);
-    await expect(page.locator("#app-days").inputValue()).resolves.toBe("90");
+    expect(await card.locator("input[name=ws]").evaluateAll((els) => els.map((e) => (e as unknown as { value: string }).value))).toEqual(["other", "team"]);
+    expect(await card.getByLabel("Read only").isChecked()).toBe(true);
+    expect(await card.getByLabel("Read and write").isChecked()).toBe(false);
+    expect(await page.locator("#app-days").inputValue()).toBe("90");
     await shot(page, "authorize-1440");
 
     // Nothing goes until she says which workspaces
@@ -152,8 +152,8 @@ test("an app on this computer warns; one that asks only to read can't be given m
     await page.goto(authorizeUrl(verifier(), { redirect_uri: "http://localhost:53682/cb", scope: "read" }));
     const card = page.locator(".login-card");
     await card.getByText("It runs on this computer: your answer goes back to localhost:53682.").waitFor();
-    await expect(card.getByLabel("Read and write").count()).resolves.toBe(0);
-    await expect(card.getByLabel("Read only").isChecked()).resolves.toBe(true);
+    expect(await card.getByLabel("Read and write").count()).toBe(0);
+    expect(await card.getByLabel("Read only").isChecked()).toBe(true);
     await shot(page, "authorize-local-390");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(authorizeUrl(verifier()));
@@ -170,13 +170,13 @@ test("an app that can't connect: the page says why, and only goes back to the ap
     await page.goto(authorizeUrl(verifier(), { redirect_uri: "https://evil.example.org/cb" }));
     await page.getByRole("heading", { level: 1, name: "This app can’t connect" }).waitFor();
     await page.getByText("Nothing was sent back to it.").waitFor();
-    await expect(page.getByRole("link", { name: "Go back to the app" }).count()).resolves.toBe(0);
+    expect(await page.getByRole("link", { name: "Go back to the app" }).count()).toBe(0);
     await shot(page, "authorize-error-1280");
 
     // A request that names its address back twice isn't read as either
     await page.goto(`${authorizeUrl(verifier())}&redirect_uri=${encodeURIComponent("https://evil.example.org/cb")}`);
     await page.getByText("The request names redirect_uri more than once").waitFor();
-    await expect(page.getByRole("link", { name: "Go back to the app" }).count()).resolves.toBe(0);
+    expect(await page.getByRole("link", { name: "Go back to the app" }).count()).toBe(0);
 
     await page.goto(authorizeUrl(verifier(), { code_challenge_method: "plain" }));
     await page.getByRole("heading", { level: 1, name: "This app can’t connect" }).waitFor();
@@ -214,17 +214,17 @@ test("Your account and Admin list connected apps, and disconnect them in place",
     const section = page.locator("section", { has: page.getByRole("heading", { name: "Connected apps", exact: true }) });
     const rows = section.locator("tbody tr");
     await rows.first().waitFor();
-    await expect(rows.count()).resolves.toBe(2);
-    await expect(section.innerText()).resolves.toContain("fontego account apps disconnect ID");
+    expect(await rows.count()).toBe(2);
+    expect(await section.innerText()).toContain("fontego account apps disconnect ID");
     const all = rows.filter({ hasText: "All" });
-    await expect(all.innerText()).resolves.toContain("Helper");
-    await expect(all.innerText()).resolves.toContain("app.example.net");
-    await expect(all.innerText()).resolves.toContain("Read and write");
+    expect(await all.innerText()).toContain("Helper");
+    expect(await all.innerText()).toContain("app.example.net");
+    expect(await all.innerText()).toContain("Read and write");
     await section.scrollIntoViewIfNeeded();
     if (SHOTS) await section.screenshot({ path: join(SHOTS, "account-apps-1440.png") });
     await all.getByRole("button", { name: "Disconnect" }).click();
     await page.locator(".notice.ok").getByText("Disconnected Helper (app.example.net): it can’t reach anything now.").waitFor();
-    await expect(page.locator("section", { has: page.getByRole("heading", { name: "Connected apps", exact: true }) }).locator("tbody tr").count()).resolves.toBe(1);
+    expect(await page.locator("section", { has: page.getByRole("heading", { name: "Connected apps", exact: true }) }).locator("tbody tr").count()).toBe(1);
   } finally {
     await page.close();
   }
@@ -235,7 +235,7 @@ test("Your account and Admin list connected apps, and disconnect them in place",
     const section = admin.locator("section", { has: admin.getByRole("heading", { name: "Connected apps", exact: true }) });
     const row = section.locator("tbody tr", { hasText: "ana@example.org" });
     await row.waitFor();
-    await expect(section.innerText()).resolves.toContain("fontego admin apps disconnect ID");
+    expect(await section.innerText()).toContain("fontego admin apps disconnect ID");
     await section.scrollIntoViewIfNeeded();
     if (SHOTS) await section.screenshot({ path: join(SHOTS, "admin-apps-1440.png") });
     await row.getByRole("button", { name: "Disconnect" }).click();
