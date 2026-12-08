@@ -3,8 +3,9 @@
 # questions, and checked. It builds the image from this checkout (compose.yaml with compose.build.yaml), starts it on a
 # free port with a volume of its own, runs the first run (fontego-server init with a workspace from the demo template
 # and a token), signs the CLI in with that token, clones the workspace, sends a change and reads it back from the
-# server, and asks doctor. Then it takes everything down, the volume too (KEEP=1 leaves it running). It prints how long
-# each step took.
+# server, and asks doctor; then backs it up into the /backups volume while it runs, restores that backup into an empty
+# folder in a one-off container, and puts back only its database with the server stopped (restore --database). Then it
+# takes everything down, the volumes too (KEEP=1 leaves it running). It prints how long each step took.
 #
 #   scripts/try-docker.sh            needs docker with compose, bun, and fontego-cli next to this repo
 #   FRESH=1 scripts/try-docker.sh    builds without Docker's cache, as on a new server
@@ -18,7 +19,7 @@
 #                                    the password is set at it as a browser would, and that browser session approves
 #                                    the CLI's device code. Never `docker compose exec`, until doctor at the end
 #
-# Nothing here touches another install: its own compose project, port, volume and CLI config, all thrown away.
+# Nothing here touches another install: its own compose project, port, volumes and CLI config, all thrown away.
 
 set -euo pipefail
 
@@ -165,4 +166,33 @@ if [[ ${NO_TERMINAL:-} == 1 ]]; then
 fi
 json 'd.checks.filter((c) => c.status !== "ok").map((c) => `        ${c.status}: ${c.check}: ${c.detail}`).join("\n")' <"$WORK/doctor.json"
 
-step "done: from an empty volume to a synced change"
+step "a backup inside the container while it runs, into the /backups volume, stamped for doctor"
+STAMP=(-e FONTEGO_BACKUP_STAMP=/backups/last-ok)
+compose exec -T "${STAMP[@]}" server fontego-server backup /backups/first --stamp --json >"$WORK/backup.json" ||
+  { cat "$WORK/backup.json"; fail "backup"; }
+[[ $(json 'd.manifest.workspaces.map((w) => w.slug).join()' <"$WORK/backup.json") == notes ]] || fail "the backup has no notes"
+compose exec -T "${STAMP[@]}" server fontego-server doctor --json >"$WORK/doctor-backup.json" || true
+[[ $(json 'd.checks.find((c) => c.check === "backups").status' <"$WORK/doctor-backup.json") == ok ]] || fail "doctor doesn't see the backup"
+
+step "restored into an empty data folder by a one-off container, as on another machine"
+compose run --rm -T -e FONTEGO_DATA_DIR=/tmp/restored --entrypoint sh server \
+  -c 'fontego-server restore /backups/first && fontego-server workspace list' >"$WORK/restored.txt" 2>&1 ||
+  { cat "$WORK/restored.txt"; fail "restore into an empty folder"; }
+grep -q '^notes' "$WORK/restored.txt" || { cat "$WORK/restored.txt"; fail "the restored data has no notes"; }
+
+step "restore --database: refused while the server runs, and once a workspace moved; done when they match"
+compose run --rm -T server restore /backups/first --database --json >"$WORK/running.json" 2>&1 && fail "restore --database with the server running"
+grep -q server_running "$WORK/running.json" || { cat "$WORK/running.json"; fail "restore --database didn't see the server running"; }
+echo "Written after the first backup." >"$WORK/notes/after-backup.md"
+(cd "$WORK/notes" && fontego sync >/dev/null)
+compose stop server >/dev/null 2>&1
+compose run --rm -T server restore /backups/first --database --json >"$WORK/moved.json" 2>&1 && fail "restore --database over a moved workspace"
+grep -q refs_changed "$WORK/moved.json" || { cat "$WORK/moved.json"; fail "restore --database didn't see the workspace move"; }
+compose run --rm -T server backup /backups/second >"$WORK/second.txt" 2>&1 ||
+  { cat "$WORK/second.txt"; fail "a backup with the server stopped"; }
+compose run --rm -T server restore /backups/second --database >"$WORK/database.txt" 2>&1 ||
+  { cat "$WORK/database.txt"; fail "restore --database"; }
+compose up -d --wait --quiet-pull >/dev/null 2>&1 || fail "starting the server again"
+[[ $(fontego cat notes after-backup.md) == "Written after the first backup." ]] || fail "the server lost a change after restore --database"
+
+step "done: from an empty volume to a synced change, backed up and restored"

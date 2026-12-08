@@ -40,6 +40,12 @@ services:
       - "${FONTEGO_BIND:-127.0.0.1:8740}:${FONTEGO_PORT:-8740}"
     volumes:
       - data:/data
+      # Backups, apart from the data (its own volume, or a folder of this machine: FONTEGO_BACKUPS=/srv/fontego-backups,
+      # owned by 1000:1000, the server's user). While the server runs, from a cron job or a systemd timer:
+      #   docker compose exec -T server fontego-server backup /backups/$(date +%Y%m%d-%H%M%S) --stamp --keep 7
+      # Restoring one, with the server stopped: docker compose run --rm server restore /backups/NAME
+      # (docs.fontego.ai/self-hosting/backups: scheduling them and taking them off this machine)
+      - ${FONTEGO_BACKUPS:-backups}:/backups
       # Folders or zips to import into the first workspace (init ... --from /import/notes.zip):
       # - ./import:/import:ro
       # A config file with every key, [init] included (see fontego.example.toml); set FONTEGO_CONFIG below too:
@@ -72,7 +78,8 @@ services:
       # FONTEGO_SMTP_USER: fontego@example.org
       # FONTEGO_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       # FONTEGO_SMTP_FROM: "Fontego <fontego@example.org>"
-      # Backups are yours to run; have the job touch this file when it succeeds, and doctor checks its age.
-      # FONTEGO_BACKUP_STAMP: /data/backup-ok
+      # The file fontego-server backup --stamp touches when a backup finishes; doctor checks its age.
+      # FONTEGO_BACKUP_STAMP: /backups/last-ok
 volumes:
   data:
+  backups:

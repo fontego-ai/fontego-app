@@ -36,8 +36,9 @@ ENV FONTEGO_DATA_DIR=/data FONTEGO_HOST=0.0.0.0 FONTEGO_PORT=8740
 # Without a terminal, FONTEGO_INIT_ADMIN=you@example.org makes the server do that first run when it starts.
 RUN printf '#!/bin/sh\nexec bun /src/fontego-app/server/src/main.ts "$@"\n' > /usr/local/bin/fontego-server \
     && chmod 755 /usr/local/bin/fontego-server
-# Only the server's user may enter the data folder; a new volume takes these permissions from the image.
-RUN mkdir -p /data && chown bun:bun /data && chmod 700 /data
+# Only the server's user may enter the data folder, nor the one for backups (compose.yaml mounts a volume there); a new
+# volume takes these permissions from the image.
+RUN mkdir -p /data /backups && chown bun:bun /data /backups && chmod 700 /data /backups
 VOLUME /data
 EXPOSE 8740
 USER bun
