@@ -17,14 +17,14 @@ import {
   type RevokedToken,
 } from "@fontego/core";
 import { invitationOutput, USER } from "../accounts/operations.ts";
-import { tokenColumns } from "../accounts/token-operations.ts";
+import { tokenArg, tokenColumns } from "../accounts/token-operations.ts";
 import type { Context } from "../context.ts";
 import { ApiError, badRequest, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { ANY_WORKSPACE } from "../http/args.ts";
 import { everyWorkspaceChanged, peopleChanged, workspacesChanged } from "../live/live.ts";
-import { appColumns } from "../oauth/operations.ts";
-import { sessionColumns } from "../sessions/operations.ts";
+import { appArg, appColumns } from "../oauth/operations.ts";
+import { sessionArg, sessionColumns } from "../sessions/operations.ts";
 import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
 const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's (their email or id)" } as const;
@@ -189,7 +189,7 @@ export const adminOperations = [
         summary: "Close someone's session at once",
         group: GROUP,
         admin: true,
-        args: [{ name: "ID", to: "path.id", description: "From fontego admin sessions" }],
+        args: [sessionArg("/admin/sessions", "{user.email} · {kind} · {label}")],
         output: { kind: "message", text: "Session {$ID} closed." },
       },
     },
@@ -232,7 +232,7 @@ export const adminOperations = [
         summary: "Revoke anyone's token: it stops working at once",
         group: GROUP,
         admin: true,
-        args: [{ name: "ID", to: "path.id", description: "From fontego admin tokens" }],
+        args: [tokenArg("/admin/tokens", "{user.email} · {name}, ends {expiresAt|date}")],
         output: { kind: "message", text: "Token {revoked} revoked: it no longer works." },
       },
     },
@@ -275,7 +275,7 @@ export const adminOperations = [
         summary: "Disconnect anyone's connected app: it can't reach anything from then on",
         group: GROUP,
         admin: true,
-        args: [{ name: "ID", to: "path.id", description: "From fontego admin apps" }],
+        args: [appArg("/admin/apps", "{user.email} · {name} from {host}")],
         output: { kind: "message", text: "App {disconnected} disconnected: it can't reach anything now." },
       },
     },

@@ -44,6 +44,9 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   `.claude/settings.json`, `.npmrc`...) never reaches a machine that syncs, even from a server whose admins emptied
   `paths.rejected`. The server's lists and what they match don't change. The guide Synced folders says what the CLI
   does with them, and how it now syncs only the copies its machine made or its person accepted (`fontego copies`).
+- **Sessions, tokens and connected apps are picked from their list** when a person leaves out the ID of the one to
+  close, rename, revoke or disconnect (`fontego account sessions close`, `account tokens revoke`, `account apps
+  disconnect`, and the admin ones).
 
 ### Fixes
 

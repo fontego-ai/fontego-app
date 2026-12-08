@@ -18,6 +18,7 @@ import {
   type AppsResponse,
   type AppTokenResponse,
   type AuthorizationRequest,
+  type CommandArg,
   type CommandOutput,
   type DeviceAuthorization,
   type DisconnectedApp,
@@ -119,6 +120,14 @@ export const appColumns: Extract<CommandOutput, { kind: "table" }>["columns"] = 
   { header: "ENDS", value: "{expiresAt|date} ({expiresAt|relative})" },
   { header: "LAST USED", value: "{lastUsedAt|datetime|dash}" },
 ];
+
+/** A connected app to pick, at a terminal, from a list of them (`from`: yours, or a server admin's list of everyone's) */
+export const appArg = (from: string, label: string): CommandArg => ({
+  name: "ID",
+  to: "path.id",
+  description: `From fontego ${from === "/me/apps" ? "account" : "admin"} apps`,
+  choices: { from, rows: "apps", value: "{id}", label },
+});
 
 export const oauthOperations = [
   // --- the page where the person decides ---
@@ -350,7 +359,7 @@ export const oauthOperations = [
         name: "account apps disconnect",
         summary: "Disconnect one of your apps: it can't reach anything from then on",
         group: GROUP,
-        args: [{ name: "ID", to: "path.id", description: "From fontego account apps" }],
+        args: [appArg("/me/apps", "{name} from {host}")],
         output: { kind: "message", text: "App {disconnected} disconnected: it can't reach anything now." },
       },
     },

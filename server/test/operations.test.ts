@@ -129,9 +129,19 @@ describe("the API describes itself", () => {
 
   test("every list a command's argument is picked from comes back, and each row gives a value", async () => {
     await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "picks" });
+    // One of each thing to pick: a token and a connected app of the admin's (their session is the call's own)
+    const admin = s.ctx.users.byEmail("admin@example.org")!.id;
+    s.token(admin, { name: "ci" });
+    s.ctx.apps.open(
+      admin,
+      { clientId: "https://app.example.org/client.json", name: "Some app", redirectUri: "http://127.0.0.1:9/cb", refresh: true, resource: `${s.url}/mcp` },
+      { workspaceIds: null, access: "read", days: 30 },
+    );
     const declared = OPERATIONS.flatMap((r) => ("command" in r.cli ? (r.cli.command.args ?? []) : []));
     const lists = declared.flatMap((a) => (a.choices && "from" in a.choices ? [a.choices] : []));
     expect(lists.length).toBeGreaterThan(3);
+    // Sessions, tokens and apps too: whoever closes one picks it from its list
+    for (const from of ["/me/sessions", "/me/tokens", "/me/apps", "/admin/sessions", "/admin/tokens", "/admin/apps"]) expect(lists.map((c) => c.from)).toContain(from);
     for (const c of lists) {
       // Every argument a list uses so far is a workspace; another one needs a value here.
       for (const name of choicesArgs(c.from)) expect(name).toBe("WORKSPACE");
@@ -140,7 +150,10 @@ describe("the API describes itself", () => {
       expect(r.status, path).toBe(200);
       const rows = c.rows ? r.data[c.rows] : r.data;
       expect(Array.isArray(rows) && rows.length > 0, `${path}: ${c.rows ?? "the answer"} is a list with rows`).toBe(true);
-      for (const row of rows) expect(renderTemplate(c.value, row), `${path}: ${c.value}`).not.toBe("");
+      for (const row of rows) {
+        expect(renderTemplate(c.value, row), `${path}: ${c.value}`).not.toBe("");
+        if (c.label) expect(renderTemplate(c.label, row), `${path}: ${c.label}`).not.toMatch(/^\s*$|undefined|\{/);
+      }
     }
   });
 

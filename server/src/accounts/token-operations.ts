@@ -2,7 +2,7 @@
 // makes for someone. A token never makes tokens, nor sees them: these need a session (access "session" or
 // "serverAdmin"). The lists of everyone's tokens are in admin/operations.ts, with everyone's sessions.
 
-import { CreateTokenBody, type CommandFlag, type CommandOutput, type NewToken, type RevokedToken, type TokensResponse } from "@fontego/core";
+import { CreateTokenBody, type CommandArg, type CommandFlag, type CommandOutput, type NewToken, type RevokedToken, type TokensResponse } from "@fontego/core";
 import { ApiError, notFound } from "../errors.ts";
 import { answer, operation } from "../http/operation.ts";
 import { tokenMadeForYouMail } from "../mail/messages.ts";
@@ -21,6 +21,14 @@ export const tokenColumns: Extract<CommandOutput, { kind: "table" }>["columns"] 
   { header: "LAST USED", value: "{lastUsedAt|datetime|dash}" },
   { header: "MADE BY", value: "{createdBy.email}", optional: true },
 ];
+
+/** A token to pick, at a terminal, from a list of them (`from`: yours, or a server admin's list of everyone's) */
+export const tokenArg = (from: string, label: string): CommandArg => ({
+  name: "ID",
+  to: "path.id",
+  description: `From fontego ${from === "/me/tokens" ? "account" : "admin"} tokens`,
+  choices: { from, rows: "tokens", value: "{id}", label },
+});
 
 /** What making a token takes, for yourself or (a server admin) for someone */
 const createFlags: CommandFlag[] = [
@@ -97,7 +105,7 @@ export const tokenOperations = [
         name: "account tokens revoke",
         summary: "Revoke one of your tokens: it stops working at once",
         group: GROUP,
-        args: [{ name: "ID", to: "path.id", description: "From fontego account tokens" }],
+        args: [tokenArg("/me/tokens", "{name} · {scope.access}, ends {expiresAt|date}")],
         output: { kind: "message", text: "Token {revoked} revoked: it no longer works." },
       },
     },
