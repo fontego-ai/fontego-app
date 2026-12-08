@@ -41,6 +41,12 @@ fontego log notes --files             # a workspace's history, each commit with 
 fontego log notes docs/plan.md --files # the history of one file or folder
 ```
 
+`fontego log` gives 20 commits at a time (`--limit N`, at most 500). When there are older ones, the last line says how
+to go on, as with `activity`: the same command with `--cursor` and the value it prints. A cursor keeps its place in
+that history: commits made meanwhile go to the newest page, never to the next one, and a cursor of one file's history
+doesn't serve another's. In the web app, a file's history (**History** on a file, its Activity tab with only that
+file) shows 30 at a time, and **Show older changes** brings the next ones.
+
 Each change lists what it added (`A`), changed (`M`) or deleted (`D`), the first 100 and how many there are in all; the
 web app marks them `+`, `•` and `−`, with the word on hover. A move is a deletion and an addition, as in a sync. A
 merge, in a history imported from Git, lists what it brought to the line it merged into.

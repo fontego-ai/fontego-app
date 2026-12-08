@@ -56,7 +56,8 @@ fontego workspace folders unset notes clients                     # the line goe
 ```
 
 In the web app it's Settings › Top folders. A line is one line of up to 300 characters, and only top-level folders
-take one: say what goes in a deeper folder in a `README.md` inside it, which the web app shows under its files.
+take one: say what goes in a deeper folder in a `README.md` inside it, which the web app shows under its files. A line
+set or taken away shows at once on the tiles of everyone who has the workspace open, and `fontego events` prints it.
 
 The lines live with the workspace, not in its files. Moving or deleting a folder doesn't take its line along: the line
 stays under the old name, marked as gone (`(gone)` in the CLI, apart in Settings), until an admin takes it away. If
@@ -113,7 +114,21 @@ fontego workspaces --tag clients            # the workspaces with it; --tag clie
 ```
 
 Both only count the workspaces you see: nobody learns of a tag that only workspaces they aren't in have. The web app
-suggests the ones in use when adding one.
+suggests the ones in use when adding one, in Settings and in **New workspace**, which also offers the icon: from a
+template, both start as the template's, and only what you change is sent (`--icon` and `--tags` win over the
+template's, also to say none).
+
+A server admin can rename a tag, or take it away, in every workspace at once, archived ones too: in the web app,
+Admin › Tags, which lists every tag with how many workspaces have it; with the CLI:
+
+```sh
+fontego admin tags                                # every tag, and how many workspaces have it (and are archived)
+fontego admin tags rename q4-planning "Q1 planning"   # kept as q1-planning, where q4-planning was in each list
+fontego admin tags remove old-project             # out of every workspace
+```
+
+Renaming to a tag a workspace has already leaves it once, so two tags that mean the same become one. Each answer
+names the workspaces that changed; everyone who reads one of them sees it at once.
 
 ## Categories
 

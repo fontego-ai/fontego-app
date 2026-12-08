@@ -63,7 +63,9 @@ Errors come as:
 Lists that go by date come a page at a time. `GET /v1/activity` answers with `next`: pass it as `cursor` for the
 older ones, until it is `null`. A cursor only says where a page ends, so changes that come in meanwhile never move the
 pages already read; one with an older date (a history imported meanwhile) lands among them, and shows from the newest
-page again.
+page again. `GET /v1/workspaces/{workspace}/history` pages the same way (`limit`, 50 by default and at most 500): its
+cursor keeps the commit the first page started from, so it never repeats or skips one, and it is refused (400
+`invalid_cursor`) for another file or folder than the one it was given for, or together with `rev`.
 
 `GET /v1/people` lists everyone with an account here for a session, and for a token or a connected app only its
 person and the members of the workspaces it reaches, saying so with `seenBy` (`token` or `app`); anyone else is a 404
@@ -84,7 +86,9 @@ Two streams of server-sent events:
   server sends something) and `presence` (who is around in the workspaces you read). Then `commit` for every change
   in a workspace you read, `presence` with the whole list of a workspace each time it changes, and `workspaces` when
   your list of workspaces changes (you were added or taken out, your role changed, one was renamed, archived or
-  deleted): read `GET /v1/workspaces` again. Two more carry nothing but their name: `preferences` when your own
+  deleted, its tags renamed): read `GET /v1/workspaces` again. `folders`, with its `workspace`, when the line of one
+  of its top folders is set or taken away: read `GET /v1/workspaces/{workspace}/folders` again. Two more carry
+  nothing but their name: `preferences` when your own
   preferences change (a pin, grid or tree, from another browser or the CLI; only to your sessions, never to a token),
   to read `GET /v1/me/preferences` again, and `people` when an account changes (someone new, a name, an email or a
   photo, a server admin made or no longer one, disabled, enabled, removed, a password set), to everyone, to read

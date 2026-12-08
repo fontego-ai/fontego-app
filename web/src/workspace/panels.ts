@@ -2,19 +2,19 @@
 // (for those who manage it).
 // Every form here calls the same route as the command in the line under it.
 
-import { WORKSPACE_ICONS, type WorkspaceIcon } from "../../../core/src/icons.ts";
 import type { Role } from "../../../core/src/schemas.ts";
-import { MAX_TAGS, normalizeTag } from "../../../core/src/tags.ts";
+import { MAX_TAGS } from "../../../core/src/tags.ts";
 import { MAX_INSTRUCTIONS, normalizeInstructions } from "../../../core/src/instructions.ts";
 import type { CategoriesResponse, FolderInfo, Member, PathRule } from "../../../core/src/types.ts";
 import { api } from "../api.ts";
-import { clear, h, relativeTime, workspaceIcon } from "../dom.ts";
+import { clear, h, relativeTime } from "../dom.ts";
 import { activityQuery, agentMark, feed, firstLine, type FeedFilter, type FeedList } from "../feed.ts";
 import { hereMark } from "../here.ts";
 import { hrefs } from "../routes.ts";
 import { avatar, button, categoryControl, cliLine, dateText, messageOf, ROLE_CAN, roleSpan, section } from "../ui.ts";
 import { conversationsTab } from "./conversations.ts";
 import { fileCount } from "./explorer.ts";
+import { iconPicker, tagEditor } from "./icon-tags.ts";
 import { manages, type WorkspaceContext } from "./views.ts";
 
 export interface PanelData {
@@ -39,7 +39,7 @@ function roleSelect(attrs: Record<string, string>, selected: Role): HTMLSelectEl
 // --- About ---
 
 async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Promise<Node[]> {
-  const recent = await api.history(c.w.slug, null, signal, 6);
+  const recent = (await api.history(c.w.slug, { limit: "6" }, signal)).commits;
   const role = c.w.role;
   return [
     h(
@@ -112,8 +112,7 @@ async function about(c: WorkspaceContext, d: PanelData, signal: AbortSignal): Pr
 // --- Activity: every change, newest first, by day; or only the open file's ---
 
 const filters = new Map<string, FeedFilter>();
-/** A file's history comes whole: its last changes, filtered here */
-const FILE_HISTORY = 100;
+/** Changes come a page at a time: older ones with "Show older changes" */
 const PAGE = 30;
 
 /** The Activity tab drawn now, so changes that come in go on top of it (refreshPanel) */
@@ -125,9 +124,9 @@ async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, 
   const f = filters.get(slug) ?? { kind: "all", who: "", ws: "" };
   filters.set(slug, f);
   const shown = await feed(f, {
-    // One file's history comes from /history, whole: `fontego log` has no filters, so neither has the list
+    // One file's history comes from /history, a page at a time: `fontego log` has no filters, so neither has the list
     load: only
-      ? async (_, __, s) => ({ commits: await api.history(slug, only, s, FILE_HISTORY, true), next: null })
+      ? (_, cursor, s) => api.history(slug, { path: only, files: true, limit: String(PAGE), ...(cursor ? { cursor } : {}) }, s)
       : (f, cursor, s) => api.activity({ ...activityQuery(f, cursor), workspace: slug, files: "1", limit: String(PAGE) }, s),
     filters: !only,
     people: d.members.map((m): [string, string] => [String(m.userId), m.name || m.email]),
@@ -137,7 +136,7 @@ async function activity(c: WorkspaceContext, d: PanelData, signal: AbortSignal, 
     signal,
     command: (f) =>
       [
-        only ? `fontego log ${slug} ${only} --limit ${FILE_HISTORY}` : `fontego activity --workspace ${slug}`,
+        only ? `fontego log ${slug} ${only}` : `fontego activity --workspace ${slug}`,
         !only && f.kind !== "all" ? `--${f.kind}` : "",
         !only && f.who ? `--person ${d.members.find((m) => String(m.userId) === f.who)?.email ?? f.who}` : "",
         "--files",
@@ -533,8 +532,8 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     const { control: category, extra: cats } = categoryControl("s-cat", d.categories, c.w.category);
     const description = h("textarea", { id: "s-desc", name: "description", rows: "2" });
     description.value = c.w.description;
-    const icon = iconPicker(c.w.icon);
-    const tags = tagEditor(c.w.tags, d.tagsInUse);
+    const icon = iconPicker("s", c.w.icon);
+    const tags = tagEditor("s", c.w.tags, d.tagsInUse);
     const row = (id: string, label: string, control: HTMLElement, hint?: string) =>
       h("div", { class: "setting" }, h("label", { for: id }, label), control, h("div", { class: "setting-actions" }), hint ? h("p", { class: "muted small setting-hint" }, hint) : null);
     const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Save");
@@ -660,129 +659,6 @@ function settings(c: WorkspaceContext, d: PanelData, redraw: () => void): Node[]
     );
   }
   return parts;
-}
-
-/**
- * Where a workspace's icon is chosen: None first, then core's list in its order, as radio buttons drawn as tiles; the
- * chosen one's name and what it suits underneath.
- */
-function iconPicker(current: WorkspaceIcon | null): { row: HTMLElement; value: () => WorkspaceIcon | null } {
-  let chosen = current;
-  const line = h("p", { class: "icon-chosen" });
-  const show = () => {
-    clear(line);
-    const i = WORKSPACE_ICONS.find((x) => x.name === chosen);
-    if (i) line.append(h("code", {}, i.name), ` · ${i.themes}`);
-    else line.append("No icon: nothing shows next to its name.");
-  };
-  const option = (name: WorkspaceIcon | null, themes: string) =>
-    h(
-      "label",
-      { title: name ? `${name}: ${themes}` : themes },
-      h("input", {
-        type: "radio",
-        name: "s-icon",
-        value: name ?? "",
-        "aria-label": name ?? "No icon",
-        checked: chosen === name,
-        onchange: () => {
-          chosen = name;
-          show();
-        },
-      }),
-      name ? workspaceIcon(name) : h("span", { class: "none" }, "None"),
-    );
-  show();
-  const row = h(
-    "div",
-    { class: "setting" },
-    h("span", { class: "setting-label", id: "s-icon-l" }, "Icon"),
-    h("fieldset", { class: "icon-pick", "aria-labelledby": "s-icon-l" }, option(null, "No icon"), WORKSPACE_ICONS.map((i) => option(i.name, i.themes))),
-    line,
-  );
-  return { row, value: () => chosen };
-}
-
-/**
- * Where a workspace's tags are changed: each one a piece that goes with ×, and a box that adds one with Enter or a
- * comma, suggesting the ones in use and saying how it will be kept (core's normalizeTag, the API's own rule).
- * Backspace in the empty box takes the last one away. What is typed and not added yet is added on Save, or, when it
- * can't be a tag, keeps Save from going and says why.
- */
-function tagEditor(current: string[], inUse: string[]): { row: HTMLElement; list: string[]; addTyped: () => boolean } {
-  const list = [...current];
-  const HINT = `Up to ${MAX_TAGS}, to find it by. Written in lowercase with dashes: “Q4 planning” is q4-planning.`;
-  const hint = h("p", { class: "muted small setting-hint", id: "s-tags-hint" }, HINT);
-  const input = h("input", { id: "s-tags", placeholder: "Add a tag", autocomplete: "off", list: "s-tags-list", "aria-describedby": "s-tags-hint" });
-  const box = h("div", { class: "tag-edit" });
-  const draw = () => {
-    clear(box);
-    for (const t of list) {
-      const remove = h("button", { type: "button", "aria-label": `Remove ${t}` }, "×");
-      remove.addEventListener("click", () => {
-        list.splice(list.indexOf(t), 1);
-        draw();
-        input.focus();
-      });
-      box.append(h("span", { class: "tag" }, t, remove));
-    }
-    box.append(input);
-  };
-  /** Adds what is typed; false when it can't be a tag (the hint says why) */
-  const add = (): boolean => {
-    const typed = input.value.trim();
-    if (!typed) return true;
-    const n = normalizeTag(typed);
-    if ("problem" in n) {
-      hint.textContent = `${n.problem[0]!.toUpperCase()}${n.problem.slice(1)}.`;
-      return false;
-    }
-    if (!list.includes(n.tag)) list.push(n.tag);
-    input.value = "";
-    hint.textContent = HINT;
-    draw();
-    input.focus();
-    return true;
-  };
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === ",") {
-      e.preventDefault();
-      add();
-    } else if (e.key === "Backspace" && !input.value && list.length) {
-      list.pop();
-      draw();
-      input.focus();
-    }
-  });
-  input.addEventListener("input", () => {
-    // A comma typed or pasted ends a tag: what comes before each one is added, the rest stays to be typed
-    if (input.value.includes(",")) {
-      const parts = input.value.split(",");
-      const rest = parts.pop()!;
-      for (let i = 0; i < parts.length; i++) {
-        input.value = parts[i]!;
-        if (!add()) {
-          // This one can't be a tag: it stays, with what came after it, and the hint says why
-          input.value = [...parts.slice(i), rest].join(",");
-          return;
-        }
-      }
-      input.value = rest;
-    }
-    const typed = input.value.trim();
-    const n = normalizeTag(typed);
-    hint.textContent = !typed ? HINT : "problem" in n ? `Can’t be a tag: ${n.problem}.` : n.tag !== typed ? `Kept as ${n.tag}. Enter adds it.` : "Enter adds it.";
-  });
-  draw();
-  const row = h(
-    "div",
-    { class: "setting" },
-    h("label", { for: "s-tags", class: "setting-label" }, "Tags"),
-    box,
-    h("datalist", { id: "s-tags-list" }, inUse.map((t) => h("option", { value: t }))),
-    hint,
-  );
-  return { row, list, addTyped: add };
 }
 
 export const TAB_LABELS: Array<[WorkspaceContext["loc"]["tab"], string, string]> = [

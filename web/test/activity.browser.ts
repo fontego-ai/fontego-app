@@ -1,7 +1,7 @@
 // Activity and the files of each change in a real browser (headless Chromium): the Activity page asks the API once
-// per page, never once per workspace, its filters go to the API and "Show older changes" adds the next page; each
-// change lists its files with the Rejected path mark; the grid, a folder's list and a file say when each last
-// changed; a person's recent changes follow their account, not their email.
+// per page, never once per workspace, its filters go to the API and "Show older changes" adds the next page, as it
+// does in a file's history; each change lists its files with the Rejected path mark; the grid, a folder's list and a
+// file say when each last changed; a person's recent changes follow their account, not their email.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { startTestServer, type TestServer } from "../../server/test/helpers.ts";
@@ -161,7 +161,7 @@ test("a workspace's Activity tab lists its changes with their files; a file's hi
     await page.waitForURL(/README\.md/);
     await page.goto(`${server.url}/#/w/bakery/f/clients/harbor/context.md?tab=activity&only=1`);
     await shows(page, ".ws-panel .commits > li", 2);
-    await expect(page.locator(".ws-panel .cli-line").innerText()).resolves.toBe("In the terminal: fontego log bakery clients/harbor/context.md --limit 100 --files");
+    await expect(page.locator(".ws-panel .cli-line").innerText()).resolves.toBe("In the terminal: fontego log bakery clients/harbor/context.md --files");
   } finally {
     await page.close();
   }
@@ -221,3 +221,36 @@ test("each file of a change says whether it came in, changed or went, as the CLI
     await page.close();
   }
 }, 20_000);
+
+test("a file's history comes a page at a time: Show older changes asks for the next one with its cursor", async () => {
+  expect((await server.call(server.adminToken, "POST", "/v1/workspaces", { slug: "diary", name: "Diary" })).status).toBe(201);
+  expect((await server.call(server.adminToken, "PUT", "/v1/workspaces/diary/members/bo@example.org", { role: "editor" })).status).toBe(200);
+  for (let i = 1; i <= 32; i++) await write(bo.token, "diary", { "log.md": `${i}\n` }, `Entry ${i}`);
+  await write(bo.token, "diary", { "other.md": "x\n" }, "Something else");
+  const page = await browser.newPage();
+  const asked: URL[] = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.endsWith("/history")) asked.push(url);
+  });
+  try {
+    await signIn(page, bo.token);
+    await page.goto(`${server.url}/#/w/diary/f/log.md?tab=activity&only=1`);
+    await shows(page, ".ws-panel .commits > li", 30);
+    await expect(page.locator(".ws-panel .commits > li").first().innerText()).resolves.toContain("Entry 32");
+    await expect(page.locator(".ws-panel .cli-line").innerText()).resolves.toBe("In the terminal: fontego log diary log.md --files");
+    const first = asked.find((u) => u.searchParams.get("path") === "log.md")!;
+    expect(first.searchParams.get("cursor")).toBeNull();
+    // A change made meanwhile doesn't push the next page: it comes on top, the older ones follow where they were
+    await write(bo.token, "diary", { "log.md": "33\n" }, "Entry 33");
+    await page.getByRole("button", { name: "Show older changes" }).click();
+    await shows(page, ".ws-panel .commits > li", 33);
+    await expect(page.locator(".ws-panel .commits > li").last().innerText()).resolves.toContain("Entry 1");
+    await expect(page.getByRole("button", { name: "Show older changes" }).count()).resolves.toBe(0);
+    const subjects = await page.locator(".ws-panel .commits > li .commit-msg").allInnerTexts();
+    expect(new Set(subjects).size).toBe(subjects.length);
+    expect(asked.filter((u) => u.searchParams.get("path") === "log.md" && u.searchParams.get("cursor"))).toHaveLength(1);
+  } finally {
+    await page.close();
+  }
+}, 30_000);

@@ -8,10 +8,11 @@ import { clear, h, icon, workspaceIcon } from "../dom.ts";
 import { hereMark } from "../here.ts";
 import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
-import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
+import { hrefs, parseRoute, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
 import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
 import { changedPaths } from "./extension.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
+import { tagsInUse } from "./icon-tags.ts";
 import { refreshConversations } from "./conversations.ts";
 import { panel, refreshPanel, TAB_LABELS, type PanelData } from "./panels.ts";
 import { pathRules, type PathRules } from "./rules.ts";
@@ -31,6 +32,8 @@ export interface PageHost {
   /** Draws the page at the current address again */
   render: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
+  /** The list read again, and the open page and the sidebar told what changed in it, as after a live event */
+  catchUp: () => Promise<void>;
   renderSidebar: () => void;
   errorPanel: (e: unknown) => HTMLElement;
   getTree: (slug: string, head: string | null, signal: AbortSignal) => Promise<WorkspaceTree>;
@@ -85,16 +88,6 @@ export function upHref(): string | null {
 }
 
 export const focusFiles = () => frame?.explorer.focusFilter();
-
-/**
- * The tags of the workspaces this person sees, the most used first: what Settings suggests. The same list GET /tags
- * counts (the workspaces in their lists), so it needs no call of its own and names nothing they don't see.
- */
-function tagsInUse(list: WorkspaceInfo[]): string[] {
-  const counts = new Map<string, number>();
-  for (const w of list) for (const t of w.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
-}
 
 function header(host: PageHost, w: WorkspaceInfo, members: Member[], notice: HTMLElement): HTMLElement {
   const isPinned = () => pinned().includes(w.slug);
@@ -254,6 +247,17 @@ function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceCon
 }
 
 async function finish(host: PageHost, f: Frame, notice: Notice, o: { changed?: boolean; go?: string }) {
+  // The person went to another page while the action ran: that page stays open. What the change touched comes up to
+  // date in it as any change does (the list, the sidebar), and a failure waits for the next page drawn, never lost.
+  const now = parseRoute(location.hash);
+  if (now.name !== "workspace" || now.slug !== f.w.slug) {
+    if (!notice.ok) setNotice(notice);
+    if (o.changed) {
+      host.dropTree(f.w.slug);
+      await host.catchUp();
+    }
+    return;
+  }
   setNotice(notice);
   keepScroll = host.main.scrollTop;
   if (o.changed) {
@@ -354,6 +358,9 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
     host.main.scrollTop = keepScroll;
     keepScroll = null;
   }
+  // A change came in while the page was being drawn (it shows the head it started from, whole): it comes in now
+  const listedNow = host.workspaces().find((x) => x.slug === f.w.slug);
+  if (listedNow && listedNow.head !== f.w.head) void liveRefresh(host, { workspaces: new Set([f.w.slug]), commits: [] });
 }
 
 /** Who made the last of these commits that touched a path, for a person: "Ana", "Ana's agent"; or "Someone" */
@@ -385,6 +392,38 @@ function fileNotice(f: Frame, news: FileNews, commits: CommitEvent[]) {
   );
 }
 
+/** The names of a tree's top folders, as one text to compare */
+const topFolders = (t: WorkspaceTree) =>
+  t.root.children
+    .filter((n) => n.type === "folder")
+    .map((n) => n.name)
+    .join("/");
+
+/**
+ * The lines of the top folders, read again after one was set or taken away (by someone else, or with the CLI): the
+ * grid's tiles take them where they are. Settings keeps what it shows until it is drawn again, as with every change
+ * that comes in, so nothing typed there is lost.
+ */
+async function refreshFolders(host: PageHost, f: Frame) {
+  const work = new AbortController();
+  const stop = () => work.abort();
+  window.addEventListener("hashchange", stop, { once: true });
+  try {
+    const folders = await api.folders(f.w.slug, work.signal);
+    if (frame !== f || !f.ctx || work.signal.aborted || !host.main.contains(f.root)) return;
+    f.data.folders = folders;
+    const c = context(host, f, f.ctx.loc);
+    f.ctx = c;
+    const y = host.main.scrollTop;
+    await f.explorer.refresh(c, work.signal);
+    if (frame === f) host.main.scrollTop = y;
+  } catch (e) {
+    if (!work.signal.aborted) console.warn("folder lines:", e);
+  } finally {
+    window.removeEventListener("hashchange", stop);
+  }
+}
+
 /**
  * Someone changed workspaces: if the open one is among them, it comes up to date where it is. The new files go into
  * the column on the left, which draws again what it shows (the scroll stays, the editor is never touched), and the
@@ -405,6 +444,8 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
   // A conversation here changed; or people did, or the connection came back (people: true), and names or what was
   // missed may have: the Conversations tab, if it shows, takes it where it is
   if (change.conversations?.has(f.w.slug) || change.people) void refreshConversations(f.ctx);
+  // A line of a top folder changed: the tiles take it where they are
+  if (change.folders?.has(f.w.slug)) void refreshFolders(host, f);
   if (!change.workspaces.has(f.w.slug) || !w || w.head === f.w.head) return;
   const work = new AbortController();
   // A navigation meanwhile draws the page anew: this stops
@@ -414,6 +455,12 @@ async function liveRefresh(host: PageHost, change: LiveChange) {
     const tree = await host.getTree(w.slug, w.head, work.signal);
     // A newer change came in meanwhile: its own refresh draws it, never this older one after it
     if (frame !== f || work.signal.aborted || host.workspaces().find((x) => x.slug === w.slug)?.head !== w.head) return;
+    // A top folder came or went: its line comes back or goes with it
+    if (topFolders(tree) !== topFolders(f.tree)) {
+      const folders = await api.folders(w.slug, work.signal).catch(() => null);
+      if (frame !== f || work.signal.aborted) return;
+      if (folders) f.data.folders = folders;
+    }
     const before = f.w.head;
     f.w = w;
     f.tree = tree;

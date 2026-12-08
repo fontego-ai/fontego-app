@@ -128,7 +128,8 @@ describe("the API describes itself", () => {
   });
 
   test("every list a command's argument is picked from comes back, and each row gives a value", async () => {
-    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "picks" });
+    // With a tag, so the instance's tags (admin tags rename) have a row too
+    await s.call(s.adminToken, "POST", "/v1/workspaces", { slug: "picks", tags: ["picked"] });
     // One of each thing to pick: a token and a connected app of the admin's (their session is the call's own)
     const admin = s.ctx.users.byEmail("admin@example.org")!.id;
     s.token(admin, { name: "ci" });

@@ -2,7 +2,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { MAX_TAGS, WORKSPACE_ICONS } from "@fontego/core";
-import { startTestServer, type TestServer } from "./helpers.ts";
+import { openStream as open, startTestServer, type TestServer } from "./helpers.ts";
 
 let s: TestServer;
 let ana: { token: string; id: number }; // admin of acme
@@ -220,5 +220,108 @@ describe("the tags in use, and filtering by them", () => {
       ["acme", "briefcase", ["clients", "legal"]],
       ["beta", null, ["clients", "internal"]],
     ]);
+  });
+});
+
+describe("a tag in every workspace at once, for server admins", () => {
+  beforeAll(async () => {
+    await s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/old/archived");
+    await edit("acme", { tags: ["clients", "legal", "q4"] });
+    await edit("beta", { tags: ["internal", "clients"] });
+    await edit("secret", { tags: ["merger", "legal"] });
+    await edit("old", { tags: ["retired", "clients"] });
+    await s.call(s.adminToken, "PUT", "/v1/admin/workspaces/old/archived");
+  });
+  afterAll(() => s.call(s.adminToken, "DELETE", "/v1/admin/workspaces/old/archived"));
+  const all = async () => (await s.call(s.adminToken, "GET", "/v1/admin/tags")).data.tags;
+  const tagsOf = async (slug: string) => (await info(slug)).tags;
+
+  test("every tag of every workspace, archived ones too, with how many have it and how many of those are archived", async () => {
+    expect(await all()).toEqual([
+      { name: "clients", workspaces: 3, archived: 1 },
+      { name: "internal", workspaces: 1, archived: 0 },
+      { name: "legal", workspaces: 2, archived: 0 },
+      { name: "merger", workspaces: 1, archived: 0 },
+      { name: "q4", workspaces: 1, archived: 0 },
+      { name: "retired", workspaces: 1, archived: 1 },
+    ]);
+  });
+
+  test("only server admins: an admin of a workspace gets 403, as for the rest of Admin, and nothing changes", async () => {
+    for (const token of [ana.token, bea.token, carl.token]) {
+      for (const [method, path, body] of [
+        ["GET", "/v1/admin/tags", undefined],
+        ["PATCH", "/v1/admin/tags/legal", { name: "law" }],
+        ["DELETE", "/v1/admin/tags/legal", undefined],
+      ] as const) {
+        const r = await s.call(token, method, path, body);
+        expect(r.status).toBe((await s.call(token, "GET", "/v1/admin/workspaces")).status);
+        expect(r.status).toBe(403);
+      }
+    }
+    expect(await tagsOf("acme")).toEqual(["clients", "legal", "q4"]);
+  });
+
+  test("renamed where it was in each list, written as it is kept; the answer names the workspaces that changed", async () => {
+    const r = await s.call(s.adminToken, "PATCH", "/v1/admin/tags/LEGAL", { name: "Legal Team" });
+    expect(r.status).toBe(200);
+    expect(r.data).toEqual({ tag: "legal", to: "legal-team", workspaces: ["acme", "secret"] });
+    expect(await tagsOf("acme")).toEqual(["clients", "legal-team", "q4"]);
+    expect(await tagsOf("secret")).toEqual(["merger", "legal-team"]);
+    // Again: nothing has it now, so nothing changes, and the answer says so
+    expect((await s.call(s.adminToken, "PATCH", "/v1/admin/tags/legal", { name: "law" })).data).toEqual({ tag: "legal", to: "law", workspaces: [] });
+  });
+
+  test("to a tag a workspace has already, the two become one, where the first of them was", async () => {
+    const r = await s.call(s.adminToken, "PATCH", "/v1/admin/tags/internal", { name: "clients" });
+    expect(r.data.workspaces).toEqual(["beta"]);
+    expect(await tagsOf("beta")).toEqual(["clients"]);
+    // Archived ones too, so nothing is left with the old name when it comes back
+    expect((await s.call(s.adminToken, "PATCH", "/v1/admin/tags/retired", { name: "past" })).data.workspaces).toEqual(["old"]);
+    expect((await s.call(s.adminToken, "GET", "/v1/workspaces/old")).data.tags).toEqual(["past", "clients"]);
+  });
+
+  test("taken away from every workspace; the same answer shape whether any had it or not", async () => {
+    const r = await s.call(s.adminToken, "DELETE", "/v1/admin/tags/Clients");
+    expect(r.data).toEqual({ tag: "clients", to: null, workspaces: ["acme", "beta", "old"] });
+    expect(await tagsOf("acme")).toEqual(["legal-team", "q4"]);
+    expect(await tagsOf("beta")).toEqual([]);
+    expect((await s.call(s.adminToken, "DELETE", "/v1/admin/tags/clients")).data).toEqual({ tag: "clients", to: null, workspaces: [] });
+    expect((await all()).map((t: { name: string }) => t.name)).toEqual(["legal-team", "merger", "past", "q4"]);
+  });
+
+  test("a name that can't be a tag is a 400 that says why, and changes nothing", async () => {
+    for (const [path, body] of [
+      ["/v1/admin/tags/q4", { name: "a/b" }],
+      ["/v1/admin/tags/q4", { name: "" }],
+      ["/v1/admin/tags/q4", {}],
+      ["/v1/admin/tags/a%2Fb", { name: "fine" }],
+    ] as const) {
+      const r = await s.call(s.adminToken, "PATCH", path, body);
+      expect(r.status).toBe(400);
+      expect(r.data.error.message).toBeString();
+    }
+    expect(await tagsOf("acme")).toEqual(["legal-team", "q4"]);
+  });
+
+  test("everyone who reads a workspace that changed hears that their list changed; someone in none of them doesn't", async () => {
+    await edit("beta", { tags: ["shared"] });
+    await edit("acme", { tags: ["legal-team", "q4", "shared"] });
+    const reader = await open(s.url, bea.token);
+    const outside = await open(s.url, carl.token);
+    try {
+      for (const st of [reader, outside]) await st.next("ready");
+      // One event for the whole change, not one per workspace: the list is read again once
+      expect((await s.call(s.adminToken, "PATCH", "/v1/admin/tags/shared", { name: "common" })).data.workspaces).toEqual(["acme", "beta"]);
+      expect(await reader.next("workspaces")).toEqual({ type: "workspaces", workspace: null });
+      // A commit everyone of acme hears comes after it: by then, anything else would have come too
+      await s.call(ana.token, "POST", "/v1/workspaces/acme/changes", { baseCommit: null, message: "Marker", client: "fontego", ops: [{ op: "put", path: "marker.md", content: "m", baseHash: null }] });
+      await reader.next("commit");
+      expect(reader.got.filter((g) => g.type === "workspaces")).toHaveLength(1);
+      expect(outside.got.some((g) => g.type === "workspaces")).toBe(false);
+    } finally {
+      reader.close();
+      outside.close();
+    }
   });
 });

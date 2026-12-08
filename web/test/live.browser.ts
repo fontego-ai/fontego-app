@@ -1,7 +1,7 @@
 // The web app up to date by itself, in a real browser (headless Chromium): someone else's change comes in where it is
 // seen without losing the scroll, the focus or what is typed, and marked New; the file being edited is never touched;
-// who is here shows in the five places of the mockup; one connection per browser however many tabs; a cut or a
-// hidden tab catches up; and a session closed elsewhere signs out.
+// who is here shows in the five places of the mockup; a folder's line comes in on its tile; one connection per browser
+// however many tabs; a cut or a hidden tab catches up; and a session closed elsewhere signs out.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
@@ -126,6 +126,24 @@ test("the open folder and the open file come up to date where they are", async (
     await page.getByRole("link", { name: "Back to the folder" }).click();
     await page.locator(".tile-card", { hasText: "plan.md" }).waitFor();
     expect(await page.locator(".tile-card", { hasText: "brand-new.md" }).count()).toBe(0);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
+
+test("the line of a top folder, set or taken away elsewhere, shows on its tile where it is; after a cut too", async () => {
+  const { context, page } = await signedIn(ana.token, "#/w/team");
+  try {
+    const notes = page.locator(".tile-card", { hasText: "notes" });
+    await notes.waitFor();
+    expect(await notes.locator(".tile-desc").count()).toBe(0);
+    expect((await server.call(server.adminToken, "PUT", "/v1/workspaces/team/folders/notes", { description: "Plans and minutes" })).status).toBe(200);
+    await notes.locator(".tile-desc", { hasText: "Plans and minutes" }).waitFor();
+    // Taken away while the line is down: it goes when the page listens again
+    server.ctx.live.streams.end(ana.id);
+    expect((await server.call(server.adminToken, "DELETE", "/v1/workspaces/team/folders/notes")).status).toBe(200);
+    await notes.locator(".tile-desc").waitFor({ state: "detached" });
+    expect(new URL(page.url()).hash).toBe("#/w/team");
   } finally {
     await context.close();
   }

@@ -3,6 +3,7 @@
 import type {
   ActivityRequest,
   AppGrantRequest,
+  HistoryRequest,
   CreateTokenRequest,
   CreateWorkspaceRequest,
   RenameSessionRequest,
@@ -16,6 +17,7 @@ import type {
   ActivityResponse,
   AdminApp,
   AdminSession,
+  AdminTagsResponse,
   AdminToken,
   AdminWorkspace,
   AppsResponse,
@@ -23,11 +25,12 @@ import type {
   CategoriesResponse,
   ChangeSetResult,
   ClosedSession,
-  Commit,
   DisconnectedApp,
   ErrorBody,
   ExtensionsResponse,
+  FileMeta,
   FoldersResponse,
+  HistoryResponse,
   InstanceInfo,
   InvitationResult,
   LinkInfo,
@@ -48,6 +51,7 @@ import type {
   SessionInfo,
   SettingEntry,
   SettingValue,
+  TagChange,
   TemplatesResponse,
   TokensResponse,
   TreeResponse,
@@ -107,8 +111,17 @@ function get<T>(path: string, signal?: AbortSignal) {
 
 const enc = encodeURIComponent;
 export const encPath = (p: string) => p.split("/").map(enc).join("/");
-export const fileUrl = (ws: string, path: string, download = false) =>
-  `/v1/workspaces/${enc(ws)}/files/${encPath(path)}${download ? "?download=1" : ""}`;
+/**
+ * Where a file's bytes are: as it is now or, with `rev`, as it was at that commit, which is what a page showing one
+ * revision asks for (its tree's), so the file matches the folders around it
+ */
+export const fileUrl = (ws: string, path: string, o: { download?: boolean; rev?: string | null } = {}) => {
+  const q = new URLSearchParams();
+  if (o.rev) q.set("rev", o.rev);
+  if (o.download) q.set("download", "1");
+  const query = q.toString();
+  return `/v1/workspaces/${enc(ws)}/files/${encPath(path)}${query ? `?${query}` : ""}`;
+};
 
 export const api = {
   me: (signal?: AbortSignal) => get<Me>("/v1/me", signal),
@@ -150,12 +163,17 @@ export const api = {
   members: (ws: string, signal?: AbortSignal) => get<MembersResponse>(`/v1/workspaces/${enc(ws)}/members`, signal).then((r) => r.members),
   /** What a workspace protects and rejects; any member may read it */
   paths: (ws: string, signal?: AbortSignal) => get<{ rules: PathRule[] }>(`/v1/workspaces/${enc(ws)}/paths`, signal).then((r) => r.rules),
-  tree: (ws: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1`, signal),
-  /** One folder ("" the top) with the last change of each entry and of the folder itself */
-  lastChanges: (ws: string, folder: string, signal?: AbortSignal) =>
-    get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1${folder ? `&path=${enc(folder)}` : ""}`, signal),
-  history: (ws: string, path?: string | null, signal?: AbortSignal, limit = 50, files = false) =>
-    get<{ commits: Commit[] }>(`/v1/workspaces/${enc(ws)}/history?limit=${limit}${path ? `&path=${enc(path)}` : ""}${files ? "&files=1" : ""}`, signal).then((r) => r.commits),
+  /** Every file and folder, at that commit (the workspace's head as the page knows it) */
+  tree: (ws: string, rev: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1&rev=${enc(rev)}`, signal),
+  /** One folder ("" the top) with the last change of each entry and of the folder itself, at that commit */
+  lastChanges: (ws: string, rev: string, folder: string, signal?: AbortSignal) =>
+    get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1&rev=${enc(rev)}${folder ? `&path=${enc(folder)}` : ""}`, signal),
+  /** Commits, newest first, of the workspace or of a path, a page at a time: as `fontego log` */
+  history: (ws: string, q: Omit<HistoryRequest, "files"> & { files?: boolean }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...q, files: q.files ? "1" : "" })) if (v) params.set(k, String(v));
+    return get<HistoryResponse>(`/v1/workspaces/${enc(ws)}/history?${params}`, signal);
+  },
   /** Changes of every workspace this person reads, newest first, a page at a time: as `fontego activity` */
   activity: (q: ActivityRequest, signal?: AbortSignal) => {
     const params = new URLSearchParams();
@@ -224,6 +242,12 @@ export const api = {
     apps: () => call<{ apps: AdminApp[] }>("GET", "/v1/admin/apps").then((r) => r.apps),
     disconnectApp: (id: number) => call<DisconnectedApp>("DELETE", `/v1/admin/apps/${id}`),
     workspaces: () => call<{ workspaces: AdminWorkspace[] }>("GET", "/v1/admin/workspaces").then((r) => r.workspaces),
+    /** Every tag of this Fontego, archived workspaces too: what `fontego admin tags` lists */
+    tags: (signal?: AbortSignal) => get<AdminTagsResponse>("/v1/admin/tags", signal).then((r) => r.tags),
+    /** A tag renamed in every workspace that has it */
+    renameTag: (tag: string, name: string) => call<TagChange>("PATCH", `/v1/admin/tags/${enc(tag)}`, { name }),
+    /** A tag taken away from every workspace */
+    removeTag: (tag: string) => call<TagChange>("DELETE", `/v1/admin/tags/${enc(tag)}`),
     createWorkspace: (body: Omit<CreateWorkspaceRequest, "git" | "branch" | "history">) => call<WorkspaceInfo>("POST", "/v1/workspaces", body),
     /** The templates a new workspace can start from, with what each brings besides its files */
     templates: (signal?: AbortSignal) => get<TemplatesResponse>("/v1/templates", signal),
@@ -247,9 +271,12 @@ export const api = {
     mailTest: (to: string) => call<{ status: string; reason?: string }>("POST", "/v1/admin/mail/test", { to }),
     audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
   },
+  /** What a file is, without its bytes: for an image, which the page shows from its address, so it comes once */
+  fileMeta: (ws: string, path: string, rev: string, signal?: AbortSignal) =>
+    get<FileMeta>(`/v1/workspaces/${enc(ws)}/files/${encPath(path)}?meta=1&rev=${enc(rev)}`, signal),
   /** A file's bytes, as it is now or, with `rev`, as it was at that commit */
-  async file(ws: string, path: string, signal?: AbortSignal, rev?: string): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
-    const res = await fetch(`${fileUrl(ws, path)}${rev ? `?rev=${enc(rev)}` : ""}`, { credentials: "same-origin", signal });
+  async file(ws: string, path: string, signal?: AbortSignal, rev?: string | null): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
+    const res = await fetch(fileUrl(ws, path, { rev }), { credentials: "same-origin", signal });
     if (!res.ok) {
       let err: ErrorBody["error"] | undefined;
       try {

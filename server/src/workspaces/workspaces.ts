@@ -258,6 +258,59 @@ export class Workspaces {
       .immediate();
   }
 
+  /**
+   * Every tag of this Fontego, archived workspaces included (a server admin's view): how many workspaces have each and
+   * how many of those are archived. One query, in no particular order.
+   */
+  tagUse(): Array<{ name: string; workspaces: number; archived: number }> {
+    return this.db
+      .query(
+        `SELECT t.value AS name, COUNT(*) AS workspaces, SUM(w.archived) AS archived
+           FROM workspaces w, json_each(w.tags) t
+          WHERE w.creating IS NULL AND json_valid(w.tags)
+          GROUP BY t.value`,
+      )
+      .all() as Array<{ name: string; workspaces: number; archived: number }>;
+  }
+
+  /**
+   * Renames a tag (as kept) in every workspace that has it, archived ones too, where it was in its list; a workspace
+   * that has the new one already keeps it once. With `to` null, takes it away from all of them instead. One
+   * transaction; returns the workspaces that changed, by id.
+   */
+  replaceTag(from: string, to: string | null): WorkspaceRow[] {
+    if (from === to) return [];
+    return this.db
+      .transaction((): WorkspaceRow[] => {
+        const rows = this.db
+          .query(
+            `SELECT * FROM workspaces
+              WHERE creating IS NULL AND json_valid(tags) AND EXISTS (SELECT 1 FROM json_each(workspaces.tags) WHERE value = ?)
+              ORDER BY slug`,
+          )
+          .all(from) as WorkspaceRow[];
+        const update = this.db.query("UPDATE workspaces SET tags = ? WHERE id = ?");
+        for (const row of rows) {
+          const tags = tagsOf(row).flatMap((t) => (t !== from ? [t] : to === null ? [] : [to]));
+          update.run(JSON.stringify([...new Set(tags)]), row.id);
+        }
+        return rows;
+      })
+      .immediate();
+  }
+
+  /** Who reads any of these workspaces now (readerIds for many, in one query): their members, and every server admin. */
+  readerIdsOf(workspaceIds: number[]): Set<number> {
+    const rows = this.db
+      .query(
+        `SELECT id FROM users WHERE is_admin = 1 AND disabled = 0
+         UNION SELECT m.user_id FROM members m JOIN users u ON u.id = m.user_id
+          WHERE m.workspace_id IN (SELECT value FROM json_each(?)) AND u.disabled = 0`,
+      )
+      .all(JSON.stringify(workspaceIds)) as Array<{ id: number }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** The workspaces people see in their lists: not the archived ones. */
   list(): WorkspaceRow[] {
     return this.db.query("SELECT * FROM workspaces WHERE archived = 0 AND creating IS NULL ORDER BY category, slug").all() as WorkspaceRow[];

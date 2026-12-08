@@ -113,7 +113,7 @@ export function markdownBody(c: WorkspaceContext, path: string, text: string): H
     image: (target) => {
       if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return null;
       const p = resolveRelative(path, target);
-      return p && isImage(p) ? fileUrl(c.w.slug, p) : null;
+      return p && isImage(p) ? fileUrl(c.w.slug, p, { rev: c.w.head }) : null;
     },
   });
 }
@@ -227,13 +227,28 @@ function editor(c: WorkspaceContext, path: string, original: string, protectedPa
   );
 }
 
+/**
+ * The file the page shows, at the revision its tree is (the workspace's head as the page knows it), so it matches the
+ * folders around it even when a change came in between; that change comes by itself. An image's bytes aren't read
+ * here: the page shows it from its address, so it comes once. A link's are, since they are where it points.
+ */
+async function readShown(c: WorkspaceContext, path: string, signal: AbortSignal): Promise<{ bytes: Uint8Array | null; size: number; mode: string; hash: string }> {
+  const rev = c.w.head;
+  if (rev && isImage(path)) {
+    const meta = await api.fileMeta(c.w.slug, path, rev, signal);
+    if (meta.mode !== "120000") return { bytes: null, size: meta.size, mode: meta.mode, hash: meta.hash };
+  }
+  const f = await api.file(c.w.slug, path, signal, rev);
+  return { ...f, size: f.bytes.length };
+}
+
 export async function fileView(c: WorkspaceContext, path: string, signal: AbortSignal): Promise<HTMLElement> {
   const slug = c.w.slug;
   if (editing && (editing.slug !== slug || editing.path !== path)) edit(null);
   // Its last change comes from its folder's, which the grid and the list asked for already
-  const [f, last] = await Promise.all([api.file(slug, path, signal), lastChangeOf(slug, c.w.head, path).catch(() => null)]);
+  const [f, last] = await Promise.all([readShown(c, path, signal), lastChangeOf(slug, c.w.head, path).catch(() => null)]);
   const link = f.mode === "120000";
-  const text = !link && looksLikeText(f.bytes) ? new TextDecoder().decode(f.bytes) : null;
+  const text = !link && f.bytes && looksLikeText(f.bytes) ? new TextDecoder().decode(f.bytes) : null;
   const md = text !== null && isMarkdown(path);
   const prot = c.rules.isProtected(path, link);
   const rejected = c.rules.isRejected(path, link);
@@ -286,20 +301,20 @@ export async function fileView(c: WorkspaceContext, path: string, signal: AbortS
       h("a", { class: "tool pressable", href: c.href({ path, search: null, tab: "activity", only: true }), title: "The changes to this file", "aria-label": "History" }, icon("history"), h("span", {}, "History")),
     );
     tools.push(copyPathTool(path));
-    if (!link) tools.push(h("a", { class: "tool pressable", href: fileUrl(slug, path, true), title: "Download this file", "aria-label": "Download" }, icon("download"), h("span", {}, "Download")));
+    if (!link) tools.push(h("a", { class: "tool pressable", href: fileUrl(slug, path, { download: true, rev: c.w.head }), title: "Download this file", "aria-label": "Download" }, icon("download"), h("span", {}, "Download")));
   }
   const head = h(
     "div",
     { class: "file-head" },
     h("span", { class: "file-name" }, basename(path)),
-    link ? null : h("span", { class: "size muted" }, formatSize(f.bytes.length)),
+    link ? null : h("span", { class: "size muted" }, formatSize(f.size)),
     rejected ? h("span", { class: "badge rejected" }, "Rejected") : prot ? h("span", { class: "badge protected" }, "Protected") : null,
     h("div", { class: "tools" }, tools),
   );
 
   let body: HTMLElement;
   if (link) {
-    const target = new TextDecoder().decode(f.bytes);
+    const target = new TextDecoder().decode(f.bytes!);
     const resolved = resolveRelative(path, target);
     const exists = resolved !== null && (c.tree.folders.has(resolved) || c.tree.files.some((x) => x.path === resolved));
     body = h(
@@ -321,9 +336,9 @@ export async function fileView(c: WorkspaceContext, path: string, signal: AbortS
     body = h("div", { class: "file-body" }, editor(c, path, text, prot));
   } else {
     let content: HTMLElement;
-    if (isImage(path)) content = h("div", { class: "image" }, h("img", { src: fileUrl(slug, path), alt: path }));
+    if (isImage(path)) content = h("div", { class: "image" }, h("img", { src: fileUrl(slug, path, { rev: c.w.head }), alt: path }));
     else if (text === null) {
-      content = h("div", { class: "panel" }, "Binary file (", formatSize(f.bytes.length), "). ", h("a", { href: fileUrl(slug, path, true) }, "Download it"), " to open it.");
+      content = h("div", { class: "panel" }, "Binary file (", formatSize(f.size), "). ", h("a", { href: fileUrl(slug, path, { download: true, rev: c.w.head }) }, "Download it"), " to open it.");
     } else content = md && !showSource ? markdownBody(c, path, text) : codeBody(text);
     body = h(
       "div",

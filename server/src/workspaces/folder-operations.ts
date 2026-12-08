@@ -5,6 +5,7 @@ import { FolderDescriptionBody, type CommandOutput, type FoldersResponse } from 
 import type { Context } from "../context.ts";
 import { answer, operation } from "../http/operation.ts";
 import { WORKSPACE } from "../http/args.ts";
+import { foldersChanged } from "../live/live.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
 const FOLDER = { name: "FOLDER", to: "path.folder", description: "A top-level folder, such as clients" } as const;
@@ -59,6 +60,7 @@ export const folderOperations = [
     answers: answer<FoldersResponse>(),
     handler: async ({ ctx, me, workspace, params, body }) => {
       await ctx.folders.set(workspace.row, params.folder, body.description, me.user.id);
+      foldersChanged(ctx, workspace.row.slug);
       return folders(ctx, workspace.row);
     },
   }),
@@ -79,7 +81,7 @@ export const folderOperations = [
     },
     answers: answer<FoldersResponse>(),
     handler: ({ ctx, workspace, params }) => {
-      ctx.folders.remove(workspace.row, params.folder);
+      if (ctx.folders.remove(workspace.row, params.folder)) foldersChanged(ctx, workspace.row.slug);
       return folders(ctx, workspace.row);
     },
   }),

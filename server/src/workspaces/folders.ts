@@ -108,9 +108,9 @@ export class FolderDescriptions {
     return present.map((l) => l.path);
   }
 
-  /** Takes a folder's line away, whether the folder is there or not; nothing happens if it has none. */
-  remove(row: WorkspaceRow, folder: string) {
-    this.db.query("DELETE FROM folder_descriptions WHERE workspace_id = ? AND path = ?").run(row.id, topFolder(folder));
+  /** Takes a folder's line away, whether the folder is there or not; nothing happens if it has none (false). */
+  remove(row: WorkspaceRow, folder: string): boolean {
+    return this.db.query("DELETE FROM folder_descriptions WHERE workspace_id = ? AND path = ?").run(row.id, topFolder(folder)).changes > 0;
   }
 }
 

@@ -2,7 +2,7 @@
 // area with every workspace as a card, the open one, or one of those pages. Routes live in the URL hash, so Back,
 // reload and shared links work.
 
-import { normalizeTag } from "../../core/src/tags.ts";
+import { MAX_TAGS, normalizeTag } from "../../core/src/tags.ts";
 import { CLI_CLIENT_ID } from "../../core/src/sessions.ts";
 import type { AuthorizationRequest, CategoriesResponse, FirstAdmin, InstanceInfo, LinkInfo, Me, OtherAccount, TemplateInfo, WorkspaceInfo } from "../../core/src/types.ts";
 import { renderAccount } from "./account.ts";
@@ -18,6 +18,7 @@ import { forgetPeople, knownPeople, loadPeople, renderPeople, renderPerson } fro
 import { forgetPrefs, pinned, refreshPrefs, usePrefs } from "./prefs.ts";
 import { hrefs, parseRoute, type Route } from "./routes.ts";
 import { button, categoryControl, cliLine, closePopover, messageOf as withHint, notFound, paintUpdated, plural, popoverOpen, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Page } from "./ui.ts";
+import { iconPicker, tagEditor, tagsInUse } from "./workspace/icon-tags.ts";
 import { closeWorkspace, focusFiles, openFiles, renderWorkspace, upHref, type PageHost } from "./workspace/page.ts";
 import { buildTree, type WorkspaceTree } from "./workspace/tree.ts";
 import { LIFETIMES } from "./tokens.ts";
@@ -353,19 +354,24 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     h("option", { value: "" }, "Empty"),
     usable.map((t) => h("option", { value: t.name }, t.description ? `${t.name} · ${t.description}` : t.name)),
   );
-  // What the chosen template brings besides its files: its icon, its tags and the line of its top folders
+  // Its icon and tags start as the chosen template's, which shows them; a template change brings its own unless they
+  // were changed here. They go to the API (and the CLI line) only when they differ from the template's.
+  const chosen = () => usable.find((x) => x.name === template.value) ?? null;
+  const base = (t = chosen()) => ({ icon: t?.icon ?? null, tags: t?.tags ?? [] });
+  const icon = iconPicker("new", null, () => sync());
+  const tags = tagEditor("new", [], tagsInUse([...state.workspaces, ...state.archived]), () => sync());
+  const sameTags = (a: string[], b: string[]) => a.join(",") === b.join(",");
+  const differs = () => {
+    const b = base();
+    return { icon: icon.value() !== b.icon, tags: !sameTags(tags.list, b.tags) };
+  };
+  // Besides its files, icon and tags: the line of its top folders
   const brings = h("p", { class: "template-brings" });
   const showBrings = () => {
-    const t = usable.find((x) => x.name === template.value);
+    const t = chosen();
     clear(brings);
-    brings.hidden = !t || (!t.icon && !t.tags.length && !t.folders);
-    if (t)
-      append(brings, [
-        "Brings ",
-        t.icon ? [workspaceIcon(t.icon), h("code", {}, t.icon)] : null,
-        t.tags.map((x) => h("span", { class: "tag" }, x)),
-        t.folders ? `and a line for ${plural(t.folders, "top folder")}.` : "",
-      ]);
+    brings.hidden = !t?.folders;
+    if (t?.folders) brings.append(`${t.name} also brings a line for ${plural(t.folders, "top folder")}.`);
   };
   const cli = cliLine("fontego workspace create ID");
   const quote = (s: string) => `"${s.replace(/(["\\$`])/g, "\\$1")}"`;
@@ -375,6 +381,9 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
     if (category.value.trim()) parts.push(`--category ${quote(category.value.trim())}`);
     if (description.value.trim()) parts.push(`--description ${quote(description.value.trim())}`);
     if (template.value) parts.push(`--template ${template.value}`);
+    const d = differs();
+    if (d.icon) parts.push(`--icon ${icon.value() ?? "none"}`);
+    if (d.tags) parts.push(`--tags ${quote(tags.list.join(", "))}`);
     clear(cli);
     append(cli, ["In the terminal: ", h("code", {}, parts.join(" "))]);
   };
@@ -389,26 +398,44 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
   category.addEventListener("input", sync);
   category.addEventListener("change", sync);
   description.addEventListener("input", sync);
+  let was = base();
   template.addEventListener("change", () => {
+    const next = base();
+    if (icon.value() === was.icon) icon.set(next.icon);
+    if (sameTags(tags.list, was.tags)) tags.set(next.tags);
+    was = next;
     showBrings();
     sync();
   });
   showBrings();
   const submit = h("button", { class: "small-button primary-small pressable", type: "submit" }, "Create");
+  const failed = (content: string) => {
+    clear(notice);
+    notice.appendChild(h("div", { class: "notice fail", role: "status" }, content));
+  };
   const form = h(
     "form",
-    { class: "inline-form" },
-    h("label", { for: "new-name" }, "Name", name),
-    h("label", { for: "new-slug" }, "Id", slug),
-    h("label", { for: "new-cat" }, "Category", category, cats),
-    h("label", { for: "new-desc" }, "Description", description),
-    usable.length ? h("label", { for: "new-tpl" }, "Template", template) : null,
-    submit,
+    { class: "new-ws-form" },
+    h(
+      "div",
+      { class: "inline-form" },
+      h("label", { for: "new-name" }, "Name", name),
+      h("label", { for: "new-slug" }, "Id", slug),
+      h("label", { for: "new-cat" }, "Category", category, cats),
+      h("label", { for: "new-desc" }, "Description", description),
+      usable.length ? h("label", { for: "new-tpl" }, "Template", template) : null,
+    ),
+    icon.row,
+    tags.row,
+    h("div", { class: "new-ws-end" }, submit),
   );
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!tags.addTyped()) return;
+    if (tags.list.length > MAX_TAGS) return failed(`A workspace takes up to ${MAX_TAGS} tags, and these are ${tags.list.length}. Take some away.`);
     submit.disabled = true;
     const id = slug.value.trim();
+    const d = differs();
     try {
       const w = await api.admin.createWorkspace({
         slug: id,
@@ -416,16 +443,20 @@ function newWorkspaceForm(notice: HTMLElement): HTMLElement {
         ...(category.value.trim() ? { category: category.value.trim() } : {}),
         ...(description.value.trim() ? { description: description.value.trim() } : {}),
         ...(template.value ? { template: template.value } : {}),
+        ...(d.icon ? { icon: icon.value() } : {}),
+        ...(d.tags ? { tags: [...tags.list] } : {}),
       });
       newOpen = false;
       templates = null;
+      // Gone to another page meanwhile: it stays open, and the new workspace comes into the list and the sidebar
+      if (parseRoute(location.hash).name !== "home") return void (await catchUp());
       await refreshWorkspaces().catch(() => {});
       setNotice({ ok: true, content: `Workspace ${w.slug} created; you are its admin.` });
       go(hrefs.workspace(w.slug));
     } catch (err) {
       submit.disabled = false;
-      clear(notice);
-      notice.appendChild(h("div", { class: "notice fail", role: "status" }, withHint(err)));
+      if (parseRoute(location.hash).name !== "home") return setNotice({ ok: false, content: withHint(err) });
+      failed(withHint(err));
     }
   });
   sync();
@@ -595,12 +626,15 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
 
 // --- one workspace ---
 
+/**
+ * A workspace's files at the head the page knows, asked for at that commit, so the tree is that revision's whatever
+ * came in meanwhile (that change comes by itself) and the files read at it match. With no head it has no files yet.
+ */
 async function getTree(slug: string, head: string | null, signal: AbortSignal) {
   const cached = state.trees.get(slug);
   if (cached && cached.head === head) return cached.tree;
-  const t = await api.tree(slug, signal);
+  const tree = buildTree(head ? (await api.tree(slug, head, signal)).entries : []);
   signal.throwIfAborted();
-  const tree = buildTree(t.entries);
   state.trees.set(slug, { head, tree });
   return tree;
 }
@@ -617,6 +651,7 @@ const page: PageHost = {
     await render();
   },
   refreshWorkspaces: () => refreshWorkspaces(),
+  catchUp: () => catchUp(),
   renderSidebar: () => renderSidebar(parseRoute(location.hash)),
   errorPanel,
   getTree,
@@ -1070,6 +1105,8 @@ function renderDevice(code: string, signal: AbortSignal) {
 
 let shellReady = false;
 let navigation: AbortController | undefined;
+/** The workspace of the page drawn last, if it was one: moving inside it doesn't read the list again */
+let lastWorkspace: string | null = null;
 
 /** Every workspace this person sees; a server admin's list also has the archived ones, which are in nobody's list */
 async function allWorkspaces(): Promise<WorkspaceInfo[]> {
@@ -1114,17 +1151,24 @@ const pageFor = (signal: AbortSignal): Page => ({
   },
 });
 
+/** The reads of the list: how many set out, and the newest whose answer is the one shown */
+const listReads = { asked: 0, applied: 0 };
+
 /**
  * The workspaces this person sees, the categories and their own preferences, again: after a change, and in the
  * background on every page, so a change made elsewhere (another browser, the CLI) shows here too.
  */
 async function refreshWorkspaces(signal?: AbortSignal) {
+  // Of two reads at once, the one asked for last wins: one that set out before a change ends never undoes what a
+  // read made after it brought (a page's read in the background, and the one after an action)
+  const mine = ++listReads.asked;
   const [list, categories] = await Promise.all([
     api.workspaces(signal),
     api.categories(signal).catch(() => state.categories),
     refreshPrefs(signal).catch(() => {}),
   ]);
-  if (signal?.aborted) return;
+  if (signal?.aborted || mine < listReads.applied) return;
+  listReads.applied = mine;
   state.workspaces = list;
   state.categories = categories;
   if (shellReady) renderSidebar(parseRoute(location.hash));
@@ -1134,7 +1178,7 @@ async function refreshWorkspaces(signal?: AbortSignal) {
  * After a cut, coming back to a hidden tab, or a change in the workspaces this person sees: read the list again, and
  * tell the open page which workspaces have new commits and whether the list itself changed.
  */
-async function catchUp(people = false) {
+async function catchUp(resync = false) {
   if (!state.me) return;
   const before = state.workspaces;
   try {
@@ -1147,7 +1191,8 @@ async function catchUp(people = false) {
   const heads = new Set(state.workspaces.filter((w) => old.get(w.slug)?.head !== w.head).map((w) => w.slug));
   const list = before.length !== state.workspaces.length || state.workspaces.some((w) => !old.has(w.slug) || !sameDescription(old.get(w.slug)!, w));
   paintHere();
-  liveChanged({ workspaces: heads, commits: [], list, people });
+  // After a cut, nothing is replayed: the people, and the lines of the top folders, may have changed meanwhile
+  liveChanged({ workspaces: heads, commits: [], list, people: resync, ...(resync ? { folders: new Set(state.workspaces.map((w) => w.slug)) } : {}) });
 }
 
 const liveHooks: LiveHooks = {
@@ -1252,9 +1297,13 @@ async function render() {
       clear(appEl);
       return appEl.appendChild(errorPanel(e));
     }
-  } else {
+  } else if (route.name !== "workspace" || route.slug !== lastWorkspace) {
+    // In the background, in case something changed that no event told; moving from one file or tab of a workspace
+    // to another doesn't ask, since its page keeps itself up to date (live.ts) and the list would cost a call for
+    // every workspace this person sees on every click
     void refreshWorkspaces(signal).catch(() => {});
   }
+  lastWorkspace = route.name === "workspace" ? route.slug : null;
   if (!shellReady) {
     shell();
     shellReady = true;

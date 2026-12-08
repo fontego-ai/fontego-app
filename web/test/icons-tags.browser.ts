@@ -1,6 +1,7 @@
 // In a real browser: each workspace's icon (on its card, the pinned ones, its header and Jump to, and nothing where it
 // has none), its tags (on the card and in About), the home filtered by tags, changing both in Settings, a new
-// workspace from a template, and a change by someone else showing up by itself.
+// workspace with its own or from a template, a change by someone else showing up by itself, and a tag renamed or
+// taken away from every workspace in Admin.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright";
@@ -212,22 +213,116 @@ test("a change someone else makes to the tags shows on her cards by itself", asy
   }
 });
 
-test("a server admin starts a new workspace from a template, and sees what it brings before creating it", async () => {
+test("a server admin starts a new workspace from a template, which fills in its icon and tags, and sees what else it brings", async () => {
   const page = await browser.newPage();
   try {
     await signIn(page, server.adminToken);
     await page.goto(`${server.url}/#/?new=1`);
     await page.locator("#new-name").fill("Bakery");
+    expect(await page.locator(".new-ws .icon-pick input:checked").getAttribute("aria-label")).toBe("No icon");
     await page.locator("#new-tpl").selectOption("demo");
-    const brings = page.locator(".new-ws .template-brings");
-    expect(await brings.textContent()).toBe("Brings storeexamplebakeryand a line for 2 top folders.");
-    expect(await page.locator(".new-ws .cli-line").textContent()).toContain("--template demo");
+    expect(await page.locator(".new-ws .icon-pick input:checked").getAttribute("aria-label")).toBe("store");
+    expect(await newTags(page)).toEqual(["example", "bakery"]);
+    expect(await page.locator(".new-ws .template-brings").textContent()).toBe("demo also brings a line for 2 top folders.");
+    // What the template brings isn't repeated in the command
+    const cli = await page.locator(".new-ws .cli-line").textContent();
+    expect(cli).toContain("--template demo");
+    expect(cli).not.toContain("--icon");
+    expect(cli).not.toContain("--tags");
     await page.locator(".new-ws button", { hasText: "Create" }).click();
     await page.locator(".ws-title h1", { hasText: "Bakery" }).waitFor();
     expect(await pathOf(page, ".ws-title svg.head-icon")).toBe(await iconPath("store"));
     // The template's folder lines, on the folders' tiles
     await page.locator(".tile-card", { hasText: "clients" }).locator(".tile-desc", { hasText: "One folder per client" }).waitFor();
+    expect((await server.call(server.adminToken, "GET", "/v1/workspaces/bakery")).data.tags).toEqual(["example", "bakery"]);
   } finally {
     await page.close();
   }
 });
+
+test("New workspace takes an icon and tags of its own; what differs from the template's goes, as its command says", async () => {
+  const page = await browser.newPage();
+  try {
+    await signIn(page, server.adminToken);
+    await page.goto(`${server.url}/#/?new=1`);
+    await page.locator("#new-name").fill("Launch room");
+    await page.locator('.new-ws .icon-pick input[aria-label="rocket"]').check();
+    expect(await page.locator(".new-ws .icon-chosen").textContent()).toBe("rocket · launches, products, startups");
+    await page.locator("#new-tags").fill("Q4 planning,");
+    await page.locator("#new-tags").fill("launch");
+    await page.keyboard.press("Enter");
+    expect(await newTags(page)).toEqual(["q4-planning", "launch"]);
+    expect(await page.locator(".new-ws .cli-line").textContent()).toBe(`In the terminal: fontego workspace create launch-room --name "Launch room" --icon rocket --tags "q4-planning, launch"`);
+    // Changed here, they stay when a template is chosen, and the command says they win over its
+    await page.locator("#new-tpl").selectOption("demo");
+    expect(await page.locator(".new-ws .icon-pick input:checked").getAttribute("aria-label")).toBe("rocket");
+    expect(await newTags(page)).toEqual(["q4-planning", "launch"]);
+    expect(await page.locator(".new-ws .cli-line").textContent()).toContain("--template demo --icon rocket --tags");
+    // A tag typed and not added yet goes in on Create
+    await page.locator("#new-tags").fill("Spring");
+    await page.locator(".new-ws button", { hasText: "Create" }).click();
+    await page.locator(".ws-title h1", { hasText: "Launch room" }).waitFor();
+    const made = (await server.call(server.adminToken, "GET", "/v1/workspaces/launch-room")).data;
+    expect([made.icon, made.tags]).toEqual(["rocket", ["q4-planning", "launch", "spring"]]);
+
+    // Left as the template's, they follow the template chosen, back to none for Empty
+    await page.goto(`${server.url}/#/?new=1`);
+    await page.locator("#new-tpl").selectOption("demo");
+    expect(await newTags(page)).toEqual(["example", "bakery"]);
+    await page.locator("#new-tpl").selectOption("");
+    expect(await page.locator(".new-ws .icon-pick input:checked").getAttribute("aria-label")).toBe("No icon");
+    expect(await newTags(page)).toEqual([]);
+    // With the icon of the template taken away, the command says none
+    await page.locator("#new-tpl").selectOption("demo");
+    await page.locator('.new-ws .icon-pick input[aria-label="No icon"]').check();
+    expect(await page.locator(".new-ws .cli-line").textContent()).toContain("--template demo --icon none");
+  } finally {
+    await page.close();
+  }
+});
+
+test("Admin, Tags: every tag, archived workspaces too; renamed or taken away in all at once, and her cards follow", async () => {
+  await server.call(server.adminToken, "PUT", "/v1/workspaces/hidden/tags/supply");
+  const admin = await browser.newPage();
+  const page = await browser.newPage();
+  try {
+    await signIn(admin, server.adminToken);
+    await signIn(page);
+    await card(page, "BETA").locator(".tag", { hasText: "q4-planning" }).waitFor();
+    await admin.goto(`${server.url}/#/admin/tags`);
+    const row = (name: string) => admin.locator(".admin-table tbody tr", { has: admin.locator("a.tag", { hasText: new RegExp(`^${name}$`) }) });
+    const cells = async (name: string) => (await row(name).locator("td").allTextContents()).slice(0, 3);
+    expect(await cells("supply")).toEqual(["supply", "2", ""]);
+    expect(await admin.locator(".cli-line").allTextContents()).toEqual([
+      "In the terminal: fontego admin tags rename TAG NEW",
+      "In the terminal: fontego admin tags remove TAG",
+    ]);
+    expect(await row("supply").locator("a.tag").getAttribute("href")).toBe("#/?tag=supply");
+
+    // Renamed: in place, with how it will be kept
+    const q4 = (await cells("q4-planning"))[1];
+    await row("q4-planning").getByRole("button", { name: "Rename" }).click();
+    await admin.locator("#tag-name-q4-planning").fill("Next Quarter");
+    await admin.getByRole("button", { name: "Save" }).click();
+    await admin.locator(".notice.ok", { hasText: "q4-planning is now next-quarter in " }).waitFor();
+    expect((await cells("next-quarter"))[1]).toBe(q4);
+    expect(await row("q4-planning").count()).toBe(0);
+    // Her cards show it by themselves
+    await card(page, "BETA").locator(".tag", { hasText: "next-quarter" }).waitFor();
+
+    // Taken away: one click asks, the second does it
+    await row("supply").getByRole("button", { name: "Remove" }).click();
+    await row("supply").getByRole("button", { name: "Cancel" }).click();
+    await row("supply").getByRole("button", { name: "Remove" }).click();
+    await row("supply").getByRole("button", { name: "Remove from 2 workspaces" }).click();
+    await admin.locator(".notice.ok", { hasText: "supply taken away from beta, hidden." }).waitFor();
+    expect(await row("supply").count()).toBe(0);
+    expect((await server.call(server.adminToken, "GET", "/v1/workspaces/hidden")).data.tags).toEqual(["merger"]);
+  } finally {
+    await admin.close();
+    await page.close();
+  }
+});
+
+/** The tags in the New workspace form, without their × */
+const newTags = (page: Page) => page.locator(".new-ws .tag-edit .tag").evaluateAll((els) => els.map((e) => e.firstChild!.textContent));

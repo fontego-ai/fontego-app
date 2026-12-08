@@ -89,6 +89,11 @@ export interface LogOptions {
   /** Only commits that change this file or folder; each still brings all its files */
   path?: string;
   limit: number;
+  /**
+   * Leave out the first this many of the history `rev` and `path` name, newest first: a page further down a history
+   * that, from a fixed commit, never changes
+   */
+  skip?: number;
   /** Each commit's files, at most this many (the rest are counted in filesTotal) */
   files?: number;
 }

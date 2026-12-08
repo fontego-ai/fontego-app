@@ -82,8 +82,29 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
   close, rename, revoke or disconnect (`fontego account sessions close`, `account tokens revoke`, `account apps
   disconnect`, and the admin ones).
 
+### History, tags and folder lines
+
+- **A history a page at a time:** `GET /history` answers with `next`, a cursor that keeps the commit the first page
+  started from, so commits made meanwhile never move the pages already read; `fontego log --cursor` follows it, and a
+  file's history in the web app shows 30 changes and **Show older changes** for the rest (it stopped at 100).
+- **A tag renamed or taken away in every workspace at once,** archived ones too, for server admins: `fontego admin
+  tags`, `admin tags rename TAG NEW` and `admin tags remove TAG`, and Admin › Tags in the web app. Renaming to a tag a
+  workspace has leaves it once.
+- **New workspace in the web app offers the icon and the tags,** filled in from the template chosen; only what differs
+  from the template's is sent, as `--icon` and `--tags` in its command.
+- **The line of a top folder comes in live:** a `folders` event (`fontego events` prints it) when one is set or taken
+  away, and the open workspace's tiles take it where they are.
+
 ### Fixes
 
+- **A workspace page shows one revision:** its tree, its files, the README under the grid and its images are read at
+  the commit the page knows, so a change that comes in meanwhile never mixes two, and it shows next by itself.
+- **An image comes down once,** from its own address, not also as bytes to measure it.
+- **Moving from one file to another of the same workspace no longer reads the list of workspaces** (a call that grows
+  with every workspace someone sees); the page keeps itself up to date from the live events.
+- **An admin's change that ends after you went to another page** (a workspace created, renamed, archived or brought
+  back) updates the list and the sidebar there and leaves you where you are; a failure shows on the next page.
+- **On a phone, the home's filter has a row of its own,** so its hint reads whole.
 - `doctor` and the server's log, once the first admin has chosen a password, say that `admin` in `[init]` can go too,
   not only `FONTEGO_INIT_ADMIN`.
 
