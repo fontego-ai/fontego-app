@@ -58,8 +58,9 @@ To stay on one version, write it in the `.env`: `FONTEGO_VERSION=0.3.0`. To move
 release's `compose.yaml` over yours (your `.env` stays), or set `FONTEGO_VERSION` to it. What each version brings is in
 the [releases](https://github.com/fontego-ai/fontego-app/releases).
 
-Back up before changing versions ([Backups](/self-hosting/production/#backups)): a newer server may move the database
-forward, and an older one won't open it after that. It stops before writing anything and says so.
+Back up before changing versions ([Backups](/self-hosting/backups/)): a newer server may move the database forward,
+and an older one won't open it after that. It stops before writing anything and says so; going back is
+`fontego-server restore DIR --database` with the older version.
 
 ### Two on one machine
 
