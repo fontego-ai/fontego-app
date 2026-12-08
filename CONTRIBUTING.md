@@ -40,11 +40,15 @@ Every pull request runs the typecheck, the tests and the web app's tests on GitH
 ## The contributor agreement
 
 Before your first contribution is merged, you accept the Fontego Contributor License Agreement ([CLA.md](CLA.md)).
-Until there is a bot that asks for it, you do it by posting this comment on your first pull request, as you:
+A bot asks for it on your pull request: its check, `cla`, waits until everyone who wrote one of its commits has
+accepted it, and its comment says who still has to. You accept it by posting this comment on the pull request, as you:
 
 > I have read the Fontego Contributor License Agreement (CLA.md) and I accept it.
 
-A pull request isn't merged until its author has posted it. You only do it once.
+The bot records it (who, when, and on which pull request, on this repository's branch `cla-signatures`) and the check
+passes. You only do it once, and it counts in every Fontego repository. The bot knows who wrote a commit by its email,
+so that email must be one of your GitHub account's (Settings, Emails); if it isn't, the bot's comment says which
+commits.
 
 What it means for you:
 

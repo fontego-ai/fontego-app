@@ -37,8 +37,11 @@ Every way gives you the same single executable, which needs neither Bun nor Node
 it). There is one for Linux and macOS, on x64 and arm64, and for Windows on x64. The script puts it in `~/.local/bin`
 without asking for sudo, after checking it against the release's checksums (Homebrew and Scoop check them too);
 `FONTEGO_INSTALL_DIR` puts it elsewhere and `FONTEGO_VERSION` picks a version. The executables are also on the
-[releases page](https://github.com/fontego-ai/fontego-cli/releases), with their `SHA256SUMS`. On macOS, the one for
-Apple silicon is signed ad hoc and the Intel one isn't signed; neither is notarized. Check it works with
+[releases page](https://github.com/fontego-ai/fontego-cli/releases), with their `SHA256SUMS`; each was tried on its own
+system before its release, and GitHub attests where it was built: `gh attestation verify FILE --repo
+fontego-ai/fontego-cli`. On macOS, the one for Apple silicon is signed ad hoc and the Intel one isn't signed; neither
+is notarized, so macOS may refuse to open one downloaded with a browser, which marks it as downloaded: take the mark
+away with `xattr -d com.apple.quarantine fontego` (Homebrew, npm and the script don't put it). Check it works with
 `fontego version`. Update it the way you installed it: `brew upgrade fontego`, `scoop update fontego`,
 `npm i -g fontego`, or the script again. Homebrew and Scoop have each version minutes after its release.
 
