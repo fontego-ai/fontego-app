@@ -1,8 +1,11 @@
-// The storage contract. The gate is the only writer; adapters only keep and serve history.
+// The storage contract. The gate is the only writer; adapters only keep and serve history, and keep it in shape
+// (objects, pack: storage/upkeep.ts says when).
 // Adapters: "disk" (bare repos on the node's disk). Planned: "s3" (disk as cache + bucket as truth),
 // "forge" (an existing GitLab/Gitea/GitHub used as storage or mirror).
 
-import type { Commit, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+import type { Commit, PackMode, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
+
+export type { PackMode };
 
 export interface Entry {
   path: string;
@@ -48,6 +51,38 @@ export interface ImportedHistory {
   rewritten: boolean;
 }
 
+/**
+ * How a repository keeps its objects. Every write leaves its objects loose, one file each; packing puts them in pack
+ * files, compressed against each other (storage/upkeep.ts decides when).
+ */
+export interface ObjectStats {
+  loose: { objects: number; bytes: number };
+  /** Pack files: the packs, the objects they hold and their bytes */
+  packed: { packs: number; objects: number; bytes: number };
+  /** Packs a pack that was cut short left whole, which work as packs and take room until a full pack */
+  leftovers: number;
+  /** Files of a pack or an object cut short halfway, which nothing reads */
+  garbage: { files: number; bytes: number };
+}
+
+export type PackOutcome =
+  | { status: "packed"; mode: PackMode; before: ObjectStats; after: ObjectStats; seconds: number }
+  /** Another process is packing it (`fontego-server repack` beside the server, or the other way round) */
+  | { status: "busy"; holder: string }
+  /** Not enough free disk for the new packs, which are written before the old ones go */
+  | { status: "no_room"; need: number; free: number }
+  | { status: "missing" };
+
+/** The repository is being packed by another process, so it can't be removed now. */
+export class RepoBusyError extends Error {
+  constructor(
+    readonly workspace: string,
+    readonly holder: string,
+  ) {
+    super(`The repository of ${workspace} is being packed by another process (${holder}).`);
+  }
+}
+
 /** The newest commits from `rev`, maybe only those that change `path`. */
 export interface LogOptions {
   rev: string;
@@ -74,7 +109,10 @@ export interface WalkOptions {
 export interface RepoStore {
   readonly kind: string;
   create(ws: string): Promise<void>;
-  /** Deletes a workspace's repository for good, files and history */
+  /**
+   * Deletes a workspace's repository for good, files and history. A pack of it this process runs is stopped first;
+   * one another process runs is a RepoBusyError.
+   */
   remove(ws: string): Promise<void>;
   exists(ws: string): Promise<boolean>;
   head(ws: string): Promise<string | null>;
@@ -114,4 +152,28 @@ export interface RepoStore {
    * left out. Nothing it leaves out is stored.
    */
   importHistory(ws: string, source: HistorySource, keep: KeepFile): Promise<ImportedHistory>;
+  /** How the repository keeps its objects; null when there is no repository, or the adapter has none to keep */
+  objects(ws: string): Promise<ObjectStats | null>;
+  /**
+   * Packs the repository while it is written to: writes never wait for it, and nothing they write is lost. One pack of
+   * a repository at a time, across processes. A pack that `signal` stops throws.
+   */
+  pack(ws: string, mode: PackMode, opts?: { signal?: AbortSignal }): Promise<PackOutcome>;
+
+  // Backups (backup/): each repository as one file, and back.
+
+  /** Every workspace that has a repository here, by id */
+  list(): Promise<string[]>;
+  /** Every ref of a workspace's repository and the object it points at: what a backup must give back */
+  refs(ws: string): Promise<Record<string, string>>;
+  /** About how many bytes a workspace's repository takes where it is kept, to know if a backup has room */
+  size(ws: string): Promise<number>;
+  /**
+   * Writes every ref of a workspace's repository, with everything they reach, to one file (a Git bundle), streamed and
+   * never held in memory. Returns the refs the file holds, or null for a repository without any (no file is written).
+   * Writes go on meanwhile: the file has the refs as they were when it started.
+   */
+  bundle(ws: string, file: string): Promise<Record<string, string> | null>;
+  /** Makes a workspace's repository, which must not exist yet, from a file `bundle` wrote (null: an empty one). Its refs. */
+  fromBundle(ws: string, file: string | null): Promise<Record<string, string>>;
 }

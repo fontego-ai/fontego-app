@@ -1,6 +1,6 @@
 ---
 title: Production
-description: HTTPS, mail, backups and fontego-server doctor, before other people use your Fontego.
+description: HTTPS, mail, backups, the repositories on disk and fontego-server doctor, before other people use your Fontego.
 ---
 
 Before other people use your Fontego, run:
@@ -10,7 +10,7 @@ fontego-server doctor
 ```
 
 It checks, one by one, and says what to do about each: git, the data folder (and that nobody else can enter it), the
-database, the server admin, every workspace's repository, that the public URL answers as this server, its HTTPS certificate, that
+database, the server admin, every workspace's repository and whether it is packed, that the public URL answers as this server, its HTTPS certificate, that
 the SMTP server connects and accepts the sign-in, and how old the last backup is. `--mail-to EMAIL` also sends a test
 message. It exits with 1 when something fails, and with `--strict`, also when something needs attention.
 
@@ -43,31 +43,51 @@ pass on.
 
 ## Backups
 
-Backups are yours to run: copy the data folder (in Docker, the `/data` volume), which holds the database (`gate.db`:
-people, roles, workspaces and the logs) and every workspace's files and history (`repos/`). The server can keep
-running. Copy the database first, with SQLite's own backup so the copy is whole, and the repositories after it:
+Fontego doesn't back itself up: schedule `fontego-server backup`, which runs while the server does and writes the
+database and every workspace's files and history into a new folder, then take those folders off the machine.
 
 ```sh
-sqlite3 /data/gate.db ".backup '/backups/today/gate.db'"
-cp -a /data/repos /backups/today/repos
-touch /var/lib/fontego-backup/last-success
+docker compose exec -T server fontego-server backup /backups/$(date +%Y%m%d-%H%M%S) --stamp --keep 7
 ```
 
-Have your backup job touch a file when it succeeds and point `FONTEGO_BACKUP_STAMP` at it; `doctor` then
-warns when the last backup is older than `maxAgeHours` in `[backups]` (36 by default).
-
-### Restore
-
-Put `gate.db` and `repos/` back in an empty data folder (mode 700, owned by the server's user) and start the server:
-people, their tokens, roles and every workspace's history are as they were at the backup. `fontego-server doctor`
-then checks that every workspace has its repository.
+With `--stamp` and `FONTEGO_BACKUP_STAMP`, `doctor` warns when the last backup is older than `maxAgeHours` in
+`[backups]` (36 by default). Scheduling it, taking backups off the machine, restoring one and moving to another
+machine: [Backups](/self-hosting/backups/).
 
 ### Upgrades
 
 A new version brings the database up to date when it starts. An older version won't run on a database a newer one
-has upgraded: it stops and says so, without touching it. To go back to an older version, restore the backup taken
-before the upgrade. In Docker, a new version is a `docker compose pull` away:
-[Versions and updates](/self-hosting/install/#versions-and-updates).
+has upgraded: it stops and says so, without touching it. Take a backup before upgrading; to go back, put back its
+database with the older version (`fontego-server restore DIR --database`,
+[Only the database](/self-hosting/backups/#only-the-database)). In Docker, a new version is a `docker compose pull`
+away: [Versions and updates](/self-hosting/install/#versions-and-updates).
+
+## Repositories on disk
+
+Each workspace is a Git repository in `repos/`. Every write leaves what it brings as loose objects, one file each, and
+the server packs them by itself into pack files, compressed against each other, so a busy workspace never ends up as
+tens of thousands of small files:
+
+- **When:** a few minutes after a workspace is written to, and every workspace a minute after the server starts, it
+  counts what is loose. Past 1,000 objects or 128 MiB it packs them, and once a workspace has 16 packs, or a pack was
+  cut short (the server stopped halfway), it packs it whole again.
+- **How:** one repository at a time, in the background, with one thread and bounded memory, so a small server keeps
+  serving. Writes never wait for it, and `fontego-server repack` beside a running server waits for nothing either: a
+  repository is packed by one process at a time.
+- **What it never does:** drop anything. No history is rewritten, no reflog expires, and objects that nothing reaches
+  yet (a write still under way) stay. A pack writes its new packs before the old copies go, so it needs that room
+  free on the disk; without it, it doesn't start, and `doctor` says how much it needs.
+
+To see what each workspace takes on the disk and how its packing goes, or to pack now:
+
+```sh
+fontego admin storage
+fontego admin storage repack notes --full
+```
+
+On the server's machine, with the server running or stopped, `fontego-server repack` packs every workspace (or the
+ones named) and waits until it is done; `--full` packs each one whole again. `fontego-server doctor` names the
+repositories waiting to be packed.
 
 ## Facing the internet
 

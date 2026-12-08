@@ -3,13 +3,13 @@
 // certificate, mail that can't go out, backups that stopped), and needs attention when the server works but isn't
 // ready for other people yet (plain HTTP, no SMTP, no backups declared).
 //
-// Backups are the deployment's business, not the server's: doctor only knows they run because the backup job
-// touches a file when it succeeds ([backups] stamp in the config), and it checks how old that file is.
+// Backups are the deployment's to schedule: `fontego-server backup DIR --stamp` makes one and touches a file when it
+// succeeds ([backups] stamp in the config), and doctor only checks how old that file is.
 
 import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
 import { connect, type PeerCertificate } from "node:tls";
 import { join } from "node:path";
-import { betaTurnOn } from "@fontego/core";
+import { betaTurnOn, formatBytes } from "@fontego/core";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION, schemaVersion } from "../db/database.ts";
 import { ApiError } from "../errors.ts";
@@ -19,6 +19,8 @@ import { git } from "../git.ts";
 import { testMail } from "../mail/messages.ts";
 import { smtpTransport, type TransportFactory } from "../mail/transport.ts";
 import { buildContext } from "../server.ts";
+import { packRoom } from "../storage/git-disk.ts";
+import { packNeeded } from "../storage/upkeep.ts";
 import { firstRunWould, planFromConfig } from "./init.ts";
 import { readTemplates, TEMPLATE_MANIFEST } from "../workspaces/templates.ts";
 
@@ -44,6 +46,17 @@ export interface DoctorReport {
 }
 
 const GIB = 1024 ** 3;
+/** Backing up, scheduling it, taking it off the machine and restoring, step by step */
+const BACKUPS_GUIDE = "https://docs.fontego.ai/self-hosting/backups/";
+
+function freeBytesOf(dir: string): number | null {
+  try {
+    const fs = statfsSync(dir);
+    return fs.bavail * fs.bsize;
+  } catch {
+    return null;
+  }
+}
 
 function isLocalHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, "").toLowerCase();
@@ -234,6 +247,43 @@ export async function runDoctor(
       missing.length ? `${ctx.repos.kind}: no repository for ${missing.join(", ")}` : `${ctx.repos.kind}, ${count} workspace(s)`,
       missing.length ? "Restore those repositories from a backup, or delete the workspaces." : undefined,
     );
+    // Repositories: what they take, and whether each one is packed as the server keeps them (storage/upkeep.ts)
+    let total = 0;
+    let looseObjects = 0;
+    let counted = 0;
+    const unpacked: string[] = [];
+    let noRoom = false;
+    const diskFree = freeBytesOf(dir);
+    for (const w of ctx.workspaces.listAll()) {
+      const s = await ctx.repos.objects(w.slug);
+      if (!s) continue;
+      counted++;
+      total += s.loose.bytes + s.packed.bytes;
+      looseObjects += s.loose.objects;
+      const needs = packNeeded(s, "auto");
+      const said: string[] = [];
+      if (s.leftovers) said.push(`a pack cut short left ${s.leftovers} copy(ies) of a pack, counted twice`);
+      else if (needs === "full") said.push(`${s.packed.packs} packs`);
+      if (needs === "loose") said.push(`${s.loose.objects} loose objects (${formatBytes(s.loose.bytes)})`);
+      if (needs && diskFree !== null && diskFree < packRoom(s, needs)) {
+        said.push(`no room to pack it: it needs ${formatBytes(packRoom(s, needs))} free`);
+        noRoom = true;
+      }
+      if (said.length) unpacked.push(`${w.slug}: ${said.join(", ")}`);
+    }
+    add(
+      "repositories",
+      unpacked.length ? "warn" : "ok",
+      unpacked.length
+        ? `waiting to be packed: ${unpacked.join("; ")}`
+        : `${counted} repositor${counted === 1 ? "y" : "ies"}, ${formatBytes(total)} on disk, packed (${looseObjects} loose object(s) from recent writes)`,
+      unpacked.length
+        ? noRoom
+          ? `Free some room on the disk (${diskFree === null ? "?" : formatBytes(diskFree)} free): a pack writes its new packs before the old copies go. Then fontego-server repack.`
+          : "The server packs a repository a few minutes after it is written to, and every one a minute after it starts. To do it now: fontego-server repack, or fontego admin storage repack."
+        : undefined,
+    );
+
     // Creations that didn't finish: nobody sees them, and their id stays taken until they are redone or deleted.
     const unfinished = ctx.workspaces.unfinished();
     const interrupted = unfinished.filter((w) => !w.running);
@@ -406,19 +456,22 @@ export async function runDoctor(
 
     // Backups
     const b = config.backups;
+    const job = inContainer(config)
+      ? "docker compose exec -T server fontego-server backup /backups/$(date +%Y%m%d-%H%M%S) --stamp --keep 7"
+      : "fontego-server backup /var/backups/fontego/$(date +%Y%m%d-%H%M%S) --stamp --keep 7";
     if (!b) {
       add(
         "backups",
         "warn",
         "none declared: Fontego doesn't back itself up",
-        `Back up ${config.dataDir}: first gate.db, with sqlite3's .backup while the server runs, then repos/. Have the job touch a file when it succeeds: [backups] stamp = PATH in the config, or FONTEGO_BACKUP_STAMP.`,
+        `Schedule a backup (cron or a systemd timer): ${job}, and declare the file --stamp touches, FONTEGO_BACKUP_STAMP=PATH (or stamp in [backups]), so this check knows it runs. Then take the backups off this machine: ${BACKUPS_GUIDE}`,
       );
     } else if (!existsSync(b.stamp)) {
-      add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, "Run the backup job once, and check that it touches that file when it succeeds.");
+      add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, `Run the backup once (${job}), and schedule it: ${BACKUPS_GUIDE}`);
     } else {
       const hours = (Date.now() - statSync(b.stamp).mtimeMs) / 3_600_000;
       const ago = hours < 48 ? `${hours.toFixed(1)} h ago` : `${days(hours * 3_600_000)} days ago`;
-      if (hours > b.maxAgeHours) add("backups", "fail", `the last backup finished ${ago}, more than ${b.maxAgeHours} h`, "Check the backup job: it has stopped, or fails.");
+      if (hours > b.maxAgeHours) add("backups", "fail", `the last backup finished ${ago}, more than ${b.maxAgeHours} h`, `Check the backup job: it has stopped, or fails (run it by hand to see why: ${job}). ${BACKUPS_GUIDE}`);
       else add("backups", "ok", `the last backup finished ${ago}`);
     }
 

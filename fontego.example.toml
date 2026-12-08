@@ -32,10 +32,10 @@ blockSecrets = true                        # FONTEGO_BLOCK_SECRETS
 # privateNetworks = false                  # FONTEGO_IMPORT_PRIVATE_NETWORKS: let a Git import through the API reach
                                            #   private addresses (this machine, its networks, a VPN). Off: public only
 
-# Backups are the deployment's business. Have the backup job touch this file when it succeeds, and
-# fontego-server doctor says how old the last one is.
+# Backups are the deployment's to schedule: fontego-server backup DIR --stamp touches this file when one finishes,
+# and fontego-server doctor says how old the last one is.
 # [backups]
-# stamp = "/var/lib/fontego-backup/last-success"   # FONTEGO_BACKUP_STAMP
+# stamp = "/var/backups/fontego/last-ok"           # FONTEGO_BACKUP_STAMP
 # maxAgeHours = 36                                 # FONTEGO_BACKUP_MAX_AGE_HOURS
 
 # --- Settings an admin could change while it runs: set here, they are pinned and win ---

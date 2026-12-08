@@ -25,6 +25,7 @@ import { ANY_WORKSPACE } from "../http/args.ts";
 import { everyWorkspaceChanged, peopleChanged, workspacesChanged } from "../live/live.ts";
 import { appArg, appColumns } from "../oauth/operations.ts";
 import { sessionArg, sessionColumns } from "../sessions/operations.ts";
+import { RepoBusyError } from "../storage/types.ts";
 import { workspaceInfo, workspaceInfos, type WorkspaceRow } from "../workspaces/workspaces.ts";
 
 const USER_FLAG = { name: "user", type: "string", to: "query.user", value: "EMAIL", description: "Only this person's (their email or id)" } as const;
@@ -409,7 +410,13 @@ export const adminOperations = [
       // After any write still in flight; the repository goes first, so a failure leaves the workspace archived (or the
       // creation interrupted), to try again, rather than a name taken by a folder nobody can reach.
       await ctx.queue.run(row.slug, async () => {
-        await ctx.repos.remove(row.slug);
+        try {
+          await ctx.repos.remove(row.slug);
+        } catch (e) {
+          // Another process packs it (fontego-server repack); one this server runs stops by itself
+          if (e instanceof RepoBusyError) throw new ApiError(409, "repository_busy", e.message, "Wait for that pack to end (minutes, for a large repository) and delete it again.");
+          throw e;
+        }
         if (row.creating) {
           ctx.audit.forgetCreation(row.slug, row.created_at);
           ctx.workspaces.release(row);

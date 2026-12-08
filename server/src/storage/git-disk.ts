@@ -1,12 +1,13 @@
 // Storage adapter "disk": one bare Git repository per workspace under <dataDir>/repos/<slug>.git.
 
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Commit, CommitFile, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 import { git, GitError, gitStream, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
 import {
+  RepoBusyError,
   StaleHeadError,
   type CommitInput,
   type Entry,
@@ -14,12 +15,134 @@ import {
   type ImportedHistory,
   type KeepFile,
   type LogOptions,
+  type ObjectStats,
+  type PackMode,
+  type PackOutcome,
   type RepoStore,
   type WalkOptions,
 } from "./types.ts";
 
 const MAIN = "refs/heads/main";
 const COMMITTER = { name: "fontego-server", email: "server@fontego.invalid" };
+
+/**
+ * What a pack may take, so a small server keeps serving while it runs: one thread, a delta window of 128 MiB and a
+ * cache of 64 MiB (unbounded by default, per thread, one thread per CPU), and files over 64 MiB stored whole, never
+ * compared with others. Every repack goes with them, the import's too.
+ */
+export const PACK_LIMITS = ["-c", "pack.threads=1", "-c", "pack.windowMemory=128m", "-c", "pack.deltaCacheSize=64m", "-c", "core.bigFileThreshold=64m"];
+
+/** The lock of a pack, in the repository: one pack at a time, across processes */
+const PACK_LOCK = "fontego-pack.lock";
+/** Its holder touches it this often, and a lock left untouched this long is stale: a pid says nothing once a container starts again */
+const LOCK_BEAT_MS = 30_000;
+export const LOCK_STALE_MS = 120_000;
+/** A temporary file of git's this old belongs to nothing running any more: a pack or an object cut short */
+export const LEFTOVER_MS = 3_600_000;
+const MIB = 1024 * 1024;
+
+/** The room a pack needs: the new packs are written before the old ones and the loose copies go. */
+export function packRoom(stats: ObjectStats, mode: PackMode): number {
+  const bytes = stats.loose.bytes + (mode === "full" ? stats.packed.bytes : 0);
+  return Math.ceil(bytes * 1.1) + 64 * MIB;
+}
+
+async function freeBytesOf(dir: string): Promise<number | null> {
+  try {
+    const fs = await statfs(dir);
+    return fs.bavail * fs.bsize;
+  } catch {
+    return null;
+  }
+}
+
+/** Who holds a lock that still beats, or null: none, or a stale one. */
+async function lockHolder(path: string): Promise<string | null> {
+  try {
+    const st = await stat(path);
+    if (Date.now() - st.mtimeMs > LOCK_STALE_MS) return null;
+    const [pid, host] = (await readFile(path, "utf8")).trim().split(" ");
+    return pid ? `pid ${pid}${host ? ` on ${host}` : ""}` : "another process";
+  } catch {
+    return null;
+  }
+}
+
+/** Takes the lock of a pack, beating while it is held; or says who holds it. A stale lock is taken over. */
+async function takeLock(path: string): Promise<{ release(): Promise<void> } | { holder: string }> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const file = await open(path, "wx", 0o600);
+      try {
+        await file.writeFile(`${process.pid} ${hostname()}\n`);
+      } finally {
+        await file.close();
+      }
+      const beat = setInterval(() => void utimes(path, new Date(), new Date()).catch(() => {}), LOCK_BEAT_MS);
+      beat.unref?.();
+      return {
+        async release() {
+          clearInterval(beat);
+          await rm(path, { force: true });
+        },
+      };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const holder = await lockHolder(path);
+      if (holder) return { holder };
+      await rm(path, { force: true });
+    }
+  }
+  return { holder: "another process" };
+}
+
+/** Files in a folder whose name starts so and that nothing has touched for LEFTOVER_MS, by name. */
+async function oldFiles(dir: string, test: (name: string) => boolean): Promise<Array<{ name: string; bytes: number }>> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const out: Array<{ name: string; bytes: number }> = [];
+  for (const name of names.filter(test)) {
+    try {
+      const st = await stat(join(dir, name));
+      if (st.isFile() && Date.now() - st.mtimeMs > LEFTOVER_MS) out.push({ name, bytes: st.size });
+    } catch {}
+  }
+  return out;
+}
+
+/** The whole packs a repack cut short left under their temporary name (".tmp-<pid>-pack-<hash>.pack"), which git reads as packs. */
+const leftoverPacks = (packDir: string) => oldFiles(packDir, (n) => n.startsWith(".tmp-") && n.endsWith(".pack"));
+
+/**
+ * Removes what git left halfway and nothing reads: a pack being written ("tmp_pack_..." and its index), an object
+ * being written ("tmp_obj_..."). Only old ones: a write or a pack running now has its own, fresh.
+ */
+async function sweepHalfWritten(gitDir: string): Promise<void> {
+  const objects = join(gitDir, "objects");
+  const dirs = [join(objects, "pack"), objects];
+  for (const name of await readdir(objects).catch(() => [] as string[])) if (/^[0-9a-f]{2}$/.test(name)) dirs.push(join(objects, name));
+  for (const dir of dirs) {
+    for (const f of await oldFiles(dir, (n) => n.startsWith("tmp_"))) await rm(join(dir, f.name), { force: true });
+  }
+}
+
+/**
+ * After a full pack, the leftover packs of a repack cut short that are still there: git keeps one whose name (its
+ * contents' hash) is that of a pack it just wrote, as the same pack. Those, and only those, go.
+ */
+async function dropLeftoverTwins(packDir: string): Promise<void> {
+  const names = await readdir(packDir).catch(() => [] as string[]);
+  for (const name of names) {
+    const twin = /^\.tmp-\d+-pack-([0-9a-f]{40,64})\.pack$/.exec(name);
+    if (!twin || !names.includes(`pack-${twin[1]}.pack`)) continue;
+    const base = name.slice(0, -".pack".length);
+    for (const other of names) if (other.startsWith(`${base}.`)) await rm(join(packDir, other), { force: true });
+  }
+}
 
 function parseLsTree(text: string): Entry[] {
   // "<mode> <type> <hash> <size>\t<path>" per NUL-terminated record (-l gives the size, "-" for trees)
@@ -207,10 +330,25 @@ export function around(text: string, query: string): string {
   return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
 }
 
+export interface DiskStoreOptions {
+  /** The free bytes of the disk that holds a folder, null when it can't be read (tests give theirs) */
+  freeBytes?: (dir: string) => Promise<number | null>;
+}
+
 export class GitDiskStore implements RepoStore {
   readonly kind = "disk";
+  /** The packs this process runs, to stop one when its repository goes */
+  private readonly packing = new Map<string, { stop: AbortController; done: Promise<unknown> }>();
+  /** Repositories being removed: no pack starts on them */
+  private readonly removing = new Set<string>();
+  private readonly freeBytes: (dir: string) => Promise<number | null>;
 
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    opts: DiskStoreOptions = {},
+  ) {
+    this.freeBytes = opts.freeBytes ?? freeBytesOf;
+  }
 
   private dir(ws: string): string {
     return join(this.root, `${ws}.git`);
@@ -224,7 +362,20 @@ export class GitDiskStore implements RepoStore {
   }
 
   async remove(ws: string): Promise<void> {
-    await rm(this.dir(ws), { recursive: true, force: true });
+    this.removing.add(ws);
+    try {
+      // A pack of it here stops, its git processes and all; one in another process would go on writing into it
+      const running = this.packing.get(ws);
+      if (running) {
+        running.stop.abort();
+        await running.done.catch(() => {});
+      }
+      const holder = await lockHolder(join(this.dir(ws), PACK_LOCK));
+      if (holder) throw new RepoBusyError(ws, holder);
+      await rm(this.dir(ws), { recursive: true, force: true });
+    } finally {
+      this.removing.delete(ws);
+    }
   }
 
   async exists(ws: string): Promise<boolean> {
@@ -436,12 +587,74 @@ export class GitDiskStore implements RepoStore {
       await writeFile(alternates, `${join(source.gitDir, "objects")}\n`);
       try {
         await git(["fast-import", "--quiet", "--done"], { gitDir, input: out });
-        await git(["repack", "-a", "-d", "-q"], { gitDir });
+        await git([...PACK_LIMITS, "repack", "-a", "-d", "-q"], { gitDir });
       } finally {
         await rm(alternates, { force: true });
       }
     }
     return { head: await this.head(ws), commits, rewritten: dropped > 0 };
+  }
+
+  async objects(ws: string): Promise<ObjectStats | null> {
+    if (!(await this.exists(ws))) return null;
+    const gitDir = this.dir(ws);
+    // "count: 12", "size: 48" (KiB on disk), "in-pack", "packs", "size-pack", "garbage", "size-garbage"
+    const v: Record<string, number> = {};
+    for (const line of (await gitText(["count-objects", "-v"], { gitDir })).split("\n")) {
+      const [k, n] = line.split(": ");
+      if (k && n !== undefined) v[k] = Number(n) || 0;
+    }
+    const kib = (k: string) => (v[k] ?? 0) * 1024;
+    return {
+      loose: { objects: v.count ?? 0, bytes: kib("size") },
+      packed: { packs: v.packs ?? 0, objects: v["in-pack"] ?? 0, bytes: kib("size-pack") },
+      leftovers: (await leftoverPacks(join(gitDir, "objects", "pack"))).length,
+      garbage: { files: v.garbage ?? 0, bytes: kib("size-garbage") },
+    };
+  }
+
+  /**
+   * `git repack -d`, alone ("loose": the loose objects a ref or a reflog reaches, into a new pack) or with `--cruft`
+   * ("full": what they reach into one pack, the rest into another), never with an expiry: nothing is dropped, so a
+   * write in flight, whose objects nothing reaches yet, never loses one. Refs only move forward here, so what a ref
+   * reached stays reached, and git takes a loose copy away only once it is in a pack. Writes don't wait: no lock
+   * of theirs is taken. Before it, what git left halfway an hour ago or more goes; after a full one, the packs a repack
+   * cut short left as copies of the new one. `-n`: no update-server-info, nothing serves Git's dumb HTTP.
+   */
+  async pack(ws: string, mode: PackMode, opts: { signal?: AbortSignal } = {}): Promise<PackOutcome> {
+    if (this.removing.has(ws)) return { status: "missing" };
+    if (this.packing.has(ws)) return { status: "busy", holder: `this process (pid ${process.pid})` };
+    // Known before anything is awaited, so a second pack here, or a removal, sees it at once
+    const stop = new AbortController();
+    const job = this.packLocked(ws, mode, opts.signal ? AbortSignal.any([opts.signal, stop.signal]) : stop.signal);
+    this.packing.set(ws, { stop, done: job });
+    try {
+      return await job;
+    } finally {
+      this.packing.delete(ws);
+    }
+  }
+
+  private async packLocked(ws: string, mode: PackMode, signal: AbortSignal): Promise<PackOutcome> {
+    if (!(await this.exists(ws))) return { status: "missing" };
+    const gitDir = this.dir(ws);
+    const lock = await takeLock(join(gitDir, PACK_LOCK));
+    if ("holder" in lock) return { status: "busy", holder: lock.holder };
+    try {
+      const started = performance.now();
+      await sweepHalfWritten(gitDir);
+      const before = await this.objects(ws);
+      if (!before) return { status: "missing" };
+      const need = packRoom(before, mode);
+      const free = await this.freeBytes(gitDir);
+      if (free !== null && free < need) return { status: "no_room", need, free };
+      await git([...PACK_LIMITS, "repack", "-d", "-n", "-q", ...(mode === "full" ? ["--cruft"] : [])], { gitDir, signal });
+      if (mode === "full") await dropLeftoverTwins(join(gitDir, "objects", "pack"));
+      const after = (await this.objects(ws)) ?? before;
+      return { status: "packed", mode, before, after, seconds: Math.round((performance.now() - started) / 100) / 10 };
+    } finally {
+      await lock.release();
+    }
   }
 
   async commit(ws: string, input: CommitInput): Promise<string | null> {
@@ -493,4 +706,83 @@ export class GitDiskStore implements RepoStore {
       await rm(index, { force: true });
     }
   }
+
+  async list(): Promise<string[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    const slugs = names.filter((n) => n.endsWith(".git")).map((n) => n.slice(0, -4));
+    const there = await Promise.all(slugs.map((s) => this.exists(s)));
+    return slugs.filter((_, i) => there[i]).sort();
+  }
+
+  async refs(ws: string): Promise<Record<string, string>> {
+    const out = await gitText(["for-each-ref", "--format=%(objectname) %(refname)"], { gitDir: this.dir(ws) });
+    return parseRefs(out);
+  }
+
+  async size(ws: string): Promise<number> {
+    let bytes = 0;
+    const walk = async (dir: string): Promise<void> => {
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) await walk(p);
+        else if (e.isFile()) bytes += (await lstat(p).catch(() => null))?.size ?? 0; // an object packed meanwhile
+      }
+    };
+    await walk(this.dir(ws));
+    return bytes;
+  }
+
+  async bundle(ws: string, file: string): Promise<Record<string, string> | null> {
+    const gitDir = this.dir(ws);
+    // Refs only ever come, never go: a repository with none now may have some when the bundle starts, never the reverse
+    if (!Object.keys(await this.refs(ws)).length) return null;
+    await git(["bundle", "create", "--quiet", file, "--all"], { gitDir, env: BUNDLE_CONFIG });
+    // What went in, which may be newer than what was listed above. HEAD is a name for main, not a ref of its own.
+    const refs = parseRefs(await gitText(["bundle", "list-heads", file], { gitDir }));
+    delete refs.HEAD;
+    return refs;
+  }
+
+  async fromBundle(ws: string, file: string | null): Promise<Record<string, string>> {
+    if (await this.exists(ws)) throw new Error(`${ws} already has a repository; a backup only goes into an empty place.`);
+    await this.create(ws);
+    if (file) await git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, "+refs/*:refs/*"], { gitDir: this.dir(ws), env: UNBUNDLE_CONFIG });
+    return this.refs(ws);
+  }
 }
+
+/** "<hash> <ref>" lines, as for-each-ref and bundle list-heads give them. */
+function parseRefs(text: string): Record<string, string> {
+  const refs: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(" ");
+    if (at > 0) refs[line.slice(at + 1)] = line.slice(0, at);
+  }
+  return refs;
+}
+
+/** Git config for one command, without touching the repository's own (git 2.31 on). */
+function gitConfig(pairs: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(Object.keys(pairs).length) };
+  Object.entries(pairs).forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = k;
+    env[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
+  return env;
+}
+
+/**
+ * A bundle runs while the server does, in its memory and CPU (in a container, its limits): it never searches for
+ * deltas (window 0) and uses one thread. Objects already packed go in as they are, deltas included; loose ones go in
+ * whole, each compressed on its own, one at a time. Packing them better is the repository's upkeep, not the backup's.
+ */
+const BUNDLE_CONFIG = gitConfig({ "pack.window": "0", "pack.threads": "1" });
+
+/** A restored repository is one pack, as the bundle brought it, with nothing started after the fetch. */
+const UNBUNDLE_CONFIG = gitConfig({ "fetch.unpackLimit": "1", "gc.auto": "0", "maintenance.auto": "false" });

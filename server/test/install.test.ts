@@ -110,6 +110,7 @@ describe("fontego-server doctor", () => {
         database: "ok",
         admin: "warn", // no password yet
         storage: "ok",
+        repositories: "ok",
         templates: "ok",
         "public URL": "warn", // answers, but only on this machine
         HTTPS: "warn",
@@ -118,10 +119,17 @@ describe("fontego-server doctor", () => {
         listen: "ok",
       });
 
+      // What to run, and the guide to schedule it and take it off the machine
+      const undeclared = (await runDoctor(config)).checks.find((c) => c.check === "backups")!;
+      expect(undeclared.hint).toContain("fontego-server backup ");
+      expect(undeclared.hint).toContain("--stamp");
+      expect(undeclared.hint).toContain("https://docs.fontego.ai/self-hosting/backups/");
+
       const stamp = join(s.dir, "last-backup");
       const withBackups = { ...config, backups: { stamp, maxAgeHours: 36 } };
       const backups = async () => (await runDoctor(withBackups)).checks.find((c) => c.check === "backups")!;
       expect((await backups()).status).toBe("fail"); // declared, never ran
+      expect((await backups()).hint).toContain("https://docs.fontego.ai/self-hosting/backups/");
       writeFileSync(stamp, "");
       expect((await backups()).status).toBe("ok");
       const old = new Date(Date.now() - 48 * 3_600_000);

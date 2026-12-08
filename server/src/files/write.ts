@@ -113,6 +113,7 @@ export async function writeChanges(
     }
     // The commit goes into the activity before anyone hears of it, so whoever gets the event finds it there
     await indexHistory(ctx, slug);
+    ctx.upkeep.wrote(slug);
     notifyLive(() => ctx.live.bus.publish({
       type: "commit",
       workspace: slug,
@@ -146,6 +147,7 @@ export async function recordCommit(
 ) {
   ctx.audit.recordChange({ workspace: slug, commit, parent, userId: who.user.id, by: who.by, agent: who.agent, client: who.client, paths: changes });
   await indexHistory(ctx, slug);
+  ctx.upkeep.wrote(slug);
 }
 
 /**

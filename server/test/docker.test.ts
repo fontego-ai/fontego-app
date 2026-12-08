@@ -8,9 +8,11 @@ import { join } from "node:path";
 
 type Compose = {
   name?: string;
+  volumes?: Record<string, unknown>;
   services: {
     server: {
       image?: string;
+      volumes?: string[];
       build?: { context: string; additional_contexts?: Record<string, string> };
       ports?: string[];
       environment?: Record<string, string>;
@@ -38,6 +40,11 @@ describe("compose.yaml", () => {
   test("tells the server where it publishes its port, the same value it publishes it with (doctor compares them)", () => {
     expect(server.ports).toEqual(["${FONTEGO_BIND:-127.0.0.1:8740}:${FONTEGO_PORT:-8740}"]);
     expect(server.environment?.FONTEGO_BIND).toBe("${FONTEGO_BIND:-127.0.0.1:8740}");
+  });
+
+  test("keeps backups apart from the data, at /backups: a volume of its own, or the folder FONTEGO_BACKUPS names", () => {
+    expect(server.volumes).toEqual(["data:/data", "${FONTEGO_BACKUPS:-backups}:/backups"]);
+    expect(Object.keys(compose.volumes ?? {}).sort()).toEqual(["backups", "data"]);
   });
 
   test("passes the first run's admin and workspace through, empty when unset, so `up` alone sets a server up", () => {
