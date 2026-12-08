@@ -46,9 +46,9 @@ test("Your account › Tokens: made in place, the secret once at the top, listed
     const section = tokensOf(page);
     await section.getByText("No tokens yet.").waitFor();
     const command = section.locator(".cli-line code").first();
-    await expect(command.innerText()).resolves.toBe("fontego account tokens create NAME --workspaces WS --days 90");
+    expect(await command.innerText()).toBe("fontego account tokens create NAME --workspaces WS --days 90");
     // Only the workspaces she is a member of to choose from
-    await expect(section.locator("input[name=ws]").evaluateAll((els) => els.map((e) => (e as unknown as { value: string }).value))).resolves.toEqual(["other", "team"]);
+    expect(await section.locator("input[name=ws]").evaluateAll((els) => els.map((e) => (e as unknown as { value: string }).value))).toEqual(["other", "team"]);
 
     // Nothing is sent until it says which workspaces it reaches
     await page.locator("#tok-name").fill("Website deploy");
@@ -60,7 +60,7 @@ test("Your account › Tokens: made in place, the secret once at the top, listed
     await section.getByLabel("Team").check();
     await section.getByLabel("Read and write").check();
     await page.locator("#tok-days").selectOption("30");
-    await expect(command.innerText()).resolves.toBe('fontego account tokens create "Website deploy" --workspaces team --write --days 30');
+    expect(await command.innerText()).toBe('fontego account tokens create "Website deploy" --workspaces team --write --days 30');
     await section.getByRole("button", { name: "Create token" }).click();
 
     const notice = page.locator(".notice.ok");
@@ -69,15 +69,15 @@ test("Your account › Tokens: made in place, the secret once at the top, listed
     expect(secret).toStartWith("fontego_pat_");
     expect((await server.call(secret, "GET", "/v1/workspaces")).data.workspaces.map((w: any) => w.slug)).toEqual(["team"]);
     const row = section.locator("tbody tr", { hasText: "Website deploy" });
-    await expect(row.innerText()).resolves.toContain(`${secret.slice(0, 18)}…`);
-    await expect(row.innerText()).resolves.toContain("Read and write");
-    await expect(row.innerText()).resolves.toContain("in 30 days");
-    await expect(row.innerText()).resolves.toContain("never");
+    expect(await row.innerText()).toContain(`${secret.slice(0, 18)}…`);
+    expect(await row.innerText()).toContain("Read and write");
+    expect(await row.innerText()).toContain("in 30 days");
+    expect(await row.innerText()).toContain("never");
 
     // Once: drawn again, the page doesn't have it
     await page.reload();
     await tokensOf(page).locator("tbody tr", { hasText: "Website deploy" }).waitFor();
-    await expect(page.locator("main").innerText()).resolves.not.toContain(secret);
+    expect(await page.locator("main").innerText()).not.toContain(secret);
 
     await tokensOf(page).locator("tbody tr", { hasText: "Website deploy" }).getByRole("button", { name: "Revoke" }).click();
     await page.getByText("Revoked the token “Website deploy”: it no longer works.").waitFor();
@@ -102,9 +102,9 @@ test("a token that can't be made says why in the form, and keeps what was filled
     await section.getByLabel("Team").check();
     await section.getByRole("button", { name: "Create token" }).click();
     await section.locator(".form-error").getByText("You have 50 tokens that still work").waitFor();
-    await expect(page.locator("#tok-name").inputValue()).resolves.toBe("One too many");
-    await expect(section.getByLabel("Team").isChecked()).resolves.toBe(true);
-    await expect(section.getByRole("button", { name: "Create token" }).isEnabled()).resolves.toBe(true);
+    expect(await page.locator("#tok-name").inputValue()).toBe("One too many");
+    expect(await section.getByLabel("Team").isChecked()).toBe(true);
+    expect(await section.getByRole("button", { name: "Create token" }).isEnabled()).toBe(true);
   } finally {
     await page.close();
   }
@@ -122,8 +122,8 @@ test("Admin › Sessions and tokens: everyone's, with whose, what each reaches, 
     await bos.waitFor();
     const text = await bos.innerText();
     for (const part of ["bo@example.org", "Made by Admin, a server admin", "team", "Read only", "in 3 days", "Ends soon"]) expect(text).toContain(part);
-    await expect(section.locator("tbody tr", { hasText: "Nightly backup" }).innerText()).resolves.toContain("All");
-    await expect(page.locator("main").innerText()).resolves.not.toContain("don't expire");
+    expect(await section.locator("tbody tr", { hasText: "Nightly backup" }).innerText()).toContain("All");
+    expect(await page.locator("main").innerText()).not.toContain("don't expire");
     await bos.getByRole("button", { name: "Revoke" }).click();
     await page.getByText("Revoked the token “Bo's sync” of bo@example.org: it no longer works.").waitFor();
     expect((await server.call(made.data.token, "GET", "/v1/me")).status).toBe(401);
@@ -137,7 +137,7 @@ test("the sign-in page takes an email and a password, never a token", async () =
   try {
     await page.goto(`${server.url}/#/login`);
     await page.getByRole("heading", { level: 1, name: "Sign in" }).waitFor();
-    await expect(page.locator("main, body").first().innerText()).resolves.not.toContain("token");
+    expect(await page.locator("main, body").first().innerText()).not.toContain("token");
     await page.getByText("fontego open").waitFor();
   } finally {
     await page.close();

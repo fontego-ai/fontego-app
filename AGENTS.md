@@ -93,6 +93,11 @@ PUBLISHED=1 scripts/try-docker.sh   # the same with the published image, as an i
 scripts/check-image.sh fontego-server:check fontego:check   # a built image, as the release checks it
 ```
 
+The browser tests read the page with `expect(await page.….innerText()).toBe(…)`, never
+`await expect(promise).resolves`: in Bun 1.4.5 that waits up to a second for each `setImmediate` its promise goes
+through (oven-sh/bun#45020), and Playwright passes every message through one, so those tests took up to five times as
+long, and some ran out of time.
+
 **Releasing the server** (`.github/workflows/image.yml`): a tag `vX.Y.Z` on `fontego-ai/fontego-app`, the version in
 `server/package.json` and `web/package.json`, builds the image and publishes the same digest as
 `ghcr.io/fontego-ai/fontego-server` (the one the docs give) and `docker.io/fontego/fontego-server`, tagged `X.Y.Z`, and

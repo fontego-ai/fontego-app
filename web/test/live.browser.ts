@@ -341,7 +341,7 @@ test("People open: an account added, renamed or removed elsewhere comes and goes
     expect(added.status).toBe(201);
     await rows.filter({ hasText: "gus@example.org" }).waitFor();
     expect(await rows.count()).toBe(before + 1);
-    await expect(page.locator("#people-filter").inputValue()).resolves.toBe("example.org");
+    expect(await page.locator("#people-filter").inputValue()).toBe("example.org");
     await server.call(server.adminToken, "PATCH", `/v1/admin/users/${added.data.id}`, { name: "Gus Pérez" });
     await rows.filter({ hasText: "Gus Pérez" }).waitFor();
     await server.call(server.adminToken, "DELETE", `/v1/admin/users/${added.data.id}`, { confirm: true });
@@ -362,7 +362,7 @@ test("a person's page open: their account changed elsewhere shows, unless someth
     await page.locator("#edit-email").fill("bea.gil@example.org");
     await server.call(bea.token, "PATCH", "/v1/me", { name: "Bea" });
     await Bun.sleep(500);
-    await expect(page.locator("#edit-email").inputValue()).resolves.toBe("bea.gil@example.org");
+    expect(await page.locator("#edit-email").inputValue()).toBe("bea.gil@example.org");
     expect(await page.getByRole("heading", { level: 1, name: "Bea Marín Gil" }).count()).toBe(1);
   } finally {
     await server.call(bea.token, "PATCH", "/v1/me", { name: "Bea Marín" });

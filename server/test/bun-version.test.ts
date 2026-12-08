@@ -50,3 +50,15 @@ describe("the repository's Bun", () => {
     }
   });
 });
+
+describe("what that Bun asks of the tests", () => {
+  // Bun 1.4.5's expect(promise).resolves waits up to a second for each setImmediate its promise goes through
+  // (oven-sh/bun#45020), and Playwright passes every message through one: the browser tests read with expect(await …)
+  test("the browser tests never wait with expect(…).resolves or .rejects", () => {
+    const dir = join(ROOT, "web/test");
+    const found = readdirSync(dir)
+      .filter((f) => f.endsWith(".browser.ts"))
+      .flatMap((f) => read(`web/test/${f}`).split("\n").flatMap((line, i) => (/\.(resolves|rejects)\b/.test(line) ? [`web/test/${f}:${i + 1}`] : [])));
+    expect(found).toEqual([]);
+  });
+});
