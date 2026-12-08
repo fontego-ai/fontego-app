@@ -64,10 +64,12 @@ test("its images of the same workspace show, loaded with the session; nothing el
     await page.goto(`${server.url}/#/w/team/f/guide/LEEME.md`);
     await page.getByRole("heading", { name: "The guide" }).waitFor();
     const images = page.locator(".md img.md-image");
+    // At the revision the page shows, as the file around them
+    const at = `?rev=${(await server.call(ana.token, "GET", "/v1/workspaces/team")).data.head}`;
     expect(await images.evaluateAll((all) => all.map((i) => [i.getAttribute("alt"), i.getAttribute("src")]))).toEqual([
-      ["Sign in", "/v1/workspaces/team/files/guide/capturas/1.png"],
-      ["The list", "/v1/workspaces/team/files/guide/capturas/2.png"],
-      ["Bigger", "/v1/workspaces/team/files/guide/capturas/1.png"],
+      ["Sign in", `/v1/workspaces/team/files/guide/capturas/1.png${at}`],
+      ["The list", `/v1/workspaces/team/files/guide/capturas/2.png${at}`],
+      ["Bigger", `/v1/workspaces/team/files/guide/capturas/1.png${at}`],
     ]);
     // Each one loaded: the browser had its bytes, through the cookie, under the page's CSP
     await page.waitForFunction(() => Array.from((globalThis as unknown as Doc).document.querySelectorAll(".md img.md-image")).every((i) => i.complete && i.naturalWidth === 1));

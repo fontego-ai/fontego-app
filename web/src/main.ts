@@ -626,12 +626,15 @@ async function renderHome(route: Extract<Route, { name: "home" }>, signal: Abort
 
 // --- one workspace ---
 
+/**
+ * A workspace's files at the head the page knows, asked for at that commit, so the tree is that revision's whatever
+ * came in meanwhile (that change comes by itself) and the files read at it match. With no head it has no files yet.
+ */
 async function getTree(slug: string, head: string | null, signal: AbortSignal) {
   const cached = state.trees.get(slug);
   if (cached && cached.head === head) return cached.tree;
-  const t = await api.tree(slug, signal);
+  const tree = buildTree(head ? (await api.tree(slug, head, signal)).entries : []);
   signal.throwIfAborted();
-  const tree = buildTree(t.entries);
   state.trees.set(slug, { head, tree });
   return tree;
 }
@@ -648,6 +651,7 @@ const page: PageHost = {
     await render();
   },
   refreshWorkspaces: () => refreshWorkspaces(),
+  catchUp: () => catchUp(),
   renderSidebar: () => renderSidebar(parseRoute(location.hash)),
   errorPanel,
   getTree,
@@ -1101,6 +1105,8 @@ function renderDevice(code: string, signal: AbortSignal) {
 
 let shellReady = false;
 let navigation: AbortController | undefined;
+/** The workspace of the page drawn last, if it was one: moving inside it doesn't read the list again */
+let lastWorkspace: string | null = null;
 
 /** Every workspace this person sees; a server admin's list also has the archived ones, which are in nobody's list */
 async function allWorkspaces(): Promise<WorkspaceInfo[]> {
@@ -1145,17 +1151,24 @@ const pageFor = (signal: AbortSignal): Page => ({
   },
 });
 
+/** The reads of the list: how many set out, and the newest whose answer is the one shown */
+const listReads = { asked: 0, applied: 0 };
+
 /**
  * The workspaces this person sees, the categories and their own preferences, again: after a change, and in the
  * background on every page, so a change made elsewhere (another browser, the CLI) shows here too.
  */
 async function refreshWorkspaces(signal?: AbortSignal) {
+  // Of two reads at once, the one asked for last wins: one that set out before a change ends never undoes what a
+  // read made after it brought (a page's read in the background, and the one after an action)
+  const mine = ++listReads.asked;
   const [list, categories] = await Promise.all([
     api.workspaces(signal),
     api.categories(signal).catch(() => state.categories),
     refreshPrefs(signal).catch(() => {}),
   ]);
-  if (signal?.aborted) return;
+  if (signal?.aborted || mine < listReads.applied) return;
+  listReads.applied = mine;
   state.workspaces = list;
   state.categories = categories;
   if (shellReady) renderSidebar(parseRoute(location.hash));
@@ -1284,9 +1297,13 @@ async function render() {
       clear(appEl);
       return appEl.appendChild(errorPanel(e));
     }
-  } else {
+  } else if (route.name !== "workspace" || route.slug !== lastWorkspace) {
+    // In the background, in case something changed that no event told; moving from one file or tab of a workspace
+    // to another doesn't ask, since its page keeps itself up to date (live.ts) and the list would cost a call for
+    // every workspace this person sees on every click
     void refreshWorkspaces(signal).catch(() => {});
   }
+  lastWorkspace = route.name === "workspace" ? route.slug : null;
   if (!shellReady) {
     shell();
     shellReady = true;

@@ -8,7 +8,7 @@ import { clear, h, icon, workspaceIcon } from "../dom.ts";
 import { hereMark } from "../here.ts";
 import { setLiveView, setPlace, type LiveChange } from "../live.ts";
 import { pinned, setPin } from "../prefs.ts";
-import { hrefs, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
+import { hrefs, parseRoute, workspaceHref, type Route, type WorkspaceLocation, type WorkspaceTab } from "../routes.ts";
 import { basename, button, dateText, dirname, firstName, messageOf, noticeOf, plural, roleSpan, sameDescription, setNotice, takeNotice, updatedLine, type Notice } from "../ui.ts";
 import { changedPaths } from "./extension.ts";
 import { explorer, type Explorer, type FileNews } from "./explorer.ts";
@@ -32,6 +32,8 @@ export interface PageHost {
   /** Draws the page at the current address again */
   render: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
+  /** The list read again, and the open page and the sidebar told what changed in it, as after a live event */
+  catchUp: () => Promise<void>;
   renderSidebar: () => void;
   errorPanel: (e: unknown) => HTMLElement;
   getTree: (slug: string, head: string | null, signal: AbortSignal) => Promise<WorkspaceTree>;
@@ -245,6 +247,17 @@ function context(host: PageHost, f: Frame, loc: WorkspaceLocation): WorkspaceCon
 }
 
 async function finish(host: PageHost, f: Frame, notice: Notice, o: { changed?: boolean; go?: string }) {
+  // The person went to another page while the action ran: that page stays open. What the change touched comes up to
+  // date in it as any change does (the list, the sidebar), and a failure waits for the next page drawn, never lost.
+  const now = parseRoute(location.hash);
+  if (now.name !== "workspace" || now.slug !== f.w.slug) {
+    if (!notice.ok) setNotice(notice);
+    if (o.changed) {
+      host.dropTree(f.w.slug);
+      await host.catchUp();
+    }
+    return;
+  }
   setNotice(notice);
   keepScroll = host.main.scrollTop;
   if (o.changed) {
@@ -345,6 +358,9 @@ export async function renderWorkspace(host: PageHost, route: WorkspaceRoute, sig
     host.main.scrollTop = keepScroll;
     keepScroll = null;
   }
+  // A change came in while the page was being drawn (it shows the head it started from, whole): it comes in now
+  const listedNow = host.workspaces().find((x) => x.slug === f.w.slug);
+  if (listedNow && listedNow.head !== f.w.head) void liveRefresh(host, { workspaces: new Set([f.w.slug]), commits: [] });
 }
 
 /** Who made the last of these commits that touched a path, for a person: "Ana", "Ana's agent"; or "Someone" */

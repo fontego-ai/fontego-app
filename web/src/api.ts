@@ -3,9 +3,9 @@
 import type {
   ActivityRequest,
   AppGrantRequest,
+  HistoryRequest,
   CreateTokenRequest,
   CreateWorkspaceRequest,
-  HistoryRequest,
   RenameSessionRequest,
   UpdateMeRequest,
   UpdateUserRequest,
@@ -28,6 +28,7 @@ import type {
   DisconnectedApp,
   ErrorBody,
   ExtensionsResponse,
+  FileMeta,
   FoldersResponse,
   HistoryResponse,
   InstanceInfo,
@@ -110,8 +111,17 @@ function get<T>(path: string, signal?: AbortSignal) {
 
 const enc = encodeURIComponent;
 export const encPath = (p: string) => p.split("/").map(enc).join("/");
-export const fileUrl = (ws: string, path: string, download = false) =>
-  `/v1/workspaces/${enc(ws)}/files/${encPath(path)}${download ? "?download=1" : ""}`;
+/**
+ * Where a file's bytes are: as it is now or, with `rev`, as it was at that commit, which is what a page showing one
+ * revision asks for (its tree's), so the file matches the folders around it
+ */
+export const fileUrl = (ws: string, path: string, o: { download?: boolean; rev?: string | null } = {}) => {
+  const q = new URLSearchParams();
+  if (o.rev) q.set("rev", o.rev);
+  if (o.download) q.set("download", "1");
+  const query = q.toString();
+  return `/v1/workspaces/${enc(ws)}/files/${encPath(path)}${query ? `?${query}` : ""}`;
+};
 
 export const api = {
   me: (signal?: AbortSignal) => get<Me>("/v1/me", signal),
@@ -153,10 +163,11 @@ export const api = {
   members: (ws: string, signal?: AbortSignal) => get<MembersResponse>(`/v1/workspaces/${enc(ws)}/members`, signal).then((r) => r.members),
   /** What a workspace protects and rejects; any member may read it */
   paths: (ws: string, signal?: AbortSignal) => get<{ rules: PathRule[] }>(`/v1/workspaces/${enc(ws)}/paths`, signal).then((r) => r.rules),
-  tree: (ws: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1`, signal),
-  /** One folder ("" the top) with the last change of each entry and of the folder itself */
-  lastChanges: (ws: string, folder: string, signal?: AbortSignal) =>
-    get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1${folder ? `&path=${enc(folder)}` : ""}`, signal),
+  /** Every file and folder, at that commit (the workspace's head as the page knows it) */
+  tree: (ws: string, rev: string, signal?: AbortSignal) => get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?recursive=1&rev=${enc(rev)}`, signal),
+  /** One folder ("" the top) with the last change of each entry and of the folder itself, at that commit */
+  lastChanges: (ws: string, rev: string, folder: string, signal?: AbortSignal) =>
+    get<TreeResponse>(`/v1/workspaces/${enc(ws)}/tree?last=1&rev=${enc(rev)}${folder ? `&path=${enc(folder)}` : ""}`, signal),
   /** Commits, newest first, of the workspace or of a path, a page at a time: as `fontego log` */
   history: (ws: string, q: Omit<HistoryRequest, "files"> & { files?: boolean }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
@@ -260,9 +271,12 @@ export const api = {
     mailTest: (to: string) => call<{ status: string; reason?: string }>("POST", "/v1/admin/mail/test", { to }),
     audit: (q: Record<string, string>) => call<{ entries: AccessEntry[] }>("GET", `/v1/admin/audit?${new URLSearchParams(q)}`).then((r) => r.entries),
   },
+  /** What a file is, without its bytes: for an image, which the page shows from its address, so it comes once */
+  fileMeta: (ws: string, path: string, rev: string, signal?: AbortSignal) =>
+    get<FileMeta>(`/v1/workspaces/${enc(ws)}/files/${encPath(path)}?meta=1&rev=${enc(rev)}`, signal),
   /** A file's bytes, as it is now or, with `rev`, as it was at that commit */
-  async file(ws: string, path: string, signal?: AbortSignal, rev?: string): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
-    const res = await fetch(`${fileUrl(ws, path)}${rev ? `?rev=${enc(rev)}` : ""}`, { credentials: "same-origin", signal });
+  async file(ws: string, path: string, signal?: AbortSignal, rev?: string | null): Promise<{ bytes: Uint8Array; mode: string; hash: string }> {
+    const res = await fetch(fileUrl(ws, path, { rev }), { credentials: "same-origin", signal });
     if (!res.ok) {
       let err: ErrorBody["error"] | undefined;
       try {

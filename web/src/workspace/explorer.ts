@@ -88,7 +88,7 @@ async function gridView(c: WorkspaceContext, dir: string, signal: AbortSignal): 
   const out: Node[] = [h("div", { class: "tile-grid" }, tiles.map((t) => t.el))];
   const readme = folder.children.find((n) => n.type === "file" && n.mode !== "120000" && README.test(n.name));
   if (readme) {
-    const f = await api.file(c.w.slug, readme.path, signal);
+    const f = await api.file(c.w.slug, readme.path, signal, c.w.head);
     const text = new TextDecoder().decode(f.bytes);
     out.push(
       h(
