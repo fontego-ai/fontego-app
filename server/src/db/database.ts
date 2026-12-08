@@ -21,7 +21,7 @@ export function schemaTooNew(path: string, version: number): ApiError {
     500,
     "schema_too_new",
     `${path} is at schema version ${version}, made by a newer fontego-server; this one (${VERSION}) knows up to version ${SCHEMA_VERSION}, so it won't open it.`,
-    "Run the newer fontego-server again. To go back to this version, restore the backup taken before the upgrade (the data folder: gate.db and repos/).",
+    "Run the newer fontego-server again. To go back to this version, restore the backup taken before the upgrade with this one: fontego-server restore DIR --database while nothing has been written since, else the whole backup into an empty data folder.",
   );
 }
 

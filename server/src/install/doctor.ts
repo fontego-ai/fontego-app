@@ -3,8 +3,8 @@
 // certificate, mail that can't go out, backups that stopped), and needs attention when the server works but isn't
 // ready for other people yet (plain HTTP, no SMTP, no backups declared).
 //
-// Backups are the deployment's business, not the server's: doctor only knows they run because the backup job
-// touches a file when it succeeds ([backups] stamp in the config), and it checks how old that file is.
+// Backups are the deployment's to schedule: `fontego-server backup DIR --stamp` makes one and touches a file when it
+// succeeds ([backups] stamp in the config), and doctor only checks how old that file is.
 
 import { accessSync, constants, existsSync, statfsSync, statSync } from "node:fs";
 import { connect, type PeerCertificate } from "node:tls";
@@ -46,6 +46,8 @@ export interface DoctorReport {
 }
 
 const GIB = 1024 ** 3;
+/** Backing up, scheduling it, taking it off the machine and restoring, step by step */
+const BACKUPS_GUIDE = "https://docs.fontego.ai/self-hosting/backups/";
 
 function freeBytesOf(dir: string): number | null {
   try {
@@ -454,19 +456,22 @@ export async function runDoctor(
 
     // Backups
     const b = config.backups;
+    const job = inContainer(config)
+      ? "docker compose exec -T server fontego-server backup /backups/$(date +%Y%m%d-%H%M%S) --stamp --keep 7"
+      : "fontego-server backup /var/backups/fontego/$(date +%Y%m%d-%H%M%S) --stamp --keep 7";
     if (!b) {
       add(
         "backups",
         "warn",
         "none declared: Fontego doesn't back itself up",
-        `Back up ${config.dataDir}: first gate.db, with sqlite3's .backup while the server runs, then repos/. Have the job touch a file when it succeeds: [backups] stamp = PATH in the config, or FONTEGO_BACKUP_STAMP.`,
+        `Schedule a backup (cron or a systemd timer): ${job}, and declare the file --stamp touches, FONTEGO_BACKUP_STAMP=PATH (or stamp in [backups]), so this check knows it runs. Then take the backups off this machine: ${BACKUPS_GUIDE}`,
       );
     } else if (!existsSync(b.stamp)) {
-      add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, "Run the backup job once, and check that it touches that file when it succeeds.");
+      add("backups", "fail", `declared, but ${b.stamp} isn't there: no backup has finished yet`, `Run the backup once (${job}), and schedule it: ${BACKUPS_GUIDE}`);
     } else {
       const hours = (Date.now() - statSync(b.stamp).mtimeMs) / 3_600_000;
       const ago = hours < 48 ? `${hours.toFixed(1)} h ago` : `${days(hours * 3_600_000)} days ago`;
-      if (hours > b.maxAgeHours) add("backups", "fail", `the last backup finished ${ago}, more than ${b.maxAgeHours} h`, "Check the backup job: it has stopped, or fails.");
+      if (hours > b.maxAgeHours) add("backups", "fail", `the last backup finished ${ago}, more than ${b.maxAgeHours} h`, `Check the backup job: it has stopped, or fails (run it by hand to see why: ${job}). ${BACKUPS_GUIDE}`);
       else add("backups", "ok", `the last backup finished ${ago}`);
     }
 

@@ -2,6 +2,8 @@
 // fontego-server: run and administer the server. Every command works without questions, so an agent can drive it.
 
 import { CreateTokenBody, ROLES, TagList, type Role } from "@fontego/core";
+import { backup, backupText } from "./backup/backup.ts";
+import { restore, restoreText } from "./backup/restore.ts";
 import { loadConfig, VERSION } from "./config.ts";
 import { ApiError } from "./errors.ts";
 import { runDoctor, doctorText } from "./install/doctor.ts";
@@ -59,10 +61,18 @@ Usage: fontego-server <command> [options]
                                           is named): what writes left loose, or with --full each one whole again.
                                           The server does it by itself; this works with it running or stopped, and
                                           writes go on meanwhile. Exits 1 if one couldn't be packed
+  backup DIR [--stamp] [--keep N]         A whole backup, while the server runs, into DIR (new or empty; it is written
+                                          as DIR.partial and renamed when done): the database, then every workspace's
+                                          repository as a Git bundle, then manifest.json. Never the config or secrets.
+                                          --stamp touches the file [backups] stamp names, which doctor checks;
+                                          --keep N keeps the N newest backups in DIR's folder and removes the others
+  restore DIR [--database]                A backup back, with the server stopped: all of it into an empty data
+                                          folder; or, with --database, only the database (the one there is set aside
+                                          as gate.db.before-restore-DATE), if every repository is as the backup has it
 
 Add --json to get machine-readable output.`;
 
-const BOOLEAN_FLAGS = ["admin", "all", "write", "json", "token", "no-history", "strict", "help", "full"];
+const BOOLEAN_FLAGS = ["admin", "all", "write", "json", "token", "no-history", "strict", "help", "full", "stamp", "database"];
 
 interface Args {
   positional: string[];
@@ -124,6 +134,21 @@ async function main() {
     out(report, doctorText(report));
     if (!report.ok || (flags.strict === true && !report.ready)) process.exit(1);
     return;
+  }
+
+  // Backups never build the server: they don't open the database to change it, and restore runs with no server
+  if (cmd === "backup") {
+    const keep = str("keep");
+    if (flags.keep === true) fail("--keep needs a number: how many backups to keep");
+    const report = await backup(config, sub ?? fail("backup DIR: the folder to write the backup to (new or empty)"), {
+      stamp: flags.stamp === true,
+      keep: keep === undefined ? undefined : Number(keep),
+    });
+    return out(report, backupText(report));
+  }
+  if (cmd === "restore") {
+    const report = await restore(config, sub ?? fail("restore DIR: the folder of a backup (it has a manifest.json)"), { database: flags.database === true });
+    return out(report, restoreText(report));
   }
 
   const ctx = buildContext(config);
