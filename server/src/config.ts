@@ -86,7 +86,7 @@ function adapter(what: keyof typeof ADAPTERS, raw: unknown): string {
   throw new Error(`Unknown ${what} "${t}"; use "${available.join('" or "')}".`);
 }
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 function fromToml(path: string | undefined): Record<string, unknown> {
   if (!path) return {};
