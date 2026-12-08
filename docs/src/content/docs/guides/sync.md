@@ -19,6 +19,30 @@ Ctrl+C), what was sent stays sent, and `fontego sync` in that folder sends the r
 
 The folder gets a hidden `.fontego/` with its own state: leave it alone.
 
+## Your machine's copies
+
+A `.fontego/` says which server and workspace its folder syncs with, so one copied along with a folder (in a zip, a
+Git repository, a shared drive, or from someone else's copy) would send what that folder holds to their workspace, as
+you, the first time anything ran `fontego sync` there. So each machine keeps its own list of its copies: the ones its
+`clone` and `link` made, and the ones you accepted. `sync` and `watch` run only in those.
+
+```sh
+fontego copies                   # this machine's copies: folder, workspace, server, since when
+fontego copies accept ~/notes    # this folder is my copy: sync and watch run there from now on
+fontego copies forget ~/notes    # take it off the list (nothing in it, nor in the workspace, changes)
+```
+
+In a folder that isn't on the list, `fontego sync` asks you first, when you are at a terminal; anywhere else (a
+script, an agent, `--json`) it doesn't sync and leaves with code 5 (`copy_not_accepted`), naming the `fontego copies
+accept` that would. An agent is told to ask you, never to accept a folder on its own. `fontego watch` there waits,
+says so once, and starts by itself once you accept the folder: a `watch` that runs as a service keeps running.
+`fontego status` still works there and says that the folder isn't accepted yet.
+
+Each copy also carries a random id in its state, so a `.fontego/` put in place of one of your copies, or a copy moved
+or copied to another folder, is told apart from it and asked about again. Copies made by a `fontego` from before this
+list need accepting once, with `fontego copies accept DIR`: it only reads the folder, so it is safe while an older
+`watch` runs there, and the next sync gives the copy its id.
+
 ## Keep it in sync
 
 ```sh
@@ -97,6 +121,24 @@ A symlink that points outside the folder (to an absolute path, or up past its to
 points: `fontego status` and `fontego sync` name it, and it stays in your folder as it is. A file of the workspace
 that can't be written in your folder (one of your folders has its name, or your system doesn't take the name) is
 named the same way, and comes down by itself once nothing is in its way.
+
+## Files that run code
+
+Some files make an agent, an editor or a package tool run code by themselves in the folder they are in: Claude Code's
+settings with their hooks (`.claude/settings.json`), the MCP server lists of a project (`.mcp.json`,
+`.vscode/mcp.json`, ...), OpenCode's plugins, and the settings of Bun, npm and Yarn that run a program with any
+command there (`bunfig.toml`, `.npmrc`, `.yarnrc.yml`). They are the server's default
+[rejected paths](/admin/paths/), and `fontego` itself never syncs them either, whatever a server's rules say:
+
+- **The workspace's** (a server whose admins emptied the list, or one you don't trust) never come down: `fontego sync`
+  names each one the first time, `fontego status` keeps naming it, and it stays in the workspace, where
+  `fontego cat` reads it.
+- **Yours** never go up: `fontego status` lists them as `not synced`, and `fontego sync` names them in one line
+  (`codeFiles` with `--json`). Neither makes a sync fail.
+
+Nothing is deleted on either side: a copy that synced one with an older `fontego` keeps its file as it is, and so does
+the workspace. `fontego check-ignore PATH` says when a path is one of them. The list is in `fontego`'s code, the same
+one the server starts with, so it grows with each version.
 
 ## Folders that can't be read
 

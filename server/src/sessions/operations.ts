@@ -1,7 +1,7 @@
 // Sessions: the browser signs in (a password, or a one-time code from `fontego open`) and keeps a cookie; the CLI
 // signs in through the browser with OAuth (oauth/). Both are sessions with a lifetime (policies.ts).
 
-import { CLI_CLIENT_ID, RenameSessionBody, SessionBody, type ClosedSession, type CommandOutput, type InstanceInfo, type MySessionsResponse, type OtherAccount, type SessionInfo } from "@fontego/core";
+import { CLI_CLIENT_ID, RenameSessionBody, SessionBody, type ClosedSession, type CommandArg, type CommandOutput, type InstanceInfo, type MySessionsResponse, type OtherAccount, type SessionInfo } from "@fontego/core";
 import { VERSION } from "../config.ts";
 import type { Context } from "../context.ts";
 import { ApiError, forbidden, notFound } from "../errors.ts";
@@ -78,6 +78,15 @@ export const sessionColumns: Extract<CommandOutput, { kind: "table" }>["columns"
   { header: "LAST USED", value: "{lastUsedAt|datetime}" },
   { header: "ENDS", value: "{expiresAt|date}" },
 ];
+
+/** A session to pick, at a terminal, from a list of them (`from`: yours, or a server admin's list of everyone's) */
+export const sessionArg = (from: string, label: string): CommandArg => ({
+  name: "ID",
+  to: "path.id",
+  description: `From fontego ${from === "/me/sessions" ? "account" : "admin"} sessions`,
+  choices: { from, rows: "sessions", value: "{id}", label },
+});
+const MY_SESSION = sessionArg("/me/sessions", "{kind} · {label}{current|if: (this one)}");
 
 export const sessionOperations = [
   operation({
@@ -190,7 +199,7 @@ export const sessionOperations = [
         name: "account sessions close",
         summary: "Close one of your sessions at once (sign that browser or CLI out)",
         group: "Account",
-        args: [{ name: "ID", to: "path.id", description: "From fontego account sessions" }],
+        args: [MY_SESSION],
         output: { kind: "message", text: "Session {closed} closed.{current|if: It was the one in use here: sign in again with fontego login.}" },
       },
     },
@@ -217,7 +226,7 @@ export const sessionOperations = [
         summary: "Give one of your sessions another name, to tell your browsers and machines apart",
         group: "Account",
         args: [
-          { name: "ID", to: "path.id", description: "From fontego account sessions" },
+          MY_SESSION,
           { name: "NAME", to: "body.label", description: "Up to 80 characters, in quotes if it has spaces" },
         ],
         output: { kind: "message", text: 'Session {id} is now "{label}".' },
