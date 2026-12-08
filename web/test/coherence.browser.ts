@@ -2,7 +2,7 @@
 // shows one revision, its tree and its files read at the same commit even when one comes in between, and the new one
 // comes after; an admin's change that ends after the person went elsewhere updates the list and the sidebar and keeps
 // the page they chose; an image comes down once; moving from one file to another doesn't ask for the list of
-// workspaces, however many there are.
+// workspaces, however many there are; and the home's filter reads whole on a phone.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page, type Request } from "playwright";
@@ -267,3 +267,34 @@ test("SRV-3: from one file to another of the same workspace, no list of workspac
     await page.close();
   }
 }, 60_000);
+
+test("on a phone, the home's filter reads whole, with New workspace or without", async () => {
+  for (const token of [server.adminToken, ana.token]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+      await signIn(page, token);
+      const filter = page.locator("#home-filter");
+      await filter.waitFor();
+      const fits = await filter.evaluate((el) => {
+        const input = el as unknown as { placeholder: string; clientWidth: number; ownerDocument: { defaultView: { getComputedStyle(e: unknown): { font: string; paddingLeft: string; paddingRight: string } }; createElement(t: string): { getContext(k: string): { font: string; measureText(t: string): { width: number } } } } };
+        const style = input.ownerDocument.defaultView.getComputedStyle(input);
+        const ctx = input.ownerDocument.createElement("canvas").getContext("2d");
+        ctx.font = style.font;
+        const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { text: ctx.measureText(input.placeholder).width, room };
+      });
+      expect(fits.text).toBeLessThanOrEqual(fits.room);
+      // The filter has a row of its own under the title and the button, as wide as the page
+      const box = (await filter.boundingBox())!;
+      const title = (await page.getByRole("heading", { name: "Workspaces", exact: true }).boundingBox())!;
+      expect(box.width).toBeGreaterThan(330);
+      expect(box.y).toBeGreaterThan(title.y + title.height);
+      if (token === server.adminToken) {
+        const button = (await page.getByRole("button", { name: "New workspace" }).boundingBox())!;
+        expect(button.y + button.height).toBeLessThanOrEqual(box.y);
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}, 30_000);

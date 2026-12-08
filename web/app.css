@@ -615,8 +615,9 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
   .tools .tool span { display: none; }
   .ws-tools .tool span, .ws-tools .small-button span { display: inline; }
   .cards { grid-template-columns: 1fr; }
-  .page-head .filter { width: 100%; }
-  .head-tools { width: 100%; }
+  /* The filter takes a row of its own, as wide as the page, so its hint reads whole; the button stays by the title */
+  .head-tools { display: contents; }
+  .page-head .filter { order: 1; flex: 1 0 100%; width: 100%; }
   .kbd-hint { display: none; }
   .folder-list a .when { display: none; }
 }
