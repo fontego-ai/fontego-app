@@ -4,7 +4,14 @@ What changes in each version of the server and the web app, newest first. Each v
 release with its `compose.yaml`, and the image `ghcr.io/fontego-ai/fontego-server:X.Y.Z`. The `fontego` command has
 its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/releases).
 
-## Unreleased
+## 0.4.0
+
+Backups while the server runs, repositories that the server packs by itself, taking files out of a history, and
+tokens and connected apps that see only the people of their workspaces. Works with `fontego` 0.4.0, and with older
+ones for what they already did. The database moves to schema version 25, which a 0.3 server doesn't open: copy the
+data folder with the server stopped before updating (from this version on, `fontego-server backup` makes a copy with
+the server running). A minute after it starts, the server packs every repository that needs it, in the background;
+`doctor` says if one waits for room on the disk.
 
 ### Removing files from a history
 

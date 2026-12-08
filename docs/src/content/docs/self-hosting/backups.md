@@ -153,12 +153,12 @@ Docker, `docker compose down` and remove its data volume, `docker volume rm font
 
 `--database` puts back only `gate.db`, next to the repositories that are there. It is for going back after an upgrade
 that went wrong, when the newer version moved the database forward and the older one won't open it: with the server
-stopped, and the older version's `fontego-server`,
+stopped, and the older version's `fontego-server` (0.4.0 or later: `restore` came in 0.4.0),
 
 ```sh
 docker compose stop server
-FONTEGO_VERSION=0.3.0 docker compose run --rm server restore /backups/20261208-031500 --database
-FONTEGO_VERSION=0.3.0 docker compose up -d --wait
+FONTEGO_VERSION=0.4.0 docker compose run --rm server restore /backups/20261208-031500 --database
+FONTEGO_VERSION=0.4.0 docker compose up -d --wait
 ```
 
 The database that was there is set aside as `gate.db.before-restore-DATE`, never deleted. It is refused while a
