@@ -5,7 +5,7 @@
 
 # The dependencies are plain JavaScript, so they are installed once, on the machine that builds, whatever the image's
 # architecture: building for arm64 on x64 emulates only the last stage's apt-get, never Bun.
-FROM --platform=$BUILDPLATFORM oven/bun:1.3.14-slim AS deps
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim AS deps
 WORKDIR /src/fontego-app
 # core's own dependencies (zod) resolve from where its files are, in fontego-cli, so they are installed there first.
 COPY --from=fontego-cli package.json bun.lock /src/fontego-cli/
@@ -22,7 +22,7 @@ RUN if find /src -path '*/node_modules/*' -name '*.node' | grep .; then \
       echo "error: a dependency has a native addon (above); it can't be installed in the deps stage" >&2; exit 1; \
     fi
 
-FROM oven/bun:1.3.14-slim
+FROM oven/bun:1.4.5-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/fontego-app
 COPY --from=deps /src /src

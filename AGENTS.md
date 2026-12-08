@@ -709,4 +709,6 @@ what it didn't reach says so (`lastComplete`). `server/bench/activity.ts` measur
 
 - The tests never touch real data: `startTestServer()` (`server/test/helpers.ts`) runs everything in a temporary
   folder.
-- Bun 1.3.14, and git 2.38 or newer.
+- Bun 1.4.5, and git 2.38 or newer. `engines.bun` in `package.json` names it: every workflow reads it there
+  (setup-bun's `bun-version-file`) and so does Glama's build; the `Dockerfile`'s base and `@types/bun` say the same,
+  which `server/test/bun-version.test.ts` checks. The server runs on a newer Bun too (the guide says "or newer").

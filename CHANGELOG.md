@@ -121,6 +121,12 @@ its own changelog, in its [releases](https://github.com/fontego-ai/fontego-cli/r
 - **The CLI guide** says where the `fontego` executables come from (`gh attestation verify`), and how to open on macOS
   one downloaded with a browser.
 
+### Bun 1.4
+
+- **The server runs on Bun 1.4.5** (it was 1.3.14): its image (`oven/bun:1.4.5-slim`, for amd64 and arm64), CI and
+  the guide. From source it takes Bun 1.4.5 or newer. `engines.bun` in `package.json` names it, and every workflow
+  reads it from there.
+
 ### Fixes
 
 - **A workspace page shows one revision:** its tree, its files, the README under the grid and its images are read at
