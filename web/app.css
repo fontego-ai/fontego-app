@@ -577,6 +577,12 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 35%); }
 .danger-zone > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; }
 .danger-zone > div + div { border-top: 1px solid var(--line); }
 .danger-zone p { margin: 2px 0 0; }
+.removal-plan { margin-top: 12px; }
+.removal-plan > div:first-child { align-items: flex-start; }
+.removals { display: flex; flex-direction: column; margin-top: 14px; }
+.removal { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+.removal p { margin: 2px 0 0; }
+.removal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .person-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
 .person-head h1 { margin: 6px 0 0; font-size: 26px; }
 .person-head .badges { display: flex; gap: 6px; flex-wrap: wrap; }
