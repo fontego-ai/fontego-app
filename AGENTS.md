@@ -274,7 +274,8 @@ they are. Every repack, the import's too, runs with `PACK_LIMITS` (one thread, a
 cache, files over 64 MiB stored whole). Across processes, one pack per repository: `<repo>.git/fontego-pack.lock`
 (O_EXCL, "pid host", touched every 30 s, stale after 2 minutes, since a pid says nothing once a container starts
 again); a second pack gets `busy`. It checks free room first (`packRoom`: what it rewrites, plus a tenth and 64 MiB)
-and gives `no_room` instead of starting. It removes what git left halfway an hour ago or more (`tmp_*`) and, after a
+and gives `no_room` instead of starting; free room is measured one way for packing, removals, backups, doctor and
+`admin storage` (`freeBytes` in `disk.ts`: statfs, and `df` when statfs says 0, as Bun's always does on an Intel Mac). It removes what git left halfway an hour ago or more (`tmp_*`) and, after a
 full pack, a `.tmp-*` pack with the same name as a new one. git runs in its own process group when given a `signal`
 (`git.ts`), since killing `git repack` alone leaves its `pack-objects` writing; `remove` stops a pack of this
 process that way and is `RepoBusyError` (409 `repository_busy`) while another process holds the lock.

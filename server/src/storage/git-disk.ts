@@ -1,11 +1,12 @@
 // Storage adapter "disk": one bare Git repository per workspace under <dataDir>/repos/<slug>.git.
 
-import { lstat, mkdir, open, readdir, readFile, rm, stat, statfs, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Commit, CommitFile, SearchFile, SearchHit, SyncChange, TreeEntry } from "@fontego/core";
 import { blobHash } from "@fontego/core";
+import { freeBytes } from "../disk.ts";
 import { git, GitError, gitStream, gitText, splitNul, stripSignedCommits, ZERO_OID } from "../git.ts";
 import { matcher, ontoOldHead, unquotePath, withoutPaths, type WithoutPaths } from "./rewrite.ts";
 import {
@@ -63,15 +64,6 @@ const MIB = 1024 * 1024;
 export function packRoom(stats: ObjectStats, mode: PackMode): number {
   const bytes = stats.loose.bytes + (mode === "full" ? stats.packed.bytes : 0);
   return Math.ceil(bytes * 1.1) + 64 * MIB;
-}
-
-async function freeBytesOf(dir: string): Promise<number | null> {
-  try {
-    const fs = await statfs(dir);
-    return fs.bavail * fs.bsize;
-  } catch {
-    return null;
-  }
 }
 
 /** Who holds a lock that still beats, or null: none, or a stale one. */
@@ -388,7 +380,7 @@ export class GitDiskStore implements RepoStore {
     private readonly root: string,
     opts: DiskStoreOptions = {},
   ) {
-    this.freeBytes = opts.freeBytes ?? freeBytesOf;
+    this.freeBytes = opts.freeBytes ?? (async (dir) => freeBytes(dir));
   }
 
   private dir(ws: string): string {

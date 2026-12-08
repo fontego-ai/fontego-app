@@ -5,10 +5,11 @@
 // each bundle is git's own pack-objects with no delta search and one thread (storage/git-disk.ts).
 
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { VERSION, type Config } from "../config.ts";
 import { SCHEMA_VERSION } from "../db/database.ts";
+import { freeBytes } from "../disk.ts";
 import { ApiError } from "../errors.ts";
 import { openStorage } from "../storage/storage.ts";
 import {
@@ -183,8 +184,8 @@ async function checkRoom(partial: string, data: string, database: string, store:
   let need = statSync(database).size;
   for (const slug of await store.list()) need += await store.size(slug);
   need = Math.ceil(need * 1.05) + 64 * MIB;
-  const fs = statfsSync(partial);
-  const free = fs.bavail * fs.bsize;
+  const free = freeBytes(partial);
+  if (free === null) return;
   const sameDisk = statSync(partial).dev === statSync(data).dev;
   const keep = sameDisk ? GIB : 0;
   if (free - need < keep) {
