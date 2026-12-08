@@ -41,8 +41,8 @@ import { PreferenceStore } from "./preferences/preferences.ts";
 import { LoginCodes } from "./sessions/login-codes.ts";
 import { Sessions } from "./sessions/sessions.ts";
 import { Settings } from "./settings/settings.ts";
-import { GitDiskStore } from "./storage/git-disk.ts";
 import { RepoUpkeep } from "./storage/upkeep.ts";
+import { openStorage } from "./storage/storage.ts";
 import { createWeb } from "./web.ts";
 import { FolderDescriptions } from "./workspaces/folders.ts";
 import { PathRules } from "./workspaces/paths.ts";
@@ -108,7 +108,7 @@ export function buildContext(config: Config, opts: { transport?: TransportFactor
   const workspaces = new Workspaces(db);
   const tokens = new Tokens(db, workspaces);
   const audit = new Audit(db);
-  const repos = new GitDiskStore(join(config.dataDir, "repos"));
+  const repos = openStorage(config, config.dataDir);
   const apps = new Apps(db);
   const codes = new Codes(db, sessions, apps, config);
   const loginCodes = new LoginCodes(db);
