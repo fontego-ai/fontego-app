@@ -291,7 +291,11 @@ test("Admin, Tags: every tag, archived workspaces too; renamed or taken away in 
     await card(page, "BETA").locator(".tag", { hasText: "q4-planning" }).waitFor();
     await admin.goto(`${server.url}/#/admin/tags`);
     const row = (name: string) => admin.locator(".admin-table tbody tr", { has: admin.locator("a.tag", { hasText: new RegExp(`^${name}$`) }) });
-    const cells = async (name: string) => (await row(name).locator("td").allTextContents()).slice(0, 3);
+    // Read once the row shows: the table comes after the page
+    const cells = async (name: string) => {
+      await row(name).waitFor();
+      return (await row(name).locator("td").allTextContents()).slice(0, 3);
+    };
     expect(await cells("supply")).toEqual(["supply", "2", ""]);
     expect(await admin.locator(".cli-line").allTextContents()).toEqual([
       "In the terminal: fontego admin tags rename TAG NEW",
