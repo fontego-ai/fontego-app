@@ -77,7 +77,7 @@ linux/arm64. `compose.yaml` runs it locked down and says what each setting does.
 backups and two installs on one machine: [Install](https://docs.fontego.ai/self-hosting/install/) and
 [Production](https://docs.fontego.ai/self-hosting/production/).
 
-It also installs from the app stores of self-hosting platforms (TrueNAS, Umbrel, Runtipi, Portainer, and soon Unraid,
+It also installs from the app stores of self-hosting platforms (Unraid, TrueNAS, Umbrel, Runtipi, Portainer, and soon
 CasaOS, Cosmos, Dokploy and Easypanel), or on Render, with its data on a disk (a paid instance type: the free one has
 no disk): [One-click installs](https://docs.fontego.ai/self-hosting/one-click/).
 
