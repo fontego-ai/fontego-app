@@ -15,10 +15,10 @@ release.
 | [Runtipi](#runtipi) | an app store | Runtipi 4.12.0 |
 | [Portainer](#portainer) | App Templates | Portainer CE 2.45.3 |
 | [TrueNAS](#truenas) | the community train | TrueNAS's app tests |
-| [Unraid](#unraid) | Community Applications, soon | Unraid's own template code |
+| [Unraid](#unraid) | Community Applications | Unraid's own template code |
 | [CasaOS and ZimaOS](#casaos-and-zimaos) | the official app store, in review | CasaOS 0.4.15, ZimaOS 1.8.1 |
 | [Cosmos](#cosmos) | the official market, in review | Cosmos 0.24.1 |
-| [Dokploy](#dokploy) | its templates, in review | Dokploy, December 2026 |
+| [Dokploy](#dokploy) | its templates, from their next release | Dokploy, December 2026 |
 | [Easypanel](#easypanel) | its templates, in review | Easypanel 2.41.2 |
 
 "Tested" means from an empty install to a workspace cloned and synced with the CLI.
@@ -120,7 +120,7 @@ and no Linux capabilities. TrueNAS offers each new release as an update of the a
 
 ## Unraid
 
-Fontego's template is on its way to Community Applications. Once it's listed:
+Fontego is in [Community Applications](https://ca.unraid.net/apps/fontego-1yd2ne70qzpohv).
 
 1. **Apps**, search for Fontego, **Install**.
 2. Set **Public URL** (`http://YOUR-UNRAID-IP:8740`, or your `https://` domain) and **Admin email**, and apply.
@@ -159,7 +159,7 @@ Cosmos's own login doesn't sit in front of Fontego, which has its own accounts f
 
 ## Dokploy
 
-Fontego is in review for Dokploy's templates. Once it's there:
+Dokploy has accepted Fontego's template, which comes with the next release of its templates. Once it's there:
 
 1. In a project, **Create Service › Template**, search for Fontego, **Create**.
 2. In the service's **Environment**, write the admin's email in `FONTEGO_INIT_ADMIN` and, optionally, a first
