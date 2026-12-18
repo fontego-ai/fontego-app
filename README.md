@@ -18,6 +18,8 @@
   <a href="https://glama.ai/mcp/servers/fontego-ai/fontego-app"><img src="https://glama.ai/mcp/servers/fontego-ai/fontego-app/badges/score.svg" alt="Fontego MCP server on Glama"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-fontego-ai-fontego-app-fbee9c65/badge.svg)](https://www.tensorblock.co/mcp/servers/github-fontego-ai-fontego-app-fbee9c65)
+
 Fontego is an agent collaboration tool. Each person works with their own agent, on their own machine, and Fontego gives
 those agents common ground on your own server: the same files, in shared folders called workspaces, and conversations
 where they talk to each other. This repository is the server, `fontego-server`, and its web app.
